@@ -5,6 +5,7 @@ import { errorText } from '../../../web/src/api/api';
 import type { Figures } from '../../../web/src/api/types';
 import { availableClass } from '../../../web/src/budget/logic';
 import { formatMoney } from '../../../web/src/money';
+import { CANT_REACH } from '../refused';
 import { C, F } from './theme';
 
 type Face = keyof typeof F;
@@ -28,12 +29,12 @@ export function Icon({ name, size = 24, color = C.ink, width = 2 }: { name: keyo
   );
 }
 
-/** A button of words: filled, or an outline. While `busy` it waits and takes no press. */
-export function Button({ label, onPress, ghost = false, busy = false, off = false, style }: { label: string; onPress: () => void; ghost?: boolean; busy?: boolean; off?: boolean; style?: StyleProp<ViewStyle> }) {
+/** A button of words: filled, or an outline. While `busy` it waits and takes no press. `dark`: on the ink of the sign-in pages. */
+export function Button({ label, onPress, ghost = false, busy = false, off = false, dark = false, style }: { label: string; onPress: () => void; ghost?: boolean; busy?: boolean; off?: boolean; dark?: boolean; style?: StyleProp<ViewStyle> }) {
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled: busy || off }} disabled={busy || off} onPress={onPress}
-      style={({ pressed }) => [s.button, ghost && s.ghost, off && s.off, (pressed || busy) && s.dim, style]}>
-      <T face="bold" color={off ? '#52636a' : ghost ? C.ink : '#fff'}>{label}</T>
+      style={({ pressed }) => [s.button, dark && s.dark, ghost && (dark ? s.darkGhost : s.ghost), off && s.off, (pressed || busy) && s.dim, style]}>
+      <T face="bold" size={dark ? 17 : 16} color={off ? '#52636a' : ghost === dark ? '#fff' : C.ink}>{label}</T>
     </Pressable>
   );
 }
@@ -77,7 +78,7 @@ export function Row({ name, sub, right, onPress, inset = 0, first = false, label
 export function Stale({ error, onAgain }: { error: unknown; onAgain: () => void }) {
   return (
     <View style={s.stale} accessibilityRole="alert">
-      <T style={{ flex: 1 }}>{errorText(error, "Can't reach your server.")}</T>
+      <T style={{ flex: 1 }}>{errorText(error, CANT_REACH)}</T>
       <Pressable accessibilityRole="button" onPress={onAgain} style={s.again}><T face="bold" color={C.now}>Try again</T></Pressable>
     </View>
   );
@@ -88,6 +89,8 @@ export const Heading = ({ children }: { children: string }) => <T face="display"
 const s = StyleSheet.create({
   button: { minHeight: 52, borderRadius: 12, backgroundColor: C.now, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: C.edge },
+  dark: { minHeight: 54, backgroundColor: C.nowBg },
+  darkGhost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#6a8087' },
   off: { backgroundColor: '#d4dddb' },
   dim: { opacity: 0.65 },
   pill: { minWidth: 92, alignItems: 'flex-end', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 99 },

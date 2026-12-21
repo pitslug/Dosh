@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { errorText, type Api } from '../../web/src/api/api';
 import type { VersionView } from '../../web/src/api/types';
 import { L } from '../../web/src/labels';
+import { CANT_REACH } from './refused';
 import { APP_VERSION, older } from './versions';
 
 const POLL_MS = 2_000;
@@ -46,7 +47,7 @@ export function useVersionCheck(api: Api): { said: string; busy: boolean; check:
     running.current = true;
     setBusy(true);
     setSaid('Checking…');
-    void ask().catch((e: unknown) => errorText(e, "Can't reach your server.")).then((words) => {
+    void ask().catch((e: unknown) => errorText(e, CANT_REACH)).then((words) => {
       running.current = false;
       if (!here.current) return;
       setBusy(false);

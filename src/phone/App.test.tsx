@@ -11,10 +11,12 @@ jest.mock('./src/SignedIn', () => {
   const { useState } = jest.requireActual<typeof import('react')>('react');
   let visits = 0;
   const Visit = () => { const [n] = useState(() => ++visits); return <Text testID="visit">{n}</Text>; };
-  return { SignedIn: ({ me, onSignOut, onEnded }: { me: { displayName: string }; onSignOut: () => void; onEnded: () => void }) => (
-    <><Text>{`Signed in as ${me.displayName}`}</Text><Text onPress={onSignOut}>Sign out</Text><Text onPress={onEnded}>the server says 401</Text><Visit /></>) };
+  return { SignedIn: ({ me, onSignOut, onEnded }: { me: { displayName: string }; onSignOut: (going: () => void) => void; onEnded: () => void }) => (
+    <><Text>{`Signed in as ${me.displayName}`}</Text><Text onPress={() => onSignOut(() => mockGoing())}>Sign out</Text><Text onPress={onEnded}>the server says 401</Text><Visit /></>) };
 });
 
+/** Told by the app when a press of Sign out goes ahead, which is when the page drops what it was still to send. */
+const mockGoing = jest.fn();
 const mockStore = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn(async (k: string) => mockStore.get(k) ?? null),
@@ -163,6 +165,19 @@ describe('single sign-on', () => {
 const lost = (): Response => { throw new TypeError('Network request failed'); };
 
 describe('signing out', () => {
+  it('tells the page it is going only when a press goes ahead, not when it is turned away while busy', async () => {
+    mockStore.set('server', SERVER); server.signedIn = true;
+    mockGoing.mockClear();
+    await render(<App />);
+    let answer = (_: Response) => undefined as void;
+    server.logout = () => new Promise<Response>((go) => { answer = go; }) as never;
+    await fireEvent.press(await screen.findByText('Sign out'));
+    expect(mockGoing).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(server.calls).toContain('POST /auth/logout'));
+    await fireEvent.press(screen.getByText('Sign out'));
+    expect(mockGoing).toHaveBeenCalledTimes(1);
+    await act(async () => { answer(new Response(null, { status: 204 })); });
+  });
   it('holds when there is no signal and the app is closed before Android writes the cleared cookies down', async () => {
     mockStore.set('server', SERVER); server.signedIn = true;
     const first = await render(<App />);

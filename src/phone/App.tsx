@@ -7,10 +7,12 @@ import { errorText } from '../web/src/api/api';
 import type { AuthConfig, Me } from '../web/src/api/types';
 import { signInErrorText } from '../web/src/labels';
 import { readReturn } from './src/handover';
+import { CANT_REACH } from './src/refused';
 import { readServerAddress } from './src/server';
 import { SignedIn } from './src/SignedIn';
 import { Mark } from './src/ui/Mark';
-import { F } from './src/ui/theme';
+import { Button } from './src/ui/parts';
+import { C, F } from './src/ui/theme';
 import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies, saveServer, savedServer, signInWith, signOut, swap, takeTrip, whoIs } from './src/session';
 
 /** Step 1 of docs/SPEC.md 4.41: connect, sign in either way, stay signed in. The budget's screens take the last one's place. */
@@ -22,7 +24,6 @@ type Screen =
   | { at: 'waiting'; server: string; config: AuthConfig }
   | { at: 'in'; server: string; me: Me };
 
-const NO_ANSWER = "Can't reach your server.";
 const NOT_FINISHED = 'That sign-in did not finish. Start again.';
 const SIGN_IN_FAILED = 'Single sign-on did not complete. Try again.';
 
@@ -157,8 +158,10 @@ export default function App() {
     }
   }
 
-  async function leave() {
+  /** `going` is told only once signing out goes ahead: a press turned away leaves what the page was sending alone. */
+  async function leave(going: () => void) {
     if (working.current) return;
+    going();
     const end = step(true);
     await signOut(api);
     const now = await look(server);
@@ -176,7 +179,7 @@ export default function App() {
     end(now);
   }
 
-  if (screen.at === 'in') return <><StatusBar style="light" /><SignedIn key={`${screen.server} ${screen.me.id} ${visit}`} server={screen.server} me={screen.me} onSignOut={() => void leave()} onEnded={() => void ended()} /></>;
+  if (screen.at === 'in') return <><StatusBar style="light" /><SignedIn key={`${screen.server} ${screen.me.id} ${visit}`} server={screen.server} me={screen.me} onSignOut={(going) => void leave(going)} onEnded={() => void ended()} /></>;
 
   const said = wrong ? <Text style={styles.wrong} accessibilityRole="alert">{wrong}</Text> : null;
   return (
@@ -185,17 +188,17 @@ export default function App() {
       <KeyboardAvoidingView behavior="padding" style={styles.fill}>
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
           <Mark />
-          {screen.at === 'starting' && <ActivityIndicator color={C.pale} size="large" accessibilityLabel="Connecting" />}
+          {screen.at === 'starting' && <ActivityIndicator color={C.nowBg} size="large" accessibilityLabel="Connecting" />}
           {screen.at === 'unreachable' && <>
-            <Title>{NO_ANSWER}</Title>
-            <Press label="Try again" onPress={() => { const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => end(now)); }} />
-            <Press ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />
+            <Title>{CANT_REACH}</Title>
+            <Button dark label="Try again" onPress={() => { const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => end(now)); }} />
+            <Button dark ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />
           </>}
           {screen.at === 'address' && <>
             <Title>Connect to your Dosh</Title>
             <Box label="Server address" value={address} onChangeText={setAddress} inputMode="url" onSubmitEditing={() => void connect()} />
             {said}
-            <Press label="Continue" busy={busy} onPress={() => void connect()} />
+            <Button dark label="Continue" busy={busy} onPress={() => void connect()} />
           </>}
           {screen.at === 'signIn' && <>
             <Title>Sign in</Title>
@@ -205,16 +208,16 @@ export default function App() {
               <Box label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" onSubmitEditing={() => void signIn()} />
             </>}
             {said}
-            {screen.config.passwordEnabled && <Press label="Sign in" busy={busy} onPress={() => void signIn()} />}
+            {screen.config.passwordEnabled && <Button dark label="Sign in" busy={busy} onPress={() => void signIn()} />}
             {screen.config.oidcEnabled && (screen.config.appSignIn
-              ? <Press ghost label={screen.config.oidcLabel} busy={busy} onPress={() => void singleSignOn(screen.config)} />
+              ? <Button dark ghost label={screen.config.oidcLabel} busy={busy} onPress={() => void singleSignOn(screen.config)} />
               : <Text style={styles.note}>Update your server to use single sign-on here.</Text>)}
           </>}
           {screen.at === 'waiting' && <>
             <Title>Sign-in isn't finished</Title>
             {said}
-            <Press label="Try again" onPress={() => void singleSignOn(screen.config)} />
-            <Press ghost label="Cancel" onPress={() => { void dropTrip(); step(false, { at: 'signIn', server, config: screen.config }); }} />
+            <Button dark label="Try again" onPress={() => void singleSignOn(screen.config)} />
+            <Button dark ghost label="Cancel" onPress={() => { void dropTrip(); step(false, { at: 'signIn', server, config: screen.config }); }} />
           </>}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -228,35 +231,20 @@ function Box({ label, ...rest }: { label: string } & TextInputProps) {
   return (
     <View style={styles.box}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput style={styles.input} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectionColor={C.pale} {...rest} />
+      <TextInput style={styles.input} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectionColor={C.nowBg} {...rest} />
     </View>
   );
 }
 
-function Press({ label, onPress, busy = false, ghost = false }: { label: string; onPress: () => void; busy?: boolean; ghost?: boolean }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={onPress}
-      style={({ pressed }) => [styles.press, ghost && styles.ghost, (pressed || busy) && styles.dim]}>
-      <Text style={[styles.pressText, ghost && styles.ghostText]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-const C = { ink: '#14262d', pale: '#dff1ec', field: '#20363e', edge: '#52686f', quiet: '#b4c5c2', link: '#9fe0d2', wrong: '#ff9f8c' };
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.ink },
   fill: { flex: 1 },
   form: { flexGrow: 1, padding: 24, paddingTop: 88, gap: 14 },
   title: { color: '#fff', fontFamily: F.display, fontSize: 34, marginBottom: 6 },
   box: { gap: 6 },
-  label: { color: C.quiet, fontFamily: F.body, fontSize: 16 },
-  input: { minHeight: 54, borderWidth: 1, borderColor: C.edge, borderRadius: 12, backgroundColor: C.field, color: '#fff', paddingHorizontal: 14, fontFamily: F.body, fontSize: 17 },
-  press: { minHeight: 54, borderRadius: 12, backgroundColor: C.pale, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-  pressText: { color: C.ink, fontFamily: F.bold, fontSize: 17 },
-  ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#6a8087' },
-  ghostText: { color: '#fff' },
-  dim: { opacity: 0.6 },
-  link: { color: C.link, fontFamily: F.bold, fontSize: 16, paddingVertical: 10 },
-  note: { color: C.quiet, fontFamily: F.body, fontSize: 16 },
-  wrong: { color: C.wrong, fontFamily: F.medium, fontSize: 16 },
+  label: { color: C.onInk, fontFamily: F.body, fontSize: 16 },
+  input: { minHeight: 54, borderWidth: 1, borderColor: C.fieldEdge, borderRadius: 12, backgroundColor: C.field, color: '#fff', paddingHorizontal: 14, fontFamily: F.body, fontSize: 17 },
+  link: { color: C.linkOnInk, fontFamily: F.bold, fontSize: 16, paddingVertical: 10 },
+  note: { color: C.onInk, fontFamily: F.body, fontSize: 16 },
+  wrong: { color: C.overOnInk, fontFamily: F.medium, fontSize: 16 },
 });
