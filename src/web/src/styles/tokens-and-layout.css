@@ -510,6 +510,7 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .note { margin: 0; font-size: calc(13.5px * var(--type-scale)); color: var(--muted); }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: calc(14.5px * var(--type-scale)); }
 .check input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--ink); flex: none; }
+.keepfrom { display: grid; gap: 6px; margin: 0 0 14px; }
 .inline { display: flex; gap: 8px; align-items: center; }
 .inline input { flex: 1; min-width: 0; }
 .field.sm input[readonly] { background: var(--paper); color: var(--muted); }

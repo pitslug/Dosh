@@ -200,6 +200,12 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Budget deleted {BudgetId} {By}")]
     public static partial void BudgetDeleted(ILogger logger, Guid budgetId, Guid? by);
 
+    /// <summary>A new budget took categories, payees or both from another (docs/SPEC.md 4.43): both ids, the two ticks and counts only, never a name.</summary>
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Budget copied {BudgetId} {SourceId} {Categories} {Payees} {GroupCount} {CategoryCount} {NeedCount} {PayCount} {PayeeCount} {RuleCount} {LeftOut} {By}")]
+    public static partial void BudgetCopied(ILogger logger, Guid budgetId, Guid sourceId, bool categories, bool payees, int groupCount, int categoryCount,
+        int needCount, int payCount, int payeeCount, int ruleCount, int leftOut, Guid? by);
+
     /// <summary>The suggested list was added to a budget (docs/SPEC.md 4.38): counts only, never a name.</summary>
     [LoggerMessage(Level = LogLevel.Information, Message = "Suggested categories added {BudgetId} {Groups} {Categories} {By}")]
     public static partial void StarterCategoriesAdded(ILogger logger, Guid budgetId, int groups, int categories, Guid? by);

@@ -13,6 +13,8 @@ import { join } from 'node:path';
 const MARKERS = [
   // The AI assistant's changes (SPEC 4.42): the seeded marks' bank import ids, and the server's refusals the client never sends.
   'bank-feed:assistant-', 'markIds must name 1 to 5,000 marks.', 'mayChange is required: true or false.', 'mayChange needs includePayees', 'mayChange is not taken with replaces',
+  // A new budget from another (SPEC 4.43): the server's refusals the fixtures answer, which the client only shows from an answer.
+  'Choose the budget to start from.', 'Choose what to keep from the other budget',
   // View only, per budget (SPEC 4.39): the preview's label, the invented viewer, and the server's words the client only ever shows
   // from an answer.
   'View as a viewer', 'morgan', 'This page is from before an update.', 'Name each budget once only.',

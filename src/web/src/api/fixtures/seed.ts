@@ -1,6 +1,6 @@
 // Invented data for developing without the API. Names and figures are the
 // mock-ups' (mockups/assets/common.js and txns.js); none of it is real.
-import type { Account, CategoryKind, LoanRateRequest, LoanTerms, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
+import type { Account, CategoryChoice, CategoryKind, PayeeRuleKind, LoanRateRequest, LoanTerms, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
 
 /** Thursday 10 December 2026, the day the mock-ups show. */
 export const FIXTURE_TODAY = '2026-12-10';
@@ -225,6 +225,10 @@ export interface BudgetSeed {
   bufferIds?: string[];
   /** Categories that start hidden. */
   hiddenIds?: string[];
+  /** Payees copied from another budget (SPEC 4.43): each with its choice and other names. */
+  payees?: { name: string; categoryChoice: CategoryChoice; otherNames: string[] }[];
+  /** Payee rules copied from another budget (SPEC 4.43), naming their payee by its name. */
+  payeeRules?: { kind: PayeeRuleKind; text: string; payee: string }[];
 }
 
 /** The household from the mock-ups. */

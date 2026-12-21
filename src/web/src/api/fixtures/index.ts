@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
+  BudgetBuffer, BufferNotInEffect, CategoryChoice, CopiedCounts, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck, AssistantChecked, AssistantCheckedRequest, AssistantMark, IsoDate,
 } from '../types';
@@ -24,7 +24,7 @@ import { formatMoney } from '../../money';
 import { RECONCILED_TEXT } from '../../labels';
 import {
   emptySeed, FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_WEEKS_IN_MONTH, householdSeed, trialSeed,
-  type BudgetSeed, type SeedAccount, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedLoan, type SeedTransaction,
+  type BudgetSeed, type SeedAccount, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedLoan, type SeedScheduledItem, type SeedTransaction,
 } from './seed';
 
 /** Integer division rounded half away from zero. */
@@ -676,6 +676,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   };
   const nameTaken = (name: string, except?: string) => budgets.some((b) => b.id !== except && b.name.toLowerCase() === name.toLowerCase());
   let budgetsMade = 0;
+  /** Each budget's copy (SPEC 4.43, BudgetCopy): what a new budget would take from it with the two ticks. Set as the budget is made. */
+  const copyOf = new Map<string, (categories: boolean, payees: boolean) => { seed: BudgetSeed; copied: CopiedCounts }>();
   const bound = new Map<string, BudgetApi>();
   const forBudget = (budgetId: string): BudgetApi => {
     let made = bound.get(budgetId);
@@ -924,6 +926,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     }
     for (const [payeeName, otherName] of seed.otherPayeeNames ?? []) rememberPayee(payeeName).names.push({ id: newId('pn'), name: otherName });
     for (const payeeName of seed.unusedPayees ?? []) rememberPayee(payeeName);
+    for (const p of seed.payees ?? []) {
+      const made = rememberPayee(p.name);
+      made.categoryChoice = p.categoryChoice;
+      for (const other of p.otherNames) made.names.push({ id: newId('pn'), name: other });
+    }
+    for (const r of seed.payeeRules ?? []) {
+      const p = payeeFor(r.payee);
+      if (p) payeeRules.push({ id: newId('pr'), kind: r.kind, text: r.text, payeeId: p.id });
+    }
 
     // ---------- helpers ----------
     const allLeaves = (): SeedLeaf[] => groups.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])));
@@ -1517,6 +1528,83 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // by a date keep December's canned Needed in later months (the fixtures model no later cycles). The buffer's figures
     // are worked from real weekday counts, as the server's are.
     const buffers = new Set<string>(seed.bufferIds ?? []);
+    /**
+     * As BudgetCopy (SPEC 4.43): this budget as a new one would start from it. Categories bring the weekday, every group holding an
+     * ordinary category (a payment group's system kind left behind) and every ordinary category with its need, hidden state,
+     * priority and buffer flag, but no money; a need by a date whose category stays behind, the buffer's own, or a one-off whose
+     * date has passed is left out and counted; a one-off saves from today's month at the earliest. Pays come too. Payees bring
+     * every payee that is not provisional with its other names and choice, and the rules naming them.
+     */
+    copyOf.set(budgetId, (keepCategories, keepPayees) => {
+      const fresh = emptySeed();
+      let leftOut = 0;
+      const ids = new Map<string, string>();
+      const idFor = (old: string) => { const known = ids.get(old); if (known) return known; const made = newId('c'); ids.set(old, made); return made; };
+      const isOrdinary = (l: SeedLeaf) => l.kind === 'normal';
+      const zeroed = (l: SeedLeaf): SeedLeaf => ({ ...structuredClone(l), id: idFor(l.id), allocated: 0, spent: 0, available: 0, cover: 0 });
+      const groupsOut: SeedGroup[] = [];
+      const scheduledOut: SeedScheduledItem[] = [];
+      if (keepCategories) {
+        for (const g of groups) {
+          const categories: SeedCategory[] = g.categories.flatMap((c): SeedCategory[] => {
+            if (c.leaf) return isOrdinary(c.leaf) ? [{ id: idFor(c.id), name: c.name, leaf: zeroed(c.leaf) }] : [];
+            return [{ id: idFor(c.id), name: c.name, items: (c.items ?? []).filter(isOrdinary).map(zeroed) }];
+          });
+          if (g.systemKind && categories.length === 0) continue;
+          groupsOut.push({ id: newId('g'), name: g.name, categories });
+        }
+        const copiedLeaves = new Map(groupsOut.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : []))).map((l) => [l.id, l]));
+        for (const id of buffers) {
+          const to = ids.get(id);
+          const l = to ? copiedLeaves.get(to) : undefined;
+          if (l?.need) { l.need = null; leftOut++; }
+        }
+        const thisMonth = FIXTURE_TODAY.slice(0, 7);
+        for (const s of scheduled) {
+          // The budget id goes with the old budget: makeBudget stamps the new one's on every item.
+          const item: Omit<FixtureBill, 'budgetId'> = { ...structuredClone(s) as FixtureBill };
+          if (item.kind === 'pay') { scheduledOut.push({ ...item, id: newId('si') }); continue; }
+          const to = item.categoryId ? ids.get(item.categoryId) : undefined;
+          const leaf = to ? copiedLeaves.get(to) : undefined;
+          const passed = item.schedule.pattern === 'once' && (item.schedule.anchor ?? '') < FIXTURE_TODAY;
+          // A loan's repayment comes with the loan when it is added: left behind, not counted.
+          if (!leaf && item.categoryId && leafById(item.categoryId)?.kind === 'loanPayment') continue;
+          if (!leaf || !leaf.need || buffers.has(item.categoryId ?? '') || passed) {
+            if (leaf) leaf.need = null;
+            leftOut++;
+            continue;
+          }
+          if (item.schedule.pattern === 'once' && (item.saveFrom ?? '') < thisMonth) item.saveFrom = thisMonth;
+          scheduledOut.push({ ...item, id: newId('si'), categoryId: to ?? null });
+        }
+        fresh.weekCountWeekday = weekday();
+        fresh.groups = groupsOut;
+        fresh.scheduled = scheduledOut;
+        fresh.hiddenIds = [...hidden].filter((id) => ids.has(id)).map(idFor);
+        fresh.bufferIds = [...buffers].filter((id) => ids.has(id)).map(idFor);
+        fresh.priorities = [...priorities].filter(([id]) => ids.has(id)).map(([id, p]) => [idFor(id), p]);
+      }
+      const payeesOut = keepPayees ? listedPayees() : [];
+      if (keepPayees) {
+        fresh.payees = payeesOut.map((p) => ({
+          name: p.name, categoryChoice: p.categoryChoice, otherNames: p.names.filter((n) => normName(n.name) !== normName(p.name)).map((n) => n.name),
+        }));
+        const nameOf = new Map(payeesOut.map((p) => [p.id, p.name]));
+        fresh.payeeRules = payeeRules.flatMap((r) => {
+          const payee = nameOf.get(r.payeeId);
+          return payee ? [{ kind: r.kind, text: r.text, payee }] : [];
+        });
+      }
+      const categoryCount = groupsOut.reduce((n, g) => n + g.categories.reduce((m, c) => m + 1 + (c.items?.length ?? 0), 0), 0);
+      const needs = [...groupsOut.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))].filter((l) => l.need).length;
+      return {
+        seed: fresh,
+        copied: {
+          groups: groupsOut.length, categories: categoryCount, needs, pays: scheduledOut.filter((s) => s.kind === 'pay').length,
+          payees: fresh.payees?.length ?? 0, rules: fresh.payeeRules?.length ?? 0, leftOut,
+        },
+      };
+    });
     const laterBufferAlloc = new Map<string, Map<string, number>>();
     /** FixtureOptions.laterAllocations: a leaf's allocations in later months, by month (never the buffer's, kept above). */
     const laterAlloc = new Map<string, Map<string, number>>();
@@ -4330,14 +4418,25 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     pollVersion: () => signedIn ? wait(fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck)) : fail(401, 'Sign in first.'),
     // ---------- 4.10 ----------
     listBudgets: () => signedInOnly(visibleBudgets),
-    createBudget: (name) => signedInOnly(() => {
+    createBudget: (name, from) => signedInOnly(() => {
       requireAdmin();
       const v = budgetNamed(name);
+      // As BudgetsFeature.CreateAsync (SPEC 4.43): the shape of `from`, then the name, then the source.
+      if (from && !from.budgetId) throw new ApiError(400, 'Choose the budget to start from.');
+      if (from && !from.categories && !from.payees) throw new ApiError(400, 'Choose what to keep from the other budget: its categories, its payees or both.');
       if (nameTaken(v)) throw new ApiError(409, 'Another budget already has that name.');
+      if (from && !budgets.some((x) => x.id === from.budgetId)) throw new ApiError(400, 'That budget no longer exists.');
+      if (from) forBudget(from.budgetId); // the source's data is made on first use
+      const copier = from ? copyOf.get(from.budgetId) : undefined;
+      const copy = from && copier ? copier(from.categories, from.payees) : null;
       // A moment later than the one made before it, so which budget came first is never a tie.
-      const b: StoredBudget = { id: newId('b'), name: v, weekCountWeekday: 'friday', createdAt: new Date(fixtureNow().getTime() + (++budgetsMade) * 1000).toISOString() };
+      const b: StoredBudget = {
+        id: newId('b'), name: v, weekCountWeekday: copy?.seed.weekCountWeekday ?? 'friday',
+        createdAt: new Date(fixtureNow().getTime() + (++budgetsMade) * 1000).toISOString(),
+      };
+      if (copy) SEEDS[b.id] = () => copy.seed;
       budgets = byName([...budgets, b]);
-      return budgetFor(b);
+      return copy ? { ...budgetFor(b), copied: copy.copied } : budgetFor(b);
     }),
     renameBudget: (id, name) => signedInOnly(() => {
       requireAdmin();

@@ -277,6 +277,78 @@ describe('budgets in Settings (SPEC 4.10)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
     expect(await card('Holiday house')).toBeTruthy();
     expect(create).toHaveBeenCalledWith('Holiday house');
+    expect(await screen.findByText('Holiday house created. It is empty: add its accounts first.')).toBeTruthy();
+  });
+
+  it('starts a budget from another: Start from shows both ticks on, sends from, and words the toast from what was copied (SPEC 4.43)', async () => {
+    const create = vi.spyOn(server.api, 'createBudget');
+    open('/settings?section=budget');
+    fireEvent.click(await screen.findByRole('button', { name: '+ New budget' }));
+    type(screen.getByLabelText('Name'), 'Holiday house');
+    const from = screen.getByLabelText('Start from') as HTMLSelectElement;
+    expect(from.value).toBe('');
+    expect(screen.getByText('No accounts, categories or transactions.')).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    await screen.findByRole('option', { name: 'Trying things out' });
+    fireEvent.change(from, { target: { value: 'b-trial' } });
+    expect(screen.getByText('No accounts, money or transactions come across.')).toBeTruthy();
+    const cats = screen.getByRole('checkbox', { name: 'Its categories, needs and pays' }) as HTMLInputElement;
+    const payees = screen.getByRole('checkbox', { name: 'Its payees and payee rules' }) as HTMLInputElement;
+    expect([cats.checked, payees.checked]).toEqual([true, true]);
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
+    expect(await card('Holiday house')).toBeTruthy();
+    expect(create).toHaveBeenCalledWith('Holiday house', { budgetId: 'b-trial', categories: true, payees: true });
+    expect(await screen.findByText("Holiday house created with Trying things out's categories and payees. Add its accounts next.")).toBeTruthy();
+  });
+
+  it('sends only the tick left on, and no from at all with both off or nothing chosen', async () => {
+    const create = vi.spyOn(server.api, 'createBudget');
+    open('/settings?section=budget');
+    fireEvent.click(await screen.findByRole('button', { name: '+ New budget' }));
+    type(screen.getByLabelText('Name'), 'Payees too');
+    await screen.findByRole('option', { name: 'Household' });
+    fireEvent.change(screen.getByLabelText('Start from'), { target: { value: 'b-home' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Its categories, needs and pays' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
+    expect(await card('Payees too')).toBeTruthy();
+    expect(create).toHaveBeenLastCalledWith('Payees too', { budgetId: 'b-home', categories: false, payees: true });
+    expect(await screen.findByText("Payees too created with Household's payees. Add its accounts next.")).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ New budget' }));
+    type(screen.getByLabelText('Name'), 'Neither');
+    await screen.findByRole('option', { name: 'Household' });
+    fireEvent.change(screen.getByLabelText('Start from'), { target: { value: 'b-home' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Its categories, needs and pays' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Its payees and payee rules' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
+    expect(await card('Neither')).toBeTruthy();
+    expect(create).toHaveBeenLastCalledWith('Neither');
+  });
+
+  it('says how many needs and pays could not be copied', async () => {
+    const created = { id: 'b-new', name: 'Copied', weekCountWeekday: 'friday' as const, createdAt: '2026-12-10T00:00:00Z', canEdit: true,
+      copied: { groups: 2, categories: 5, needs: 3, pays: 1, payees: 0, rules: 0, leftOut: 2 } };
+    vi.spyOn(server.api, 'createBudget').mockResolvedValue(created);
+    open('/settings?section=budget');
+    fireEvent.click(await screen.findByRole('button', { name: '+ New budget' }));
+    type(screen.getByLabelText('Name'), 'Copied');
+    await screen.findByRole('option', { name: 'Household' });
+    fireEvent.change(screen.getByLabelText('Start from'), { target: { value: 'b-home' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
+    expect(await screen.findByText("Copied created with Household's categories. Add its accounts next. 2 couldn't be copied.")).toBeTruthy();
+  });
+
+  it('reads the budget list again after a name-taken refusal, since a lost answer may have made the budget', async () => {
+    open('/settings?section=budget');
+    await card('Household');
+    const list = vi.spyOn(server.api, 'listBudgets');
+    fireEvent.click(await screen.findByRole('button', { name: '+ New budget' }));
+    type(screen.getByLabelText('Name'), 'household');
+    await screen.findByRole('option', { name: 'Trying things out' });
+    fireEvent.change(screen.getByLabelText('Start from'), { target: { value: 'b-trial' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
+    expect(await screen.findByText('Another budget already has that name.')).toBeTruthy();
+    await waitFor(() => expect(list).toHaveBeenCalled());
   });
 
   it('opens the create form for the budget menu’s New budget, and takes ?new=1 out of the address', async () => {

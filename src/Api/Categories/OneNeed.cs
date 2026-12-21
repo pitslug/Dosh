@@ -168,11 +168,22 @@ public static class OneNeed
     /// <summary>
     /// The <c>code</c> a need of any kind but none would be refused with on this category, or null when it may hold one. The
     /// read reports it (<c>mayHold</c>), so a stored need on a category that may no longer hold one is explained, not saved.
+    /// It loads whether the category holds line items (only when the category's own fields allow a need) and asks
+    /// <see cref="WhyCannotTake"/>.
     /// </summary>
     public static async Task<string?> WhyCannotTakeAsync(AppDbContext db, Category category) =>
-        category.IsMonthlyBuffer ? MonthlyBufferRule.TakesNoNeedCode
-        : category.Kind == CategoryKind.CardPayment ? OnCardPaymentCode
-        : await CategoryRules.HasItemsAsync(db, category.Id) ? OnParentCode
+        WhyCannotTake(category.IsMonthlyBuffer, category.Kind, holdsItems: false)
+        ?? WhyCannotTake(category.IsMonthlyBuffer, category.Kind, await CategoryRules.HasItemsAsync(db, category.Id));
+
+    /// <summary>
+    /// The one rule for which categories take a need, over what is already loaded: the nominated monthly buffer takes none, nor a
+    /// card's payment category, nor a category holding line items. Pure, so a reader of a whole tree (a new budget from another,
+    /// docs/SPEC.md 4.43) judges it as the write would.
+    /// </summary>
+    public static string? WhyCannotTake(bool isMonthlyBuffer, CategoryKind kind, bool holdsItems) =>
+        isMonthlyBuffer ? MonthlyBufferRule.TakesNoNeedCode
+        : kind == CategoryKind.CardPayment ? OnCardPaymentCode
+        : holdsItems ? OnParentCode
         : null;
 
     /// <summary>

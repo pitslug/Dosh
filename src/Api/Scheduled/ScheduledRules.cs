@@ -50,9 +50,22 @@ public static class ScheduledRules
     /// (the scheduled-items door and the need write): a save-from month is set if and only if the pattern is a one-off; a
     /// one-off is a need by a date (never a pay), has its date and a start date equal to it, no offset and no weekend rule, a
     /// save-from month no later than its date's month, and is never on a loan's payment category. The words reach a person;
-    /// null when the item has the shape.
+    /// null when the item has the shape. It loads the category's kind (only when the item's own fields pass) and asks
+    /// <see cref="OneOffRefusal"/>.
     /// </summary>
     public static async Task<string?> OneOffRefusalAsync(AppDbContext db, ScheduledItem item)
+    {
+        if (OneOffRefusal(item, categoryKind: null) is { } refused) return refused;
+        if (item.Pattern != SchedulePatternKind.Once || item.CategoryId is not Guid categoryId) return null;
+        return OneOffRefusal(item, (await db.Set<Category>().FindAsync(categoryId))?.Kind);
+    }
+
+    /// <summary>
+    /// <see cref="OneOffRefusalAsync"/>'s rule over what is already loaded: the item and the kind of its category (null when it
+    /// has none, or it is not known). Pure, so a reader of a whole tree (a new budget from another, docs/SPEC.md 4.43) judges a
+    /// one-off as the write would.
+    /// </summary>
+    public static string? OneOffRefusal(ScheduledItem item, CategoryKind? categoryKind)
     {
         if (item.Pattern != SchedulePatternKind.Once)
             return item.SaveFrom is null ? null : "Only a need by a date that does not repeat saves from a month.";
@@ -61,8 +74,7 @@ public static class ScheduledRules
         if (item.Anchor is not { } date || item.StartDate != date) return "A need by a date that does not repeat counts from its date: its start date is the date.";
         if (item.OffsetDays != 0 || item.WeekendRule != WeekendRule.None) return OneOffTakesNoRule;
         if (YearMonth.From(saveFrom) > YearMonth.From(date)) return SaveFromAfterDate;
-        if (item.CategoryId is Guid categoryId && await db.Set<Category>().FindAsync(categoryId) is { Kind: CategoryKind.LoanPayment })
-            return "A loan's repayment repeats, so it cannot be set up as a need that does not repeat.";
+        if (categoryKind == CategoryKind.LoanPayment) return "A loan's repayment repeats, so it cannot be set up as a need that does not repeat.";
         return null;
     }
 
