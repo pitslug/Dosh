@@ -90,6 +90,115 @@ public class TrayCoreBackupTests
     }
 
     [Fact]
+    public void A_successful_copy_records_the_folder_it_went_to()
+    {
+        using var rig = TrayRig.Settled();
+        var folder = FolderIn(rig, "a");
+        rig.SettingsFile.Update(s => s with { BackupFolder = folder });
+
+        rig.BeginRunning();
+
+        Assert.Equal(folder, rig.Settings.LastBackupFolder);
+    }
+
+    [Fact]
+    public void A_failed_copy_leaves_the_folder_of_the_last_copy_as_it_was()
+    {
+        using var rig = TrayRig.Settled();
+        var first = FolderIn(rig, "a");
+        rig.SettingsFile.Update(s => s with { BackupFolder = first });
+        rig.BeginRunning();
+
+        rig.Copier.Result = false;
+        rig.Dialogs.Folder = _ => FolderIn(rig, "b");
+        rig.Core.BackupFolderPressed();
+        rig.Pump();
+
+        Assert.Equal(first, rig.Settings.LastBackupFolder);
+    }
+
+    [Fact]
+    public void A_folder_chosen_and_then_quit_before_its_copy_gets_its_copy_once_the_server_answers_at_the_next_start()
+    {
+        // The last copy, an hour old, went to another folder: the one chosen since has none yet.
+        using var rig = TrayRig.Settled(settings: s => s with
+        {
+            BackupFolder = Path.Combine(Path.GetTempPath(), "b"),
+            LastBackupAt = TrayRig.StartTime.AddHours(-1),
+            LastBackupFolder = Path.Combine(Path.GetTempPath(), "a"),
+        });
+        var chosen = rig.Settings.BackupFolder;
+
+        rig.Begin();
+        Assert.Empty(rig.Copier.Folders);
+
+        rig.Run.Answer();
+        rig.Pump();
+
+        Assert.Equal([chosen!], rig.Copier.Folders);
+        Assert.Equal(chosen, rig.Settings.LastBackupFolder);
+    }
+
+    [Fact]
+    public void A_start_whose_folder_had_the_last_copy_waits_for_the_24_hour_rule()
+    {
+        using var rig = TrayRig.Settled();
+        var folder = FolderIn(rig, "a");
+        rig.SettingsFile.Update(s => s with
+        {
+            BackupFolder = folder,
+            LastBackupAt = TrayRig.StartTime.AddHours(-1),
+            // Written by another hand, with a trailing separator and other capitals: still the same folder on Windows.
+            LastBackupFolder = folder.ToUpperInvariant() + Path.DirectorySeparatorChar,
+        });
+
+        rig.BeginRunning();
+
+        Assert.Empty(rig.Copier.Folders);
+    }
+
+    [Fact]
+    public void A_settings_file_from_before_the_folder_was_recorded_takes_its_copies_under_the_24_hour_rule_only()
+    {
+        // An existing install: copies were going to its folder, and the file names no folder for the last copy.
+        using var rig = TrayRig.Settled();
+        var folder = FolderIn(rig, "a");
+        rig.SettingsFile.Update(s => s with { BackupFolder = folder, LastBackupAt = TrayRig.StartTime.AddHours(-1) });
+
+        rig.BeginRunning();
+        Assert.Empty(rig.Copier.Folders);
+
+        rig.Clock.Advance(TimeSpan.FromHours(24));
+        rig.Core.Housekeep();
+        rig.Pump();
+        Assert.Equal([folder], rig.Copier.Folders);
+        Assert.Equal(folder, rig.Settings.LastBackupFolder);
+    }
+
+    [Fact]
+    public void A_start_copy_into_a_folder_with_none_yet_that_fails_is_announced_at_once_and_is_not_retried_every_hour()
+    {
+        using var rig = TrayRig.Settled();
+        var folder = FolderIn(rig, "b");
+        rig.SettingsFile.Update(s => s with
+        {
+            BackupFolder = folder,
+            LastBackupAt = TrayRig.StartTime.AddHours(-1),
+            LastBackupFolder = FolderIn(rig, "a"),
+        });
+        rig.Copier.Result = false;
+
+        rig.BeginRunning();
+        Assert.Equal([folder], rig.Copier.Folders);
+        Assert.Equal([TrayWords.BackupFailedNotice], rig.Desktop.Notices);
+
+        rig.Clock.Advance(TimeSpan.FromHours(1));
+        rig.Core.Housekeep();
+        rig.Pump();
+        Assert.Single(rig.Copier.Folders);
+    }
+
+    [Fact]
     public void A_failing_daily_copy_is_announced_once_a_day_and_the_menu_says_so_until_a_copy_succeeds()
     {
         using var rig = TrayRig.Settled();

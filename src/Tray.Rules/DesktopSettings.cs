@@ -7,7 +7,7 @@ namespace Budgeting.Tray.Rules;
 
 /// <summary>
 /// What the tray keeps in <c>desktop.json</c> in the data folder (docs/SPEC.md 4.34): the port, the backup folder, this
-/// install's id, the last backup's time and outcome, and whether the first start has happened. A field that is missing
+/// install's id, the last backup's time, outcome and folder, and whether the first start has happened. A field that is missing
 /// or fails its check is null (or false).
 /// </summary>
 public sealed record DesktopSettings(
@@ -18,6 +18,12 @@ public sealed record DesktopSettings(
     bool LastBackupFailed,
     bool FirstStartDone)
 {
+    /// <summary>
+    /// The folder the last successful copy went to (docs/SPEC.md 4.34). A folder set that differs from it has had no copy
+    /// yet, so the next start asks for one. Missing in a file written before it was kept: read as the folder set.
+    /// </summary>
+    public string? LastBackupFolder { get; init; }
+
     /// <summary>Every field missing: a first start.</summary>
     public static DesktopSettings Empty { get; } = new(null, null, null, null, false, false);
 }
@@ -82,9 +88,11 @@ public static partial class DesktopSettingsFile
                 && e.TryGetDateTimeOffset(out var t) ? t : (DateTimeOffset?)null);
             var lastBackupFailed = Field(root, "lastBackupFailed", e => e.ValueKind == JsonValueKind.True ? true : (bool?)null);
             var firstStartDone = Field(root, "firstStartDone", e => e.ValueKind == JsonValueKind.True ? true : (bool?)null);
+            var lastBackupFolder = Field(root, "lastBackupFolder", e => e.ValueKind == JsonValueKind.String
+                && e.GetString() is { } s && Path.IsPathFullyQualified(s) ? s : null);
 
             return new DesktopSettings(port, backupFolder, installId, lastBackupAt, lastBackupFailed ?? false,
-                firstStartDone ?? false);
+                firstStartDone ?? false) { LastBackupFolder = lastBackupFolder };
         }
     }
 
@@ -111,6 +119,7 @@ public static partial class DesktopSettingsFile
             if (value.LastBackupAt is { } at) json.WriteString("lastBackupAt", at);
             json.WriteBoolean("lastBackupFailed", value.LastBackupFailed);
             json.WriteBoolean("firstStartDone", value.FirstStartDone);
+            if (value.LastBackupFolder is { } lastFolder) json.WriteString("lastBackupFolder", lastFolder);
             json.WriteEndObject();
         }
         AtomicFile.WriteAllText(path, Encoding.UTF8.GetString(buffer.ToArray()));

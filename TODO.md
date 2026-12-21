@@ -3,7 +3,6 @@
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
 - The Windows app (tray app at sign-in; owner, 17 December 2026). Its bank feed set-up is done: `docs/PRIVACY.md` on GitHub is the one privacy notice, the server's `/privacy` page and operator fields are gone, and Settings shows the public key to paste into openfeed beside the key address (`docs/SPEC.md` 4.17). Connecting a bank from the Windows app works: openfeed accepts the `http://127.0.0.1:<port>` return address (owner, 19 December 2026, on 0.11.4-test.4).
-- Tray: a backup folder chosen and then quit before its copy runs gets its first copy only under the 24-hour rule (`copyAsked` is in memory); storing the folder the last copy went to beside `LastBackupAt` would fix that.
 
 - Install from the web page (one-click update), a known limit accepted (19 December 2026; loses no data): SPEC 4.35's "the tray never acts after the server has said no" rests on the 0.5 s between the tray's 1.5 s freshness and the server's 2 s wait, the floor of a file-plus-events exchange. Leave the timing as it is; replace the exchange with a duplex named pipe only if it ever matters, and do not add more steps.
 - Install from the web page, cosmetic and accepted (review, 19 December 2026): a menu-started Restart to update opens no browser tab once a page's Install was answered taken during it, even if that page never got its 202 (its caller left, or the answer was lost on the way).

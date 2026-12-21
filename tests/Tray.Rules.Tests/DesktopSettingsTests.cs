@@ -26,6 +26,21 @@ public class DesktopSettingsTests
     }
 
     [Fact]
+    public void The_folder_of_the_last_copy_reads_back_and_one_that_is_not_a_full_path_reads_as_missing()
+    {
+        using var folder = new TestFolder();
+        var path = folder.File("desktop.json");
+        var value = DesktopSettings.Empty with { BackupFolder = folder.Path, LastBackupFolder = folder.Path };
+        DesktopSettingsFile.Write(path, value);
+        Assert.Equal(value, DesktopSettingsFile.Read(path));
+
+        Assert.Null(ReadText(folder, """{"lastBackupFolder": "backups"}""").LastBackupFolder);
+        Assert.Null(ReadText(folder, """{"lastBackupFolder": 5}""").LastBackupFolder);
+        Assert.Null(ReadText(folder, """{"lastBackupFolder": "\ud800"}""").LastBackupFolder);
+        Assert.Null(ReadText(folder, """{"port": 47815}""").LastBackupFolder);
+    }
+
+    [Fact]
     public void A_missing_file_reads_as_every_field_missing()
     {
         using var folder = new TestFolder();
