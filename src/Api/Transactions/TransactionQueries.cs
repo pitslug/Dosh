@@ -92,18 +92,27 @@ public sealed class TransactionQueries(AppDbContext db)
     /// banner's counts apply the counting rule (<see cref="TransactionRules.CountsForAttention"/>) to every row, with no
     /// narrowing in SQL in front of it.
     /// </summary>
-    public async Task<AllAccountsList> AllAccountsAsync(AllAccountsQuery raw)
+    public async Task<AllAccountsList> AllAccountsAsync(AllAccountsQuery raw) => (await AllAccountsWithVersionsAsync(raw, waitingOnly: false)).List;
+
+    /// <summary>
+    /// The All accounts list as the AI assistant reads it (docs/SPEC.md 4.42): <paramref name="waitingOnly"/> keeps only the rows waiting
+    /// for approval, and the answer also gives the revision, as read, of each row on the page that waits, from the same read. Not an
+    /// HTTP filter: the page has none.
+    /// </summary>
+    internal async Task<(AllAccountsList List, IReadOnlyDictionary<Guid, int> Versions)> AllAccountsWithVersionsAsync(AllAccountsQuery raw, bool waitingOnly)
     {
-        var (query, open, matched, rowsOf) = await MatchAsync(raw);
+        var (query, open, matched, rowsOf) = await MatchAsync(raw, waitingOnly);
         long outCents = 0, inCents = 0;
         foreach (var t in matched)
             foreach (var amount in CountedAmounts(t, query, rowsOf))
                 if (amount < 0) outCents -= amount;
                 else inCents += amount;
 
-        var page = matched.Skip(query.Offset).Take(query.Limit).Select(t => rowsOf.LedgerRow(t)).ToList();
+        var shown = matched.Skip(query.Offset).Take(query.Limit).ToList();
+        var page = shown.Select(t => rowsOf.LedgerRow(t)).ToList();
         var next = query.Offset + query.Limit < matched.Count ? query.Offset + query.Limit : (int?)null;
-        return new AllAccountsList(
+        var versions = shown.Where(t => t.NeedsApproval).ToDictionary(t => t.Id, t => t.Revision);
+        return (new AllAccountsList(
             page, matched.Count, outCents, inCents,
             open.Count(t => t.NeedsApproval && rowsOf.NeedsAttention(t)),
             open.Count(rowsOf.CountsToCategorise),
@@ -111,7 +120,7 @@ public sealed class TransactionQueries(AppDbContext db)
         {
             Fingerprint = Fingerprint(matched.Select(t => (t.Id, t.Revision))),
             AssistantCount = open.Count(rowsOf.AssistantMarkShows),
-        };
+        }, versions);
     }
 
     /// <summary>
@@ -138,9 +147,9 @@ public sealed class TransactionQueries(AppDbContext db)
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    private async Task<(ReadQuery Query, List<Transaction> Open, List<Transaction> Matched, RegisterRows RowsOf)> MatchAsync(AllAccountsQuery raw)
+    private async Task<(ReadQuery Query, List<Transaction> Open, List<Transaction> Matched, RegisterRows RowsOf)> MatchAsync(AllAccountsQuery raw, bool waitingOnly = false)
     {
-        var query = await ReadQueryAsync(raw);
+        var query = await ReadQueryAsync(raw) with { WaitingOnly = waitingOnly };
 
         var all = await db.Set<Transaction>().AsNoTracking().ToListAsync();
         var legsByPair = all.Where(t => t.TransferPairId is not null && t.SplitParentId is null).ToLookup(t => t.TransferPairId!.Value);
@@ -180,6 +189,7 @@ public sealed class TransactionQueries(AppDbContext db)
         if (q.CategoryId is Guid categoryId && !rowsOf.IsInCategory(t, categoryId)) return false;
         if (q.AttentionOnly && !rowsOf.CountsForAttention(t)) return false;
         if (q.AssistantOnly && !rowsOf.AssistantMarkShows(t)) return false;
+        if (q.WaitingOnly && !t.NeedsApproval) return false;
         return true;
     }
 
@@ -209,6 +219,9 @@ public sealed class TransactionQueries(AppDbContext db)
     {
         /// <summary><c>category=assistant</c>: the rows whose assistant's mark shows (docs/SPEC.md 4.42).</summary>
         public bool AssistantOnly { get; init; }
+
+        /// <summary>Only the rows waiting for approval: the AI assistant's <c>waiting</c> (docs/SPEC.md 4.42), not an HTTP filter.</summary>
+        public bool WaitingOnly { get; init; }
     }
 
     /// <summary>

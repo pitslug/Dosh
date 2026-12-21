@@ -92,18 +92,21 @@ public sealed record AssistantAccounts(IReadOnlyList<AssistantAccount> Accounts)
 public sealed record AssistantSplit(string? Category, long AmountCents, string? Note);
 
 /// <summary><c>TransferWith</c>: the account at a transfer's other end. <c>Payee</c> and every <c>Note</c> only with payees.</summary>
+/// <summary><c>Id</c> and <c>Version</c> only on a row waiting for approval, for a key that may change (docs/SPEC.md 4.42).</summary>
 public sealed record AssistantTransaction(
-    DateOnly Date, string Account, long AmountCents, string? Payee, string? Category, bool? Income, string? TransferWith, bool? StartingBalance, string? Note,
+    Guid? Id, int? Version, DateOnly Date, string Account, long AmountCents, string? Payee, string? Category, bool? Income, string? TransferWith, bool? StartingBalance, string? Note,
     TransactionState State, bool? WaitsForApproval, IReadOnlyList<AssistantSplit>? Splits);
 
 /// <summary>Every figure is of the rows the filters match. What waits in the whole budget is <see cref="AssistantAccount"/>'s to say.</summary>
 public sealed record AssistantTransactions(
     int TotalCount, long OutCents, long InCents, int? NextOffset, IReadOnlyList<AssistantTransaction> Transactions)
 {
-    public static AssistantTransactions From(AllAccountsList list, IReadOnlyDictionary<Guid, string> accountNames, bool payees) => new(
+    /// <param name="versions">For a key that may change, the version of each row on the page that waits for approval; null otherwise.</param>
+    public static AssistantTransactions From(AllAccountsList list, IReadOnlyDictionary<Guid, string> accountNames, bool payees,
+        IReadOnlyDictionary<Guid, int>? versions = null) => new(
         list.TotalCount, list.OutCents, list.InCents, list.NextOffset,
         list.Transactions.Select(t => new AssistantTransaction(
-            t.Date, t.AccountName, t.AmountCents, payees ? t.PayeeName : null, t.CategoryName ?? t.TransferCategory?.CategoryName,
+            versions?.ContainsKey(t.Id) == true ? t.Id : null, versions?.TryGetValue(t.Id, out var version) == true ? version : null, t.Date, t.AccountName, t.AmountCents, payees ? t.PayeeName : null, t.CategoryName ?? t.TransferCategory?.CategoryName,
             t.IsIncome || t.TransferCategory?.IsIncome == true ? true : null,
             t.TransferAccountId is Guid other ? accountNames.GetValueOrDefault(other) : null, t.IsStartingBalance ? true : null,
             Note(t.Memo, payees), t.State, t.NeedsApproval ? true : null,
