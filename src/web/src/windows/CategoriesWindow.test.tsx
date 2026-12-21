@@ -41,9 +41,16 @@ const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 const trial = () => server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
 const win = () => within(screen.getByRole('dialog', { name: 'Categories' }));
 const group = (name: string) => within(win().getByRole('group', { name: `Group ${name}` }));
-/** The row of a category or line item in the window, by its name, or by its Rename button while the name is a box. */
+/** The row of a category or line item in the window, by its name, or by its box while the name is being changed. */
 const row = (name: string) => within(must([...screen.getByRole('dialog', { name: 'Categories' }).querySelectorAll<HTMLElement>('li.mrow')]
-  .find((li) => li.querySelector('.mname')?.textContent === name || li.querySelector(`[aria-label="Rename ${name}"]`))));
+  .find((li) => li.querySelector('.mname')?.textContent === name || li.querySelector(`input[aria-label="New name for ${name}"]`))));
+/** A row's ⋯ (a category's or line item's by its name, a group's as `group {name}`), which opens its row menu (owner, 21 December 2026). */
+const more = (name: string) => win().getByRole('button', { name: `More for ${name}` });
+/** Opens the row menu of `name` from its ⋯ and chooses `item`. */
+function choose(name: string, item: string) {
+  fireEvent.click(more(name));
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: item }));
+}
 
 /** Opens the budget page of `budgetId` and the Categories window from its budget menu, and waits for the groups. */
 async function categories(budgetId = FIXTURE_BUDGET_ID, firstGroup = 'Bills') {
@@ -135,18 +142,18 @@ describe('the Categories window', () => {
     expect(update.mock.calls.some(([, body]) => 'sortOrder' in body)).toBe(false);
 
     // Hobbies holds money this month: Hide asks first (below), then returns it and hides in one write.
-    fireEvent.click(day().getByRole('button', { name: 'Hide Hobbies' }));
+    choose('Hobbies', 'Hide');
     fireEvent.click(await day().findByRole('button', { name: 'Return to Unallocated, then hide' }), { detail: 1 });
     await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(expect.any(String), 'tr-hobbies', 'month', 'now'));
     expect(await day().findByRole('button', { name: 'Show Hobbies' })).toBeTruthy();
 
-    fireEvent.click(day().getByRole('button', { name: 'Add a line item to Reading' }));
+    choose('Reading', 'Add a line item');
     add(day().getByLabelText('New line item in Reading'), 'Magazines');
     await waitFor(() => expect(create).toHaveBeenCalledWith({ groupId: 'tr-day', parentId: expect.any(String), name: 'Magazines' }));
     expect(await day().findByText('Magazines')).toBeTruthy();
 
     // Delete asks first, inside the window.
-    fireEvent.click(day().getByRole('button', { name: 'Delete Magazines' }));
+    choose('Magazines', 'Delete…');
     expect(remove).not.toHaveBeenCalled();
     expect(row('Magazines').getByRole('alert').textContent).toBe('Delete Magazines?');
     fireEvent.click(day().getByRole('button', { name: 'Yes, delete' }));
@@ -158,9 +165,9 @@ describe('the Categories window', () => {
   it('Cancel puts the row back as it was and sends nothing', async () => {
     const remove = vi.spyOn(trial(), 'deleteCategory');
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
-    fireEvent.click(win().getByRole('button', { name: 'Delete Hobbies' }));
+    choose('Hobbies', 'Delete…');
     fireEvent.click(win().getByRole('button', { name: 'Cancel' }));
-    expect(win().getByRole('button', { name: 'Delete Hobbies' })).toBeTruthy();
+    expect(document.activeElement).toBe(more('Hobbies'));
     expect(remove).not.toHaveBeenCalled();
   });
 });
@@ -597,7 +604,7 @@ describe('Move to', () => {
   const option = (label: string) => must(options().find((o) => o.getAttribute('data-label') === label));
   const box = (name: string) => screen.getByRole('combobox', { name: `Move ${name} to` });
   function openMove(name: string) {
-    fireEvent.click(win().getByRole('button', { name: `Move ${name} to another group or category` }));
+    choose(name, 'Move to…');
     return box(name);
   }
 
@@ -687,7 +694,7 @@ describe('Move to', () => {
     fireEvent.change(q, { target: { value: 'Loans and cards: Credit card payment' } });
     fireEvent.keyDown(q, { key: 'Enter' });
     expect((await row('Fuel').findByRole('alert')).textContent).toBe('Credit card payment is a payment category, so it cannot hold line items.');
-    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    expect(document.activeElement).toBe(more('Fuel'));
   });
 
   it('refuses a category holding line items under another category, in the server’s words', async () => {
@@ -722,11 +729,11 @@ describe('Move to', () => {
     expect(screen.getByRole('listbox', { name: 'Destinations' })).toBeTruthy();
   });
 
-  it('Escape closes the list and gives its button the focus; the next Escape closes the window', async () => {
+  it('Escape closes the list and gives the row’s ⋯ the focus; the next Escape closes the window', async () => {
     await categories();
     const q = openMove('Fuel');
-    const button = win().getByRole('button', { name: 'Move Fuel to another group or category' });
-    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const button = more('Fuel');
+    expect(screen.getByRole('dialog', { name: 'Move Fuel to' })).toBeTruthy();
     fireEvent.keyDown(q, { key: 'Escape' });
     expect(screen.queryByRole('listbox', { name: 'Destinations' })).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
@@ -756,14 +763,14 @@ describe('Name what is there (a line item under a category with history)', () =>
     .map((x) => x.textContent);
   async function askOnAdd() {
     const qc = await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Add a line item to Groceries' }));
+    choose('Groceries', 'Add a line item');
     add(win().getByLabelText('New line item in Groceries'), 'Fuel card');
     expect(await win().findByText(ASK)).toBeTruthy();
     return qc;
   }
   async function askOnMove() {
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    choose('Fuel', 'Move to…');
     const q = screen.getByRole('combobox', { name: 'Move Fuel to' });
     fireEvent.change(q, { target: { value: 'Living: Groceries' } });
     fireEvent.keyDown(q, { key: 'Enter' });
@@ -786,7 +793,7 @@ describe('Name what is there (a line item under a category with history)', () =>
     expect(win().queryByText(ASK)).toBeNull();
     expect(await screen.findByText('Fuel card added to Groceries')).toBeTruthy();
     // The new category has the old name and its place; it takes line items, so its button is where the focus goes.
-    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Add a line item to Groceries' })));
+    await waitFor(() => expect(document.activeElement).toBe(more('Groceries')));
   });
 
   it('moving: on the server’s code, asks under the row, then sends the move again with the name', async () => {
@@ -801,7 +808,7 @@ describe('Name what is there (a line item under a category with history)', () =>
     await waitFor(() => expect(itemsOf('Groceries')).toEqual(['Weekly shop', 'Fuel']));
     expect(await screen.findByText('Fuel is now a line item under Living: Groceries')).toBeTruthy();
     // The toast can land before the focus moves on a slow machine (CI, 13 December 2026): wait for it.
-    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' })));
+    await waitFor(() => expect(document.activeElement).toBe(more('Fuel')));
   });
 
   it('a refused name shows the server’s words in the same place and keeps the box and what was typed', async () => {
@@ -839,21 +846,21 @@ describe('Name what is there (a line item under a category with history)', () =>
     expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
   });
 
-  it('Escape or Cancel after Move to gives Move to the focus back and sends nothing more', async () => {
+  it('Escape or Cancel after Move to gives its ⋯ the focus back and sends nothing more', async () => {
     const update = vi.spyOn(home(), 'updateCategory');
     await askOnMove();
     fireEvent.keyDown(holdBox(), { key: 'Escape' });
     expect(win().queryByText(ASK)).toBeNull();
-    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    expect(document.activeElement).toBe(more('Fuel'));
     await askOnMoveAgain();
     fireEvent.click(win().getByRole('button', { name: 'Cancel' }));
     expect(win().queryByText(ASK)).toBeNull();
-    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    expect(document.activeElement).toBe(more('Fuel'));
     expect(update).toHaveBeenCalledTimes(2);
     expect(update).not.toHaveBeenCalledWith('fuel', expect.objectContaining({ holdExistingAs: expect.anything() }));
 
     async function askOnMoveAgain() {
-      fireEvent.click(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+      choose('Fuel', 'Move to…');
       const q = screen.getByRole('combobox', { name: 'Move Fuel to' });
       fireEvent.change(q, { target: { value: 'Living: Groceries' } });
       fireEvent.keyDown(q, { key: 'Enter' });
@@ -888,7 +895,7 @@ describe('Name what is there (a line item under a category with history)', () =>
       .mockRejectedValueOnce(new ApiError(409, 'Pets already has transactions or allocations, so it cannot hold line items.', null, 'category_has_history'))
       .mockRejectedValueOnce(new ApiError(400, 'Pets has no transactions, allocations or need to hold. Send it without holdExistingAs.', null, 'category_has_no_history'));
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Add a line item to Pets' }));
+    choose('Pets', 'Add a line item');
     add(win().getByLabelText('New line item in Pets'), 'Food');
     const box = await win().findByLabelText('Name for what is in Pets');
     fireEvent.change(box, { target: { value: 'Vet' } });
@@ -947,7 +954,7 @@ describe('Hide in the window', () => {
     const update = vi.spyOn(home(), 'updateCategory');
     const move = vi.spyOn(home(), 'moveMoney');
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     const question = await row('Fuel').findByRole('alert');
     expect(question.textContent).toBe(`Fuel holds ${formatMoney(holds)}.`);
     const go = row('Fuel').getByRole('button', { name: GO });
@@ -971,7 +978,7 @@ describe('Hide in the window', () => {
     server.api = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'fuel', month: '2027-01', cents: 12000 }] });
     const holds = await available('fuel');
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     expect((await row('Fuel').findByRole('alert')).textContent)
       .toBe(`Fuel holds ${formatMoney(holds)}. Later months' $120.00 goes back to Unallocated too.`);
     fireEvent.click(row('Fuel').getByRole('button', { name: GO }), { detail: 1 });
@@ -980,7 +987,7 @@ describe('Hide in the window', () => {
 
   it('a refused hide hides nothing and shows the server’s words in the question, which follows the newer read', async () => {
     const qc = await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     const go = await row('Fuel').findByRole('button', { name: GO });
     await overspend('fuel');
     const updates = updatesNow(qc);
@@ -994,28 +1001,28 @@ describe('Hide in the window', () => {
     expect(await hidden('fuel')).toBe(false);
   });
 
-  it('a newer read that leaves nothing to ask closes the question, with the focus on Hide, and nothing is hidden', async () => {
+  it('a newer read that leaves nothing to ask closes the question, with the focus on its ⋯, and nothing is hidden', async () => {
     const qc = await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     await row('Fuel').findByRole('button', { name: GO });
     const f = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures;
     await home().setAllocation(thisMonth(), 'fuel', f.allocatedCents - f.availableCents);
     await act(async () => { await qc.invalidateQueries({ queryKey: keys.budgetAll(FIXTURE_BUDGET_ID) }); });
     await waitFor(() => expect(row('Fuel').queryByRole('alert')).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+    await waitFor(() => expect(document.activeElement).toBe(more('Fuel')));
     expect(await hidden('fuel')).toBe(false);
   });
 
-  it('Cancel and Escape put the row back with the focus on Hide; Escape does not close the window', async () => {
+  it('Cancel and Escape put the row back with the focus on its ⋯; Escape does not close the window', async () => {
     const hideSpy = vi.spyOn(home(), 'hideCategory');
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     fireEvent.click(await row('Fuel').findByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    await waitFor(() => expect(document.activeElement).toBe(more('Fuel')));
+    choose('Fuel', 'Hide');
     const go = await row('Fuel').findByRole('button', { name: GO });
     expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
-    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+    await waitFor(() => expect(document.activeElement).toBe(more('Fuel')));
     expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
     expect(hideSpy).not.toHaveBeenCalled();
   });
@@ -1025,7 +1032,7 @@ describe('Hide in the window', () => {
     expect(over).toBeLessThan(0);
     const hideSpy = vi.spyOn(home(), 'hideCategory');
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Eating out' }));
+    choose('Eating out', 'Hide');
     expect((await row('Eating out').findByRole('alert')).textContent).toBe(`Eating out is overspent by ${formatMoney(-over)}. Cover it first.`);
     expect(hideSpy).not.toHaveBeenCalled();
   });
@@ -1035,7 +1042,8 @@ describe('Hide in the window', () => {
     const hideSpy = vi.spyOn(home(), 'hideCategory');
     const update = vi.spyOn(home(), 'updateCategory');
     await categories();
-    fireEvent.click(await win().findByRole('button', { name: 'Hide Spare' }));
+    await win().findByRole('button', { name: 'More for Spare' });
+    choose('Spare', 'Hide');
     expect(await win().findByRole('button', { name: 'Show Spare' })).toBeTruthy();
     expect(hideSpy).toHaveBeenCalledWith(thisMonth(), spare.id, 'month', 'now');
     expect(update).not.toHaveBeenCalled();
@@ -1059,11 +1067,11 @@ describe('Hide in the window', () => {
   it('a hide still on its way for one row neither closes another row’s question nor moves the focus to it', async () => {
     const { spy, release } = holdHide();
     const qc = await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     fireEvent.click(await row('Fuel').findByRole('button', { name: GO }), { detail: 1 });
     try {
       await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      choose('Household', 'Hide');
       const goB = await row('Household').findByRole('button', { name: GO });
       await waitFor(() => expect(document.activeElement).toBe(goB));
     } finally {
@@ -1082,12 +1090,12 @@ describe('Hide in the window', () => {
   it('Cancel on the question takes a refusal’s words with it', async () => {
     vi.spyOn(home(), 'hideCategory').mockRejectedValueOnce(new ApiError(409, 'Someone else changed this month. Try again.'));
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     fireEvent.click(await row('Fuel').findByRole('button', { name: GO }), { detail: 1 });
     expect(await row('Fuel').findByText('Someone else changed this month. Try again.')).toBeTruthy();
     expect(row('Fuel').getByRole('button', { name: GO }).getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(row('Fuel').getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+    await waitFor(() => expect(document.activeElement).toBe(more('Fuel')));
     expect(row('Fuel').queryByRole('alert')).toBeNull();
     expect(await hidden('fuel')).toBe(false);
   });
@@ -1097,11 +1105,11 @@ describe('Hide in the window', () => {
     const { release } = holdHide();
     const qc = await categories();
     const household = await available('household');
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     fireEvent.click(await row('Fuel').findByRole('button', { name: GO }), { detail: 1 });
     let updates = 0;
     try {
-      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      choose('Household', 'Hide');
       expect(await row('Household').findByText(`Household holds ${formatMoney(household)}.`)).toBeTruthy();
       // Elsewhere, before Fuel's hide reaches the server, Fuel is overspent and more is allocated to Household.
       await overspend('fuel');
@@ -1123,7 +1131,7 @@ describe('Hide in the window', () => {
       const holds = await available('fuel');
       const { spy, release } = holdHide();
       await categories();
-      fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+      choose('Fuel', 'Hide');
       const go = await row('Fuel').findByRole('button', { name: GO });
       fireEvent.click(go, { detail: 1 });
       try {
@@ -1134,7 +1142,7 @@ describe('Hide in the window', () => {
         await waitFor(() => expect(row('Fuel').queryByRole('button', { name: GO })).toBeNull());
         expect(document.getElementById('toast')?.textContent).toBe('Fuel is still being hidden.');
         expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
-        await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+        await waitFor(() => expect(document.activeElement).toBe(more('Fuel')));
       } finally {
         release();
       }
@@ -1149,7 +1157,7 @@ describe('Hide in the window', () => {
   it('a hide still on its way when the window was closed stops Hide on that row after it is opened again', async () => {
     const { spy, release } = holdHide();
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     fireEvent.click(await row('Fuel').findByRole('button', { name: GO }), { detail: 1 });
     try {
       await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
@@ -1161,7 +1169,7 @@ describe('Hide in the window', () => {
       const read = vi.spyOn(home(), 'getBudget');
       const reads = read.mock.calls.length;
       expect(document.getElementById('toast')?.textContent).not.toBe('Fuel is still being hidden.');
-      fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+      choose('Fuel', 'Hide');
       expect(read.mock.calls.length).toBe(reads);
       expect(win().queryByRole('button', { name: GO })).toBeNull();
       await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Fuel is still being hidden.'));
@@ -1181,9 +1189,9 @@ describe('Hide in the window', () => {
     await waitFor(() => expect(qc.isFetching()).toBe(0));
     // Fuel's press reads (held); Household's press reads after it and answers first.
     vi.spyOn(h, 'getBudget').mockImplementationOnce(async (...args) => { const answer = await original(...args); await held; return answer; });
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     try {
-      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      choose('Household', 'Hide');
       const goB = await row('Household').findByRole('button', { name: GO });
       await waitFor(() => expect(document.activeElement).toBe(goB));
     } finally {
@@ -1201,7 +1209,7 @@ describe('Hide in the window', () => {
     it(`${what} that lands after the window was closed by Done is a toast`, async () => {
       const { release } = holdHide(refusal);
       await categories();
-      fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+      choose('Fuel', 'Hide');
       fireEvent.click(await row('Fuel').findByRole('button', { name: GO }), { detail: 1 });
       try {
         fireEvent.click(win().getByRole('button', { name: 'Done' }));
@@ -1217,7 +1225,7 @@ describe('Hide in the window', () => {
   it('a budget read begun before the window’s hide never lands as current: the hide’s answer shows', async () => {
     const h = home();
     const qc = await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    choose('Fuel', 'Hide');
     const go = await row('Fuel').findByRole('button', { name: GO });
     await waitFor(() => expect(qc.isFetching()).toBe(0));
     const key = keys.budget(FIXTURE_BUDGET_ID, thisMonth(), 'month', 'now');
@@ -1250,17 +1258,17 @@ describe('the server’s refusals and the rest', () => {
   it('shows a refused delete under its row, in the server’s words', async () => {
     vi.spyOn(trial(), 'deleteCategory').mockRejectedValue(new ApiError(409, 'Hobbies has transactions. Move them to another category first.'));
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
-    fireEvent.click(win().getByRole('button', { name: 'Delete Hobbies' }));
+    choose('Hobbies', 'Delete…');
     fireEvent.click(win().getByRole('button', { name: 'Yes, delete' }));
     expect((await row('Hobbies').findByRole('alert')).textContent).toBe('Hobbies has transactions. Move them to another category first.');
   });
 
   it('shows the server’s reason under the row when an open account’s payment category cannot be hidden', async () => {
     await categories();
-    fireEvent.click(win().getByRole('button', { name: 'Hide Credit card payment' }));
+    choose('Credit card payment', 'Hide');
     const alert = await row('Credit card payment').findByRole('alert');
     expect(alert.textContent).toBe('Credit card payment is the payment category of Credit card. Close the account to hide it.');
-    expect(win().getByRole('button', { name: 'Hide Credit card payment' })).toBeTruthy();
+    expect(more('Credit card payment')).toBeTruthy();
   });
 
   it('hides and shows a closed account’s payment category like any other', async () => {
@@ -1268,7 +1276,9 @@ describe('the server’s refusals and the rest', () => {
     await home().closeAccount(card.id);
     await categories();
     fireEvent.click(await win().findByRole('button', { name: 'Show Old Wattle card' }));
-    fireEvent.click(await win().findByRole('button', { name: 'Hide Old Wattle card' }));
+    // Shown again, its Show is gone and its menu says Hide.
+    await waitFor(() => expect(win().queryByRole('button', { name: 'Show Old Wattle card' })).toBeNull());
+    choose('Old Wattle card', 'Hide');
     expect(await win().findByRole('button', { name: 'Show Old Wattle card' })).toBeTruthy();
     expect(win().queryByRole('alert')).toBeNull();
   });

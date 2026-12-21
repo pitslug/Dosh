@@ -74,6 +74,27 @@ public class LoanSimulatorStartTests
     }
 
     [Fact]
+    public async Task The_accounts_read_gives_each_loan_the_owing_today_the_start_fills_in_and_nothing_for_other_kinds()
+    {
+        // Owner, 21 December 2026: the picker shows "Owing today", the start's figure, not the side panel's balance.
+        using var app = new FixedDateApp(Today);
+        var api = app.Api;
+        var loan = await LoanAsync(api);
+        await api.CreateTransaction(new { accountId = loan, date = "2026-12-01", amountCents = 100_000 });
+        await api.CreateTransaction(new { accountId = loan, date = Today, amountCents = 20_000 }); // today counts
+        await api.CreateTransaction(new { accountId = loan, date = "2026-12-30", amountCents = 500_000 }); // after today
+        var cash = await api.CreateAccount("Everyday", openingCents: 5_000);
+
+        var account = await api.Account(loan);
+        var start = await api.Get(Start(loan));
+
+        Assert.Equal(-39_380_000, account.Cents("balanceCents"));
+        Assert.Equal(39_880_000, account.Cents("owingTodayCents"));
+        Assert.Equal(start.GetProperty("inputs").Cents("balanceCents"), account.Cents("owingTodayCents"));
+        Assert.Equal(JsonValueKind.Null, (await api.Account(cash)).GetProperty("owingTodayCents").ValueKind);
+    }
+
+    [Fact]
     public async Task A_loan_with_no_terms_and_no_rate_says_what_is_missing()
     {
         using var app = new FixedDateApp(Today);

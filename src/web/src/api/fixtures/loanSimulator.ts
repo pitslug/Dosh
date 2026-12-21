@@ -26,6 +26,13 @@ export const PROPERTY_ACCOUNT_WORDS = 'Choose a property tracking account.';
 export const ONLY_A_LOAN = 'Only a loan can be simulated.';
 export const NOTHING_OWING = 'This loan has nothing owing.';
 
+/**
+ * As AccountBalances.OwingTodayAsync: what a loan owes from its top-level rows dated today or earlier. The start's balance and
+ * the accounts read's `owingTodayCents` both come from it, so the picker and the start never differ.
+ */
+export const owingToday = (rows: readonly { date: string; amountCents: number }[], today: string): number =>
+  0 - rows.filter((t) => t.date <= today).reduce((s, t) => s + t.amountCents, 0);
+
 /** The owner's example figures (LoanSimKit.Example): the inputs the recorded answers answer. */
 export function exampleInputs(isAdvanced = false): SimulationInputs {
   return {
@@ -148,7 +155,7 @@ export function fixtureLoanSimulator(d: Deps) {
       if (!a) throw new ApiError(404, `There is no account with id ${accountId}.`);
       if (a.group !== 'loan') throw new ApiError(400, ONLY_A_LOAN);
       const missing: SimulationStart['missing'] = [];
-      const owing = -balanceOn(a.id, d.today);
+      const owing = owingToday(d.rows(a.id), d.today);
       if (owing <= 0) throw new ApiError(400, NOTHING_OWING);
       const history = d.ratesOf(a);
       const started = history.filter((r) => r.fromDate <= d.today);

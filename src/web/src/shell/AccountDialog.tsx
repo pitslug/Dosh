@@ -118,6 +118,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   if (target.mode === 'edit' && !account) return null;
   const isNew = !account;
   const locked = !!account?.hasTransactions;
+  // A tracking account stays tracking (SPEC 4.29, owner 21 December 2026): only the tracking kinds are offered.
+  const trackingFixed = account?.group === 'tracking';
   const bankLink: BankLinkRequest | null = chosen ? { connectionId: chosen.connectionId, bankAccountId: chosen.bankAccountId, startDate: feedStart } : null;
   /** A refusal from the bank feed shows in its box; anything else as a toast. */
   const refused = (e: unknown) => {
@@ -240,14 +242,15 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         <div className="field sm">
           <label htmlFor="af-kind">Kind of account</label>
           <select id="af-kind" value={f.kind} disabled={locked} onChange={(e) => set('kind')(e.target.value as Kind)}>
-            {['In the budget', 'Tracking only'].map((section) => (
+            {(trackingFixed ? ['Tracking only'] : ['In the budget', 'Tracking only']).map((section) => (
               <optgroup key={section} label={section}>
                 {ACCOUNT_KIND_OPTIONS.filter((k) => k.section === section).map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
               </optgroup>
             ))}
           </select>
         </div>
-        {locked && <p className="note">The kind cannot change once the account has transactions.</p>}
+        {trackingFixed ? <p className="note">A tracking account stays a tracking account. To make it another kind, close it and add a new account.</p>
+          : locked && <p className="note">The kind cannot change once the account has transactions.</p>}
 
         {isNew && bankLink ? null : isNew ? (
           <>

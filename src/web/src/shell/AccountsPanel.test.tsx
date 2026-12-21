@@ -74,7 +74,7 @@ const { CHECK_GIVE_UP_MS, CHECK_POLL_MS, CHECK_READ_MS, DOWNLOAD_GIVE_UP_MS, DOW
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 1000, clearedBalanceCents: 1000, toApproveCents: 0, notClearedCents: 0, isClosed: false,
-  hasTransactions: true, attentionCount, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...extra,
+  hasTransactions: true, attentionCount, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, owingTodayCents: null, ...extra,
 });
 
 const edited = vi.fn();

@@ -33,7 +33,7 @@ public sealed class LoanSimulatorStart(AppDbContext db, TimeProvider time, Accou
         var today = time.Today();
         var missing = new List<string>();
 
-        var owing = -await BalanceOnAsync(account.Id, today);
+        var owing = (await AccountBalances.OwingTodayAsync(db, [account], today))[account.Id];
         if (owing <= 0) throw ApiProblem.BadInput(NothingOwingText);
 
         // The rate today: the latest in the history on or before today, none while no rate has started (the loan's own

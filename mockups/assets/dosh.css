@@ -947,10 +947,11 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 
 /* Categories window: the row menu and drag to reorder (owner, 21 December 2026). A row shows its grip, its name (a press
    renames it), the up and down arrows and ⋯; ⋯ or a right-click opens the rest in the register's .ctx. The grip keeps its
-   room whether shown or not, so nothing moves on hover; it shows on hover, on keyboard focus and where there is no hover.
+   room whether shown or not, so nothing moves on hover; it shows on hover and where there is no hover. It is for the mouse
+   and touch only, never a keyboard stop: the keyboard keeps the arrows and Move to….
    While dragging, the row is dimmed where it is and a line shows where it will land: nothing else on the page moves. */
 .win .mrow > .grip { flex: none; width: 18px; height: 26px; margin-right: -6px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: grab; touch-action: none; opacity: 0; }
-.win .mrow:hover > .grip, .win .mrow > .grip:focus-visible, .win .mrow > .grip.held { opacity: 1; }
+.win .mrow:hover > .grip, .win .mrow > .grip.held { opacity: 1; }
 .win .mrow > .grip:hover { background: var(--paper); color: var(--ink); }
 .win .mrow > .grip[aria-disabled="true"] { cursor: default; color: #b8c4c8; }
 @media (hover: none) { .win .mrow > .grip { opacity: 1; } }

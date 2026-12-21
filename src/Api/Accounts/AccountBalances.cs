@@ -13,9 +13,11 @@ public readonly record struct AccountTotals(long BalanceCents, long ClearedBalan
 /// <summary>
 /// Balances are always summed from transactions; nothing stores one. Only rows with no SplitParentId are
 /// summed, so a split counts once, through its parent. Tracking accounts report their latest valuation.
-/// One rule gives both forms (docs/SPEC.md 4.28, "Account balances at a date"): the side panel asks with no date
+/// One rule gives every form (docs/SPEC.md 4.28, "Account balances at a date"): the side panel asks with no date
 /// (<see cref="ForAccountsAsync"/>: every row and the latest valuation, one grouped sum in SQL, so a future-dated row stays in
-/// <c>balanceCents</c>), and only the reports pass a date (<see cref="AsAt"/>).
+/// <c>balanceCents</c>); the reports pass a date (<see cref="AsAt"/>); and a loan's amount owing today, for the accounts read
+/// and the loan simulator's start, is one grouped sum in SQL of its rows dated today or earlier (<see cref="OwingTodayAsync"/>,
+/// the same figure <see cref="AsAt"/> gives for a loan at today).
 /// </summary>
 public static class AccountBalances
 {
@@ -65,6 +67,25 @@ public static class AccountBalances
 
     public static async Task<AccountTotals> ForAccountAsync(AppDbContext db, Account account) =>
         (await ForAccountsAsync(db, [account]))[account.Id];
+
+    /// <summary>
+    /// What each given loan owes at the end of <paramref name="today"/>: minus the sum of its top-level rows dated today or
+    /// earlier, so a future-dated row is left out; one grouped sum in SQL, one value per loan, however long its history. The loan
+    /// simulator's start fills its balance with it and the accounts read gives it as <c>owingTodayCents</c> for the start's
+    /// picker (docs/SPEC.md 4.27), so the two never differ. Any account that is not a loan is left out.
+    /// </summary>
+    public static async Task<Dictionary<Guid, long>> OwingTodayAsync(AppDbContext db, IReadOnlyCollection<Account> accounts, DateOnly today)
+    {
+        var loans = accounts.Where(a => a.Group == AccountGroup.Loan).Select(a => a.Id).ToList();
+        if (loans.Count == 0) return [];
+        var sums = (await db.Set<Transaction>().AsNoTracking()
+                .Where(t => t.SplitParentId == null && t.Date <= today && loans.Contains(t.AccountId))
+                .GroupBy(t => t.AccountId)
+                .Select(g => new { g.Key, Cents = g.Sum(t => t.AmountCents) })
+                .ToListAsync())
+            .ToDictionary(s => s.Key, s => s.Cents);
+        return loans.ToDictionary(id => id, id => checked(0 - sums.GetValueOrDefault(id)));
+    }
 
     /// <summary>
     /// Balances at a date, for the reports (docs/SPEC.md 4.28): a Cash, Credit or Loan account's is the sum of its top-level rows

@@ -11,9 +11,12 @@ export interface MenuEntry<T extends string> { go: T; label: string; key: string
  * go to either end, Enter or Space chooses, a choice's letter chooses it; Escape or Tab closes it and the focus goes back
  * where it was. A held key chooses nothing. A click outside, a scroll, a resize or the window losing the focus closes it.
  * A choice that cannot act says why (`onRefused`) instead.
+ * `under`: a button it opens from (a row's ⋯), so it sits below it with their right edges lined up (above it when there is no
+ * room below), and `x` and `y` are not read. `inPlace`: drawn where it is rendered rather than at the end of the page, so a
+ * window over the page (`BudgetWindows`) keeps its keys.
  */
-export function ContextMenu<T extends string>({ items, label, head, x, y, onAction, onRefused, onClose }: {
-  items: MenuEntry<T>[]; label: string; head?: ReactNode; x: number; y: number;
+export function ContextMenu<T extends string>({ items, label, head, x, y, under, inPlace, onAction, onRefused, onClose }: {
+  items: MenuEntry<T>[]; label: string; head?: ReactNode; x: number; y: number; under?: DOMRect; inPlace?: boolean;
   onAction: (go: T) => void; onRefused: (why: string) => void; onClose: (refocus: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -24,9 +27,13 @@ export function ContextMenu<T extends string>({ items, label, head, x, y, onActi
     const m = ref.current;
     if (!m) return;
     const w = m.offsetWidth, h = m.offsetHeight;
-    m.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`;
-    m.style.top = `${Math.max(8, y + h > innerHeight - 8 ? y - h : y)}px`;
+    const left = under ? under.right - w : x;
+    const top = under ? (under.bottom + 4 + h > innerHeight - 8 ? under.top - 4 - h : under.bottom + 4) : y + h > innerHeight - 8 ? y - h : y;
+    m.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
+    m.style.top = `${Math.max(8, top)}px`;
     (m.querySelector<HTMLElement>('[role=menuitem]:not([aria-disabled])') ?? m.querySelector<HTMLElement>('[role=menuitem]'))?.focus();
+    // Placed once, as it opens: `under` is a new rectangle on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [x, y]);
   useCloseOnScroll(true, () => ref.current, () => closeRef.current(false));
   useEffect(() => {
@@ -58,7 +65,7 @@ export function ContextMenu<T extends string>({ items, label, head, x, y, onActi
     e.preventDefault();
   }
 
-  return createPortal(
+  const box = (
     <div ref={ref} className="ctx" role="menu" aria-label={label} onKeyDown={keys} onContextMenu={(e) => e.preventDefault()}>
       {head}
       {items.map((it) => (
@@ -70,7 +77,7 @@ export function ContextMenu<T extends string>({ items, label, head, x, y, onActi
           </button>
         </div>
       ))}
-    </div>,
-    document.body,
+    </div>
   );
+  return inPlace ? box : createPortal(box, document.body);
 }

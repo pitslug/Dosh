@@ -151,6 +151,39 @@ public class AccountsTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(JsonValueKind.Null, back.GetProperty("paymentCategoryId").ValueKind);
     }
 
+    [Theory]
+    [InlineData("cash", null)]
+    [InlineData("credit", null)]
+    [InlineData("loan", "loan")]
+    public async Task A_tracking_account_cannot_change_kind_and_keeps_its_valuations(string group, string? withLoan)
+    {
+        // Owner, 21 December 2026: close it and add a new account instead. It has no transactions, so only this refuses.
+        var id = await _api.CreateAccount($"Gumtree Super {group}", group: "tracking", trackingKind: "super", openingCents: 1_250_000);
+
+        var response = await _api.Patch($"/api/accounts/{id}", withLoan is null ? new { group } : new { group, loan = SampleLoan });
+
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal("tracking_kind_fixed", body.Str("code"));
+        Assert.Equal("A tracking account cannot change kind. Close it and add a new account.", body.Str("detail"));
+        var account = await _api.Account(id);
+        Assert.Equal("tracking", account.Str("group"));
+        Assert.Equal("super", account.Str("trackingKind"));
+        Assert.Equal(1_250_000, account.Cents("balanceCents"));
+    }
+
+    [Fact]
+    public async Task A_tracking_account_still_takes_its_own_kind_sent_back_and_a_new_tracking_kind()
+    {
+        var id = await _api.CreateAccount("Gumtree Unit", group: "tracking", trackingKind: "property", openingCents: 40_000_000);
+
+        var same = await _api.Ok(_api.Patch($"/api/accounts/{id}", new { group = "tracking", trackingKind = "investment" }));
+
+        Assert.Equal("tracking", same.Str("group"));
+        Assert.Equal("investment", same.Str("trackingKind"));
+    }
+
     [Fact]
     public async Task Account_can_close_only_at_a_zero_balance()
     {

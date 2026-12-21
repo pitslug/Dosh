@@ -41,13 +41,15 @@ public static class OneNeed
         bills.OrderByDescending(b => b.IsActive).ThenBy(b => b.Id.ToString(), StringComparer.Ordinal).FirstOrDefault();
 
     /// <summary>
-    /// The one rule for which need by a date a category shows, over rows already loaded: none when the category has a
-    /// <see cref="Need"/> row (the Need row wins), otherwise the one <see cref="Keep"/> chooses. Every reader finds a
+    /// The one rule for which need by a date a category shows, over rows already loaded: none when the category has a readable
+    /// <see cref="Need"/> row (the Need row wins), otherwise the one <see cref="Keep"/> chooses. A <see cref="Need"/> row holding
+    /// a word the app does not know (<see cref="StoredShapes.IsReadable(Need)"/>) is as if absent, as the budget read leaves it
+    /// out, so a need by a date beside one is shown (owner, 21 December 2026: one reading everywhere). Every reader finds a
     /// category's need by a date through this, or through <see cref="BillAsync"/>, which applies it.
     /// </summary>
-    public static Dictionary<Guid, ScheduledItem> ShownByCategory(IEnumerable<ScheduledItem> items, IEnumerable<Guid> categoriesWithNeedRow)
+    public static Dictionary<Guid, ScheduledItem> ShownByCategory(IEnumerable<ScheduledItem> items, IEnumerable<Need> needRows)
     {
-        var withRow = categoriesWithNeedRow.ToHashSet();
+        var withRow = needRows.Where(StoredShapes.IsReadable).Select(n => n.CategoryId).ToHashSet();
         return items
             .Where(i => i.Kind == ScheduledKind.Bill && i.CategoryId is Guid c && !withRow.Contains(c))
             .GroupBy(i => i.CategoryId!.Value)
@@ -58,9 +60,15 @@ public static class OneNeed
     public static async Task<ScheduledItem?> BillAsync(AppDbContext db, Guid categoryId)
     {
         var bills = await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId).ToListAsync();
-        var hasRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == categoryId);
-        return ShownByCategory(bills, hasRow ? [categoryId] : []).GetValueOrDefault(categoryId);
+        return ShownByCategory(bills, await NeedRowsAsync(db, categoryId)).GetValueOrDefault(categoryId);
     }
+
+    /// <summary>Whether the category has a <see cref="Need"/> row the reads show: a readable one (<see cref="ShownByCategory"/>).</summary>
+    public static async Task<bool> HasReadableNeedRowAsync(AppDbContext db, Guid categoryId) =>
+        (await NeedRowsAsync(db, categoryId)).Any(StoredShapes.IsReadable);
+
+    private static Task<List<Need>> NeedRowsAsync(AppDbContext db, Guid categoryId) =>
+        db.Set<Need>().AsNoTracking().Where(n => n.CategoryId == categoryId).ToListAsync();
 
     /// <summary>
     /// The category's need by a date, tracked for a write. Any others found for the category are removed in the unit of
@@ -76,7 +84,7 @@ public static class OneNeed
 
     /// <summary>
     /// A loan's next repayment has one holder at a time (owner, 5 December 2026; docs/SPEC.md 4.8): the need by a date its
-    /// payment category shows (readable, and no <see cref="Need"/> row beside it), or, with none shown, the loan's terms
+    /// payment category shows (readable, and no readable <see cref="Need"/> row beside it), or, with none shown, the loan's terms
     /// (<see cref="LoanTerms.OwnNextDue"/>). This is the one rule for handing the date over: when a need by a date is shown
     /// after a write the terms hold nothing; when one shown before is no longer shown, its next date
     /// (<see cref="LoanRepaymentBill.NextDueOf"/>, as it stood) moves to the terms; otherwise the terms are left as they are.
@@ -100,8 +108,7 @@ public static class OneNeed
         {
             var bills = (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == id).ToListAsync())
                 .Where(StoredShapes.IsReadable);
-            var hasRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == id);
-            before[id] = ShownByCategory(bills, hasRow ? [id] : []).GetValueOrDefault(id);
+            before[id] = ShownByCategory(bills, await NeedRowsAsync(db, id)).GetValueOrDefault(id);
         }
         return new LoanDateHold(before);
     }
@@ -129,8 +136,8 @@ public static class OneNeed
                 await db.Set<ScheduledItem>().Where(s => s.CategoryId == categoryId).LoadAsync();
                 await db.Set<Need>().Where(n => n.CategoryId == categoryId).LoadAsync();
                 var bills = db.Set<ScheduledItem>().Local.Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId && StoredShapes.IsReadable(s));
-                var hasRow = db.Set<Need>().Local.Any(n => n.CategoryId == categoryId);
-                KeepOneLoanDate(terms, ShownByCategory(bills, hasRow ? [categoryId] : []).ContainsKey(categoryId), before, today);
+                var rows = db.Set<Need>().Local.Where(n => n.CategoryId == categoryId);
+                KeepOneLoanDate(terms, ShownByCategory(bills, rows).ContainsKey(categoryId), before, today);
             }
         }
     }
