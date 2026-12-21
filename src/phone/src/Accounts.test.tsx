@@ -809,6 +809,17 @@ describe('what could go wrong', () => {
     } finally { letGo(); }
     await waitFor(() => expect(screen.queryAllByRole('button', { name: / for New Corner Shop$/ }).length).toBe(0));
   });
+  it('lets a row its form could not change be pressed again at once', async () => {
+    await open({ fed: [{ ...FED, amountCents: -400, payeeName: 'New Corner Shop' }] }); await toList();
+    home.updateTransaction = async () => { throw new ApiError(400, 'That category cannot be used here.', null, null, { detail: 'x' }); };
+    await fireEvent.press(button(/^New Corner Shop, /));
+    await fireEvent.press(button(/^Category, /)); await pick('Holiday');
+    await fireEvent.press(button('Save and approve'));
+    expect(await screen.findByText('That category cannot be used here.')).toBeTruthy();
+    await fireEvent.press(button('Close'));
+    await waitFor(() => expect(screen.queryByText('Edit transaction')).toBeNull());
+    for (const chip of screen.getAllByRole('button', { name: / for New Corner Shop$/ })) expect(chip).not.toBeDisabled();
+  });
   it.each([['those that wait', true], ['all of them', undefined]])('draws an approved row once, when the read of %s lands last', async (_, last) => {
     await open({ fed: [1, 2, 3].map((n) => ({ ...FED, amountCents: -100 * n, payeeName: `Shop ${n}` })) }, async () => {
       for (const t of (await waiting()).transactions.filter((x) => /^Shop/.test(x.payeeName!))) await home.updateTransaction(t.id, { categoryId: 'household' });

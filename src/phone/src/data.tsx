@@ -164,15 +164,19 @@ export function useWrite(budgetId: Id, unanswered: string = NO_ANSWER) {
     }
     setBusy(true);
     setProblem('');
+    // The rows are marked from the moment the change is on its way: let go at once on a refusal, otherwise once read again.
+    let release = () => undefined as void;
+    keep(rows, new Promise<void>((done) => { release = done; }));
     try {
       const done = await ask();
       const { month } = done;
-      keep(rows, refreshAfterWrite(qc, budgetId, [keys.all(budgetId)], month && (() => qc.setQueryData(keys.month(budgetId, month.month), { ...month, undoStepId: null }))));
+      void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)], month && (() => qc.setQueryData(keys.month(budgetId, month.month), { ...month, undoStepId: null }))).catch(() => undefined).then(release);
       say({ text: done.words, undo: done.stepId ? { budgetId, stepId: done.stepId } : undefined });
       return here.current;
     } catch (e) {
       const refused = wasRefused(e);
-      if (!refused) keep(rows, refreshAfterWrite(qc, budgetId, [keys.all(budgetId)]));
+      if (refused) release();
+      else void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)]).catch(() => undefined).then(release);
       const words = refused ? e.message : unanswered;
       if (here.current) setProblem(words); else say({ text: words });
       return false;

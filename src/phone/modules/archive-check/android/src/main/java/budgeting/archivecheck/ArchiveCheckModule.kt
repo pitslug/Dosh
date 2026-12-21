@@ -3,6 +3,7 @@ package budgeting.archivecheck
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import expo.modules.kotlin.exception.Exceptions
@@ -11,8 +12,9 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.security.MessageDigest
 
 /**
- * What Android says of an app (docs/SPEC.md 4.41, Update): its package name and the certificates that sign it, each as SHA-256
- * in hex. The app compares a downloaded file with itself before it opens the installer; this only reports, it decides nothing.
+ * What Android says of an app (docs/SPEC.md 4.41, Update): its package name, the certificates that sign it now, and, for one
+ * signer, the keys it proves it took over from, each as SHA-256 in hex. The app compares a downloaded file with itself before
+ * it opens the installer; this only reports, it decides nothing.
  */
 class ArchiveCheckModule : Module() {
   private val context: Context
@@ -38,12 +40,16 @@ class ArchiveCheckModule : Module() {
 
   @Suppress("DEPRECATION")
   private fun describe(info: PackageInfo): Map<String, Any> {
-    // From Android 9 the certificates that sign the contents now, without those a rotated key was proven from; before it, the
-    // signatures, which on those versions are the same thing.
-    val signers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo?.apkContentsSigners else info.signatures
+    // From Android 9 the certificates that sign the contents now, and the keys a rotated one proves it took over from. Android 9
+    // reads an archive's certificates only when GET_SIGNATURES is asked too, and may then leave signingInfo empty: the
+    // signatures stand in, as they do before Android 9.
+    val signing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo else null
+    val now: Array<Signature>? = signing?.apkContentsSigners ?: info.signatures
+    val history: Array<Signature>? = if (signing != null && !signing.hasMultipleSigners()) signing.signingCertificateHistory else null
     return mapOf(
       "packageName" to info.packageName,
-      "certificates" to (signers ?: emptyArray()).map { sha256(it.toByteArray()) },
+      "certificates" to (now ?: emptyArray()).map { sha256(it.toByteArray()) },
+      "history" to (history ?: emptyArray()).map { sha256(it.toByteArray()) },
     )
   }
 
@@ -52,6 +58,6 @@ class ArchiveCheckModule : Module() {
 
   private companion object {
     @Suppress("DEPRECATION")
-    val FLAGS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    val FLAGS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNATURES
   }
 }

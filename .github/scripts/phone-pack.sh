@@ -26,8 +26,11 @@ rm "$out/bundle"
 tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 asks="$("$tools/aapt2" dump permissions "$apk" | sed -nE "s/^uses-permission: name='([^']+)'.*$/\1/p" | sort | tr '\n' ' ')"
 [ "$asks" = "android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES io.github.pitslug.dosh.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION " ] || { echo "::error::The app asks for other permissions than it should: $asks"; exit 1; }
-# It keeps nothing for a backup or a move to a new phone, takes no debugger and no plain HTTP, and nothing in it is open to other
-# apps but its own page, and androidx's profile receiver, which asks for DUMP: only Android itself and adb's shell hold that.
+# The updater's check of what it installs (src/phone/src/apkCheck.ts) is in it: without the module it would refuse every update.
+unzip -p "$apk" 'classes*.dex' | grep -aq 'Lbudgeting/archivecheck/ArchiveCheckModule;' || { echo "::error::The module that checks a downloaded update is not in the app."; exit 1; }
+# It keeps nothing for a backup or a move to a new phone, takes no debugger and no plain HTTP (no cleartext flag and no network
+# config that could allow it), and nothing in it is open to other apps but its own page, and androidx's profile receiver, which
+# asks for DUMP: only Android itself and adb's shell hold that.
 "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$out/manifest"
 wrong="$(awk '
   function done() {
@@ -42,6 +45,7 @@ wrong="$(awk '
   /:(debuggable|usesCleartextTraffic)\(0x[0-9a-f]+\)=/ && !/=false$/ { match($0, /:[A-Za-z]+\(/); print substr($0, RSTART + 1, RLENGTH - 2) " is not false." }
   /:allowBackup\(0x[0-9a-f]+\)=false$/ { kept = 1 }
   /:dataExtractionRules\(0x[0-9a-f]+\)=/ { rules = 1 }
+  /:networkSecurityConfig\(0x[0-9a-f]+\)=/ { print "It names a networkSecurityConfig, which could let plain HTTP in." }
   END { done(); if (!kept) print "allowBackup is not set false."; if (!rules) print "It names no dataExtractionRules." }
 ' "$out/manifest")"
 rm "$out/manifest"

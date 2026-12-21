@@ -33,8 +33,8 @@ jest.mock('expo-file-system', () => {
 const mockInstaller = jest.fn(async (..._: unknown[]) => ({ resultCode: 0 }));
 jest.mock('expo-intent-launcher', () => ({ startActivityAsync: (...a: unknown[]) => mockInstaller(...a) }));
 /** Whether Android finds the file to be this app, signed as it is (`apkCheck.ts`, tested there). */
-const mockIsThisApp = jest.fn(async (_: string) => true);
-jest.mock('./apkCheck', () => ({ ...jest.requireActual<object>('./apkCheck'), isThisApp: (uri: string) => mockIsThisApp(uri) }));
+const mockCheck = jest.fn(async (_: string): Promise<'thisApp' | 'other' | 'unknown'> => 'thisApp');
+jest.mock('./apkCheck', () => ({ ...jest.requireActual<object>('./apkCheck'), checkArchive: (uri: string) => mockCheck(uri) }));
 
 const ME: Me = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, hasPassword: true, hasOidc: false, lastSignedInAt: null };
 const RELEASES = 'https://github.com/pitslug/Dosh/releases/latest';
@@ -48,7 +48,7 @@ async function open(answer: Partial<VersionView> | Error) {
   signedOut = jest.fn();
   await render(<SignedIn server="https://a.example" me={ME} onEnded={() => undefined} onSignOut={signedOut} />);
 }
-beforeEach(() => { Object.assign(mockGitHub, { asked: [], aborted: 0, settles: true, files: new Set() }); mockInstaller.mockReset().mockResolvedValue({ resultCode: 0 }); mockIsThisApp.mockReset().mockResolvedValue(true); AppState.currentState = 'active'; });
+beforeEach(() => { Object.assign(mockGitHub, { asked: [], aborted: 0, settles: true, files: new Set() }); mockInstaller.mockReset().mockResolvedValue({ resultCode: 0 }); mockCheck.mockReset().mockResolvedValue('thisApp'); AppState.currentState = 'active'; });
 afterEach(() => jest.restoreAllMocks());
 
 it('stops when the server no longer works with it, and offers the new one there', async () => {
@@ -160,20 +160,20 @@ describe('updating', () => {
     expect(screen.getByText('Downloading 1.4.0')).toBeTruthy();
   });
   it('opens the installer only on the file it fetched, once Android has found it to be this app', async () => {
-    let answer = (_: boolean) => undefined as void;
-    mockIsThisApp.mockReturnValue(new Promise<boolean>((go) => { answer = go; }));
+    let answer = (_: 'thisApp') => undefined as void;
+    mockCheck.mockReturnValue(new Promise<'thisApp'>((go) => { answer = go; }));
     await start();
     await act(async () => mockGitHub.finish());
-    await waitFor(() => expect(mockIsThisApp).toHaveBeenCalledWith('file:///cache/update/1/Dosh-1.4.0.apk'));
+    await waitFor(() => expect(mockCheck).toHaveBeenCalledWith('file:///cache/update/1/Dosh-1.4.0.apk'));
     expect(mockInstaller).not.toHaveBeenCalled();
-    await act(async () => answer(true));
+    await act(async () => answer('thisApp'));
     await waitFor(() => expect(mockInstaller).toHaveBeenCalledTimes(1));
   });
-  it('installs nothing that is not this app signed as it is, says so, and deletes the file', async () => {
-    mockIsThisApp.mockResolvedValue(false);
+  it.each([['is not this app signed as it is', 'other', "This download isn't Dosh. It wasn't installed."], ['could not be checked', 'unknown', "This phone couldn't check the download. It wasn't installed."]] as const)('installs nothing that %s, says which, and deletes the file', async (_, verdict, words) => {
+    mockCheck.mockResolvedValue(verdict);
     await start();
     await act(async () => mockGitHub.finish());
-    expect(await screen.findByText("This download isn't Dosh. It wasn't installed.")).toBeTruthy();
+    expect(await screen.findByText(words)).toBeTruthy();
     expect(mockInstaller).not.toHaveBeenCalled();
     expect([...mockGitHub.files].filter((f) => f.endsWith('.apk'))).toEqual([]);
     expect(screen.queryByText('Install')).toBeNull();
@@ -183,7 +183,7 @@ describe('updating', () => {
     AppState.currentState = 'background';
     await act(async () => mockGitHub.finish());
     await screen.findByText('Install');
-    mockIsThisApp.mockResolvedValue(false);
+    mockCheck.mockResolvedValue('other');
     AppState.currentState = 'active';
     await fireEvent.press(screen.getByText('Install'));
     expect(await screen.findByText("This download isn't Dosh. It wasn't installed.")).toBeTruthy();
