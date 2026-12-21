@@ -53,8 +53,8 @@ public class BankFeedConsentReturnTests
         Assert.True(connection.Revision > waiting.Revision);
         // The refresh rotated the token: the new one is kept, the old one is gone.
         Assert.Equal(StubOpenfeed.RotatedRefreshToken, app.Service<BankFeedTokens>().Unprotect(connection.RefreshTokenProtected));
-        // The handle is spent.
-        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage + "?bankFeedError=declined");
+        // The handle is spent: a reload goes back to the page with no refusal code.
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage);
         app.AssertNoSecretsShown();
     }
 
@@ -138,8 +138,9 @@ public class BankFeedConsentReturnTests
         }
         var first = await firstTask;
 
-        // The claim was made before the refresh: the second load finds no waiting connection and touches nothing.
-        AssertRedirect(second, AccountsPage + "?bankFeedError=declined");
+        // The claim was made before the refresh: the second load finds no waiting connection, touches nothing, and says
+        // nothing false: no refusal code, since the first load is still connecting.
+        AssertRedirect(second, AccountsPage);
         AssertRedirect(first, ReturnTo + "?bankFeed=connected");
         Assert.Equal(refreshes + 1, app.Openfeed.To(TokenPath).Count());
         Assert.Equal(BankConnectionState.Working, Assert.Single(await app.AllConnectionsAsync()).State);
@@ -164,6 +165,21 @@ public class BankFeedConsentReturnTests
         // The same address, loaded again, finishes it.
         AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), ReturnTo + "?bankFeed=connected");
         Assert.Equal(BankConnectionState.Working, Assert.Single(await app.AllConnectionsAsync()).State);
+    }
+
+    [Fact]
+    public async Task A_refresh_token_openfeed_no_longer_accepts_asks_to_connect_again_rather_than_saying_declined()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        // As after a refresh whose answer was lost while openfeed rotated the token.
+        app.Openfeed.Answer(TokenPath, HttpStatusCode.BadRequest, "{\"error\":\"invalid_grant\"}");
+
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"),
+            ReturnTo + "?bankFeedError=reconnect_needed");
+        Assert.Empty(await app.AllConnectionsAsync());
     }
 
     [Fact]
@@ -206,14 +222,13 @@ public class BankFeedConsentReturnTests
     }
 
     [Fact]
-    public async Task An_unknown_handle_is_declined_to_the_accounts_page()
+    public async Task An_unknown_handle_goes_to_the_accounts_page_with_no_refusal_and_sends_nothing()
     {
         await using var app = BankFeedApp.Start();
         await app.SetUpConnectAsync();
         var admin = await app.AdminAsync();
 
-        AssertRedirect(await app.ConsentReturnAsync(admin, "no-such-handle", $"grantId={StubOpenfeed.GrantId}&consented=true"),
-            AccountsPage + "?bankFeedError=declined");
+        AssertRedirect(await app.ConsentReturnAsync(admin, "no-such-handle", $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage);
         Assert.Empty(app.Openfeed.Requests);
     }
 
@@ -268,7 +283,7 @@ public class BankFeedConsentReturnTests
         await app.StartAsync(admin, ReturnTo);
         var left = Assert.Single(await app.AllConnectionsAsync());
         Assert.Equal(other, left.BudgetId);
-        AssertRedirect(await app.ConsentReturnAsync(admin, stale, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage + "?bankFeedError=declined");
+        AssertRedirect(await app.ConsentReturnAsync(admin, stale, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage);
     }
 
     [Fact]
@@ -299,7 +314,7 @@ public class BankFeedConsentReturnTests
         Assert.Equal(stored, handle);
 
         AssertRedirect(await app.ConsentReturnAsync(admin, handle, "consented=false&reason=user_cancelled"), ReturnTo + "?bankFeedError=declined");
-        AssertRedirect(await app.ConsentReturnAsync(admin, handle, "consented=false"), AccountsPage + "?bankFeedError=declined");
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, "consented=false"), AccountsPage);
 
         Assert.Contains("/bank-feed/consent-return/***", app.Logs.All);
         Assert.DoesNotContain(handle, app.Logs.All);

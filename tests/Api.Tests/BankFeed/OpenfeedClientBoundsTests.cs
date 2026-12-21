@@ -272,6 +272,16 @@ public class OpenfeedClientBoundsTests
     }
 
     [Fact]
+    public async Task An_oversized_refusal_page_from_a_proxy_is_transient_not_too_much()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        app.Openfeed.Answer(TransactionsPath, HttpStatusCode.BadGateway, new string('a', OpenfeedClient.MaxBodyBytes + 1));
+
+        Assert.Equal(OpenfeedOutcome.Transient, (await Transactions(app, keys)).Outcome);
+    }
+
+    [Fact]
     public async Task An_answer_larger_than_the_limit_is_transient()
     {
         await using var app = BankFeedApp.Start();

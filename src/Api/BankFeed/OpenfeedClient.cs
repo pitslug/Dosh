@@ -352,7 +352,8 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             var status = (int)response.StatusCode;
             var nonce = response.Headers.TryGetValues(DpopProof.NonceHeaderName, out var values) ? values.FirstOrDefault() : null;
             var body = await ReadBodyAsync(response.Content, ct);
-            if (body is null) return new Answer(null, null, null, false, TooLarge: true);
+            // Too large is "too much" only for an answer that succeeded: a proxy's or a server's oversized error page is no answer.
+            if (body is null) return new Answer(null, null, null, false, TooLarge: status is >= 200 and < 300);
             var asks = (status == 400 && ErrorCode(body) == "use_dpop_nonce")
                 || (status == 401 && response.Headers.TryGetValues("WWW-Authenticate", out var challenges)
                     && challenges.Any(c => c.Contains("use_dpop_nonce", StringComparison.Ordinal)));

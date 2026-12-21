@@ -31,6 +31,33 @@ public class PasswordSignInTests
     }
 
     [Fact]
+    public async Task An_empty_or_missing_password_gets_the_wrong_password_answer_and_counts_against_the_throttle()
+    {
+        await using var host = NewHost();
+        await SetUpAdminAsync(NewClient(host));
+        var client = NewClient(host);
+
+        // The wrong-password answer, from a name that counts against nobody this test then signs in as.
+        var wrong = await Login(NewClient(host), "nobody.here", "not-the-password");
+        var answers = new List<HttpResponseMessage>
+        {
+            await PostJson(NewClient(host), "/api/auth/login", new { }),
+            await PostJson(client, "/api/auth/login", new { username = AdminUsername }),
+        };
+        // Every attempt but the first is this person's at this address: the empty body names no one.
+        answers.Add(await Login(client, AdminUsername, ""));
+        for (var i = answers.Count - 1; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++) answers.Add(await Login(client, AdminUsername, ""));
+        var limited = await Login(client, AdminUsername, AdminPassword);
+
+        foreach (var answer in answers)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, answer.StatusCode);
+            Assert.Equal(await WithoutTraceId(wrong), await WithoutTraceId(answer));
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+    }
+
+    [Fact]
     public async Task A_wrong_password_and_an_unknown_username_get_identical_responses()
     {
         await using var host = NewHost();

@@ -21,7 +21,11 @@ public sealed record HeldAppSignIn(string Code, Guid UserId, Guid SessionId, str
 /// </summary>
 public sealed class AppSignInHolds(TimeProvider time)
 {
-    private sealed record Held(byte[] Hash, DateTimeOffset MadeAt, HeldAppSignIn SignIn);
+    private sealed record Held(byte[] Hash, DateTimeOffset MadeAt, HeldAppSignIn SignIn)
+    {
+        /// <summary>Continue was pressed: a repeat press (a double tap whose first navigation the browser dropped) gets the same answer.</summary>
+        public bool Continued { get; set; }
+    }
 
     private readonly object _lock = new();
     private readonly List<Held> _held = []; // oldest first
@@ -41,31 +45,35 @@ public sealed class AppSignInHolds(TimeProvider time)
         return secret;
     }
 
-    /// <summary>What the browser holding <paramref name="secret"/> is being asked about, or null; nothing is taken.</summary>
+    /// <summary>What the browser holding <paramref name="secret"/> is still being asked about, or null; nothing is taken.</summary>
     public HeldAppSignIn? Peek(string? secret)
     {
         lock (_lock)
         {
             RemoveExpired(time.GetUtcNow());
-            return Find(secret) is var at and >= 0 ? _held[at].SignIn : null;
+            return Find(secret) is var at and >= 0 && !_held[at].Continued ? _held[at].SignIn : null;
         }
     }
 
     /// <summary>
-    /// Takes the hold out only when <paramref name="formValue"/> is the page's value for the browser holding
-    /// <paramref name="secret"/>, so an answer is given once; anything else takes nothing and returns null.
+    /// The browser's answer, given only with <paramref name="formValue"/>, the page's value for the browser holding
+    /// <paramref name="secret"/>; anything else changes nothing and returns null. Continue marks the hold answered and keeps
+    /// it until it expires, so a repeat Continue gets the same code (a double tap whose first navigation the browser dropped
+    /// must not lose the sign-in); Cancel takes it out. After Continue, only Continue is answered.
     /// </summary>
-    public HeldAppSignIn? Take(string? secret, string? formValue)
+    public HeldAppSignIn? Answer(string? secret, string? formValue, bool continuing)
     {
         lock (_lock)
         {
             RemoveExpired(time.GetUtcNow());
             var at = Find(secret);
             if (at < 0 || formValue is null) return null;
-            var found = _held[at].SignIn;
-            if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(found.FormValue), Encoding.UTF8.GetBytes(formValue))) return null;
-            _held.RemoveAt(at);
-            return found;
+            var held = _held[at];
+            if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(held.SignIn.FormValue), Encoding.UTF8.GetBytes(formValue))) return null;
+            if (continuing) held.Continued = true;
+            else if (held.Continued) return null;
+            else _held.RemoveAt(at);
+            return held.SignIn;
         }
     }
 
@@ -159,13 +167,14 @@ public static class AppSignInConfirm
         {
             return Refused(http);
         }
-        var held = services.GetRequiredService<AppSignInHolds>().Take(http.Request.Cookies[CookieName], One(form, ValueField));
+        var continuing = One(form, AnswerField) == "continue";
+        var held = services.GetRequiredService<AppSignInHolds>().Answer(http.Request.Cookies[CookieName], One(form, ValueField), continuing);
         if (held is null) return Refused(http);
-        http.Response.Cookies.Delete(CookieName, CookieFor(http, null));
         var logger = AppEvents.Logger(http, AppEvents.SignInCategory);
 
-        if (One(form, AnswerField) == "continue")
+        if (continuing)
         {
+            // The cookie stays until it expires with the hold, so a repeat Continue is answered the same way.
             AppEvents.AppSignInConfirmed(logger, held.UserId);
             // The handover as it always was: the app's fixed address with the code. 303, so the browser follows with a GET.
             http.Response.Headers.CacheControl = "no-store";
@@ -173,6 +182,7 @@ public static class AppSignInConfirm
         }
 
         // Cancel (or any other answer): the code can never be swapped, and the session it would have given the app is ended.
+        http.Response.Cookies.Delete(CookieName, CookieFor(http, null));
         services.GetRequiredService<AppSignInCodes>().Take(held.Code);
         await services.GetRequiredService<SessionStore>().RemoveAsync([held.SessionId]);
         AppEvents.AppSignInCancelled(logger, held.UserId);

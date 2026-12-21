@@ -181,7 +181,28 @@ public class AppSignInTests
 
         Assert.Equal(HttpStatusCode.SeeOther, confirmed.StatusCode);
         Assert.NotNull(CodeIn(confirmed));
-        Assert.Contains(confirmed.Headers.GetValues("Set-Cookie"), c => c.StartsWith("app_sign_in=;", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_second_press_of_Continue_gets_the_same_answer_and_Cancel_after_it_spends_nothing()
+    {
+        var (app, _, personId) = await PhoneAppAsync();
+        await using var _ = app;
+        var secret = Secret.New();
+        var browser = app.Client();
+        await app.RoundTripAsync(browser, secret.Start, Subject);
+        var (_, _, value) = await PageAsync(browser);
+
+        // A double tap: the browser may drop the first navigation, so the second must carry the code too.
+        var first = await Answer(browser, value, "continue");
+        var second = await Answer(browser, value, "continue");
+        var cancel = await Answer(browser, value, "cancel");
+
+        Assert.Equal(HttpStatusCode.SeeOther, second.StatusCode);
+        Assert.Equal(first.Headers.Location, second.Headers.Location);
+        Assert.Equal((HttpStatusCode.BadRequest, (Uri?)null), (cancel.StatusCode, cancel.Headers.Location));
+        Assert.Single(await SessionIdsOfAsync(app, personId));
+        Assert.Equal(HttpStatusCode.NoContent, (await Swap(app, CodeIn(second), secret.Verifier)).StatusCode);
     }
 
     [Fact]
@@ -240,10 +261,9 @@ public class AppSignInTests
 
         Assert.Equal((HttpStatusCode.BadRequest, (Uri?)null), (other.StatusCode, other.Headers.Location));
         Assert.Equal((HttpStatusCode.BadRequest, (Uri?)null), (wrong.StatusCode, wrong.Headers.Location));
-        // Neither spent it: the browser that was asked can still say yes, once.
+        // Neither spent it: the browser that was asked can still say yes.
         var confirmed = await Answer(browser, value, "continue");
         Assert.NotNull(CodeIn(confirmed));
-        Assert.Null((await Answer(browser, value, "continue")).Headers.Location);
     }
 
     [Fact]

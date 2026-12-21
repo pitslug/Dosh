@@ -130,6 +130,9 @@ public static class BankFeedConnectEndpoints
     public const string Declined = "declined";
     public const string NotAdmin = "not_admin";
 
+    /// <summary>The consent return's refresh token is no longer accepted (<c>invalid_grant</c>): connecting again is the way on.</summary>
+    public const string ReconnectNeeded = "reconnect_needed";
+
     /// <summary>How long a connection may wait for consent before the next connect or pull in its budget removes it.</summary>
     public static readonly TimeSpan ConsentWait = TimeSpan.FromHours(1);
 
@@ -267,7 +270,10 @@ public static class BankFeedConnectEndpoints
 
         var waiting = handle.Length > 64 ? null : await db.Set<BankConnection>()
             .SingleOrDefaultAsync(c => c.ConsentHandle == handle && c.State == BankConnectionState.AwaitingConsent, ct);
-        if (waiting is null || by is null || waiting.CreatedByUserId != by) return Back(http, logger, by, accounts, Declined);
+        // A handle no waiting connection holds was claimed by a load still running (a reload), already used, or removed: the
+        // page with no refusal code, since saying "nothing changed" could be false. Nothing is sent or removed.
+        if (waiting is null) return Results.Redirect(http.Request.PathBase + accounts);
+        if (by is null || waiting.CreatedByUserId != by) return Back(http, logger, by, accounts, Declined);
         var back = waiting.ConsentReturnTo ?? accounts;
         var now = Timestamps.ToMicroseconds(time.GetUtcNow());
 
@@ -299,6 +305,15 @@ public static class BankFeedConnectEndpoints
             waiting.SetState(BankConnectionState.AwaitingConsent, now);
             if (await SaveAsync(db, logger, ExchangeFailed, CancellationToken.None) is { } lost) return Back(http, logger, by, back, lost);
             return Back(http, logger, by, back, ExchangeFailed);
+        }
+        if (refreshed.Outcome == OpenfeedOutcome.Unauthorised)
+        {
+            // invalid_grant: the stored refresh token is spent (a lost answer to a refresh that rotated it, for one). The
+            // waiting connection can never finish, so it is removed, and the words say to connect again, not that the person
+            // declined.
+            db.Remove(waiting);
+            if (await SaveAsync(db, logger, Declined, CancellationToken.None) is { } failed) return Back(http, logger, by, back, failed);
+            return Back(http, logger, by, back, ReconnectNeeded);
         }
         if (refreshed.Value is not { GrantId: { } confirmed } token || !string.Equals(confirmed, grantId, StringComparison.OrdinalIgnoreCase))
             return await DeclineAsync(CancellationToken.None);
