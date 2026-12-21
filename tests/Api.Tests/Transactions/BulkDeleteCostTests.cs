@@ -31,8 +31,15 @@ public sealed class BulkDeleteCostTests
     {
         var counter = new QueryCounter();
         using var app = new UndoApp(counter);
-        var (cash, food) = await app.HouseholdAsync();
-        var savings = await app.Api.CreateAccount("Savings", openingCents: 0, asAt: "2026-11-01");
+        var (firstCash, food) = await app.HouseholdAsync();
+        // Each set of rows sits on accounts of its own, so a read per account grows with the larger size too.
+        var cashes = new List<Guid> { firstCash };
+        var savingses = new List<Guid>();
+        for (var i = 0; i < n; i++)
+        {
+            if (i > 0) cashes.Add(await app.Api.CreateAccount($"Everyday {i}", openingCents: 0, asAt: "2026-11-01"));
+            savingses.Add(await app.Api.CreateAccount($"Savings {i}", openingCents: 0, asAt: "2026-11-01"));
+        }
         var ids = new List<Guid>();
         var legs = new List<Guid>();
         var day = new DateOnly(2026, 11, 9);
@@ -40,11 +47,16 @@ public sealed class BulkDeleteCostTests
         {
             for (var i = 0; i < n; i++)
             {
+                var cash = cashes[i];
+                var savings = savingses[i];
                 var at = DateTimeOffset.UnixEpoch.AddSeconds(10 * i);
                 var pair = Guid.NewGuid();
                 var leg = new Transaction { AccountId = cash, Date = day, AmountCents = -100, TransferAccountId = savings, TransferPairId = pair, CreatedAt = at };
                 var other = new Transaction { AccountId = savings, Date = day, AmountCents = 100, TransferAccountId = cash, TransferPairId = pair, CreatedAt = at };
                 db.AddRange(leg, other);
+                // Hand-made: the other leg carries split lines of its own, which go with it, so a read per other leg's lines grows too.
+                db.Add(new Transaction { AccountId = savings, Date = day, AmountCents = 40, CategoryId = food, SplitParentId = other.Id, CreatedAt = at.AddSeconds(1) });
+                db.Add(new Transaction { AccountId = savings, Date = day, AmountCents = 60, CategoryId = food, SplitParentId = other.Id, CreatedAt = at.AddSeconds(2) });
                 ids.Add(leg.Id);
                 legs.Add(other.Id);
 
@@ -89,7 +101,7 @@ public sealed class BulkDeleteCostTests
             Assert.Equal(0, await db.Set<Transaction>().CountAsync(t => gone.Contains(t.Id) || (t.SplitParentId != null && gone.Contains(t.SplitParentId.Value))));
             Assert.Equal(0, await db.Set<BankMatch>().CountAsync());
             // One tombstone for each imported row deleted: the ones already stored are not written twice.
-            Assert.Equal(3 * n, await db.Set<ImportTombstone>().CountAsync(t => t.AccountId == cash));
+            Assert.Equal(3 * n, await db.Set<ImportTombstone>().CountAsync(t => cashes.Contains(t.AccountId)));
         });
         return counter.Reads;
     }
