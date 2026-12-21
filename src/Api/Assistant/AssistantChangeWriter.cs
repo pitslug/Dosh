@@ -35,8 +35,6 @@ internal sealed class AssistantChangeWriter(AppDbContext db, CurrentBudget curre
     public async Task<AssistantChangeAnswer> RunAsync(AssistantKey key, AssistantChange change, JsonElement? arguments, CancellationToken ct)
     {
         var sent = Read(change, arguments);
-        // Asked once the arguments are read: the one save that follows may write only the list in AssistantChangeGuard.
-        current.AllowAssistantChanges(key.KeyId);
 
         var ids = sent.Where(s => s.Id is not null).Select(s => s.Id!.Value).ToList();
         var rows = (await db.Set<Transaction>().Where(t => t.SplitParentId == null && ids.Contains(t.Id)).ToListAsync(ct)).ToDictionary(t => t.Id);
@@ -96,11 +94,14 @@ internal sealed class AssistantChangeWriter(AppDbContext db, CurrentBudget curre
         if (changing > 0)
         {
             AssistantChangeGuard.HoldKey(db, key);
+            // Asked only now, just before the one save it allows, so a call that saves nothing leaves the request read only; that save
+            // may write only the list in AssistantChangeGuard.
+            current.AllowAssistantChanges(key.KeyId);
             try
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (Exception e) when (e is DbUpdateConcurrencyException || (e is DbUpdateException && IsMarkClash(e)))
+            catch (Exception e) when (IsSaveClash(e))
             {
                 Log(key, change, 0, refusedCount);
                 throw ApiProblem.Conflict(AssistantChanges.Clash);
@@ -151,13 +152,21 @@ internal sealed class AssistantChangeWriter(AppDbContext db, CurrentBudget curre
         return new AssistantChangeFacts(accounts, categories, withItems, split, matched, payees, marks, nearby, legs);
     }
 
-    /// <summary>A unique index on the marks refused the save: another write gave one of these rows a mark meanwhile.</summary>
-    private static bool IsMarkClash(Exception? e)
+    /// <summary>
+    /// Whether the save lost to a change made meanwhile, so nothing was changed: a row or a hold at another version, a unique index on the
+    /// marks (another write gave one of these rows a mark), or the mark's row gone (deleted meanwhile; Postgres names the foreign key,
+    /// sqlite names none, and in this save only a mark's row can be gone from under an insert, so any foreign key failure there is it).
+    /// </summary>
+    internal static bool IsSaveClash(Exception? e)
     {
-        for (; e is not null; e = e.InnerException)
+        if (e is DbUpdateConcurrencyException) return true;
+        if (e is not DbUpdateException) return false;
+        for (e = e.InnerException; e is not null; e = e.InnerException)
         {
-            if (e is Npgsql.PostgresException { SqlState: "23505" } postgres && postgres.ConstraintName is "PK_AssistantMarks" or "IX_AssistantMarks_Id") return true;
+            if (e is Npgsql.PostgresException { SqlState: "23505" } unique && unique.ConstraintName is "PK_AssistantMarks" or "IX_AssistantMarks_Id") return true;
+            if (e is Npgsql.PostgresException { SqlState: "23503" } foreign && foreign.ConstraintName == "FK_AssistantMarks_Transactions_TransactionId") return true;
             if (e is SqliteException { SqliteExtendedErrorCode: 1555 or 2067 } sqlite && sqlite.Message.Contains("AssistantMarks.", StringComparison.Ordinal)) return true;
+            if (e is SqliteException { SqliteExtendedErrorCode: 787 }) return true;
         }
         return false;
     }

@@ -263,4 +263,37 @@ public class AssistantChangeGuardTests
         // Without the allowance, a request on the key stays read only.
         await AssertRefusedAsync(w, "not allowed", async db => await ApproveAsync(db, w), ReadOnlyWords, allow: false);
     }
+    [Fact]
+    public async Task A_split_line_a_transfer_leg_and_a_row_not_from_the_bank_are_refused_however_little_changes()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        var at = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
+        Transaction Waiting(Action<Transaction> shape)
+        {
+            var row = new Transaction
+            {
+                AccountId = w.Account, Date = new DateOnly(2026, 11, 10), AmountCents = -700, State = TransactionState.Uncleared, NeedsApproval = true, CreatedAt = at,
+                ImportId = "bank-feed:" + Guid.NewGuid().ToString("N"),
+            };
+            shape(row);
+            return row;
+        }
+        var line = Waiting(t => (t.SplitParentId, t.ImportId) = (w.Row, null));
+        var leg = Waiting(t => (t.TransferAccountId, t.TransferPairId) = (w.Other, Guid.NewGuid()));
+        var paired = Waiting(t => t.TransferPairId = Guid.NewGuid());
+        var typed = Waiting(t => t.ImportId = null);
+        var imported = Waiting(t => t.ImportId = "ynab:" + Guid.NewGuid().ToString("N"));
+        await host.WithDbAsync(async db =>
+        {
+            db.AddRange(line, leg, paired, typed, imported);
+            await db.SaveChangesAsync();
+        });
+        foreach (var (name, id) in new[] { ("a split line", line.Id), ("a transfer leg", leg.Id), ("a row with a pair id", paired.Id), ("a typed row", typed.Id), ("an imported row", imported.Id) })
+            await AssertRefusedAsync(w, name, async db =>
+            {
+                await ApproveAsync(db, w);
+                (await db.Set<Transaction>().SingleAsync(t => t.Id == id)).CategoryId = w.Food;
+            });
+    }
 }

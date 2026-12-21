@@ -11,6 +11,7 @@ using Budgeting.Api.Tests.Budgets;
 using Budgeting.Api.Tests.Ingest;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static Budgeting.Api.Tests.Assistant.AssistantKit;
 
 namespace Budgeting.Api.Tests.Assistant;
@@ -688,5 +689,256 @@ public class AssistantChangeToolsTests
         var stored = await StoredAsync(host, row);
         Assert.Equal((w.Food, Note, true, TransactionState.Uncleared), (stored.CategoryId, stored.Memo, stored.NeedsApproval, stored.State));
         Assert.Equal(Payee, (await PayeeOfAsync(host, row)).Name);
+    }
+    // ---------------------------------------------------------------- review of 21 December 2026
+
+    [Fact]
+    public async Task Two_bank_rows_of_different_sources_are_a_possible_double_whichever_is_approved()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        foreach (var (days, doubled) in new[] { (4, true), (5, true), (7, true), (8, false) })
+        {
+            var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+            var feed = await BankRowAsync(host, account, category: w.Food, date: "2026-11-10");
+            var file = await BankRowAsync(host, account, category: w.Food, prefix: "file:", date: new DateOnly(2026, 11, 10).AddDays(days).ToString("yyyy-MM-dd"));
+            foreach (var id in new[] { feed, file })
+            {
+                var answer = Assert.Single(await LinesAsync(w, Approve, Line(id, await VersionAsync(host, id))))!;
+                Assert.True(doubled ? (string?)answer["refused"] == AssistantChanges.PossibleDouble : (bool?)answer["done"] == true,
+                    $"{days} days, {(id == feed ? "feed" : "file")}: {answer.ToJsonString()}");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task The_bank_files_two_alike_beside_the_feeds_two_are_each_a_possible_double()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+        var rows = new[]
+        {
+            await BankRowAsync(host, account, category: w.Food), await BankRowAsync(host, account, category: w.Food),
+            await BankRowAsync(host, account, category: w.Food, prefix: "file:"), await BankRowAsync(host, account, category: w.Food, prefix: "file:"),
+        };
+        foreach (var id in rows) await RefusedAsync(w, Approve, Line(id, await VersionAsync(host, id)), AssistantChanges.PossibleDouble);
+    }
+
+    [Fact]
+    public async Task A_possible_payments_other_side_counts_within_seven_days_and_only_on_an_open_account()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        async Task<Guid> PairAsync(int days, bool otherClosed, long cents)
+        {
+            var paying = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+            var other = await w.Api.CreateAccount(BudgetKit.Name("Card"));
+            var row = await BankRowAsync(host, paying, cents: -cents, category: w.Food);
+            await BankRowAsync(host, other, cents: cents, date: new DateOnly(2026, 11, 10).AddDays(days).ToString("yyyy-MM-dd"));
+            if (otherClosed) await ChangeDbAsync(host, async db => (await db.Set<Account>().SingleAsync(a => a.Id == other)).IsClosed = true);
+            return row;
+        }
+        var seven = await PairAsync(7, false, 8_101);
+        var sevenBefore = await PairAsync(-7, false, 8_102);
+        var eight = await PairAsync(8, false, 8_103);
+        var closed = await PairAsync(1, true, 8_104);
+        await RefusedAsync(w, Approve, Line(seven, await VersionAsync(host, seven)), AssistantChanges.PossiblePayment);
+        await RefusedAsync(w, Approve, Line(sevenBefore, await VersionAsync(host, sevenBefore)), AssistantChanges.PossiblePayment);
+        await DoneAsync(w, Approve, Line(eight, await VersionAsync(host, eight)));
+        await DoneAsync(w, Approve, Line(closed, await VersionAsync(host, closed)));
+    }
+
+    [Fact]
+    public async Task A_category_through_the_tool_moves_the_months_figures_as_the_quick_pick_does()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        var byHand = await w.Api.CreateAccount(BudgetKit.Name("By hand"));
+        var byTool = await w.Api.CreateAccount(BudgetKit.Name("By tool"));
+        var hand = await BankRowAsync(host, byHand, -2500);
+        var tool = await BankRowAsync(host, byTool, -2500);
+        var before = await w.Api.Get("/api/budget/2026-11");
+        await w.Api.Ok(w.Api.Patch($"/api/transactions/{hand}", new { categoryId = w.Food }));
+        var afterHand = await w.Api.Get("/api/budget/2026-11");
+        await DoneAsync(w, Categorise, Line(tool, await VersionAsync(host, tool), w.Food.ToString()));
+        var afterTool = await w.Api.Get("/api/budget/2026-11");
+
+        long Activity(System.Text.Json.JsonElement month) => FigureOf(JsonNode.Parse(month.GetRawText())!, w.Food, "activityCents");
+        Assert.NotEqual(Activity(before), Activity(afterHand));
+        Assert.Equal(Activity(afterHand) - Activity(before), Activity(afterTool) - Activity(afterHand));
+        foreach (var figure in new[] { "unallocatedCents", "incomeCents" })
+            Assert.Equal(afterHand.GetProperty(figure).GetInt64() - before.GetProperty(figure).GetInt64(),
+                afterTool.GetProperty(figure).GetInt64() - afterHand.GetProperty(figure).GetInt64());
+    }
+
+    /// <summary>A figure of one category somewhere in a month's answer.</summary>
+    private static long FigureOf(JsonNode node, Guid category, string figure)
+    {
+        static JsonNode? Find(JsonNode? n, string name) => n switch
+        {
+            JsonObject o when o[name] is { } v && v is JsonValue => v,
+            JsonObject o => o.Select(p => Find(p.Value, name)).FirstOrDefault(v => v is not null),
+            JsonArray a => a.Select(x => Find(x, name)).FirstOrDefault(v => v is not null),
+            _ => null,
+        };
+        static JsonObject? Category(JsonNode? n, Guid id) => n switch
+        {
+            JsonObject o when (string?)(o["id"] as JsonValue) == id.ToString() => o,
+            JsonObject o => o.Select(p => Category(p.Value, id)).FirstOrDefault(v => v is not null),
+            JsonArray a => a.Select(x => Category(x, id)).FirstOrDefault(v => v is not null),
+            _ => null,
+        };
+        return (long)Find(Category(node, category) ?? throw new InvalidOperationException("No such category in the month."), figure)!;
+    }
+
+    [Fact]
+    public async Task Each_call_is_logged_with_ids_and_counts_only()
+    {
+        using var app = new Logging.LoggedApp();
+        var api = new TestApi(app.Client());
+        var food = await api.NewCategory(BudgetKit.Name("Groceries"));
+        var adminId = await BudgetKit.AddUserAsync(app.Services, "log.assistant", isAdmin: true, password: Password);
+        var admin = TestHost.As(app.Client(), adminId);
+        var made = await OkAsync(MakeAsync(admin, new { includePayees = true, mayChange = true, currentPassword = Password }));
+        var (key, keyId) = ((string)made["key"]!, made["assistant"]!["keyId"]!.GetValue<Guid>());
+        var account = await api.CreateAccount(BudgetKit.Name("Everyday"));
+        const string Shop = "Zqlogshop";
+        var row = (await ImportKit.AddAsync(app.Services, ImportKit.Plain(account, "bank-feed:" + Guid.NewGuid().ToString("N"), -2500, payeeName: Shop))).TransactionId!.Value;
+        int version = 0;
+        await TestHost.InBudgetAsync(app.Services, async db => version = (await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.Id == row)).Revision, null);
+
+        var (text, isError) = await CallAsync(app.Client(), key, Categorise,
+            new { transactions = new[] { Line(row, version, food.ToString()), Line(Guid.NewGuid(), 0, food.ToString()) } });
+        Assert.False(isError, text);
+
+        var record = Assert.Single(app.Logs.Where("Assistant changed"));
+        Assert.Equal(
+            new Dictionary<string, object?> { ["BudgetId"] = TestHost.DefaultBudgetId, ["KeyId"] = keyId, ["Tool"] = Categorise, ["Changed"] = 1, ["Refused"] = 1 },
+            record.Values.ToDictionary(p => p.Key, p => p.Value));
+        Assert.DoesNotContain(Shop, record.Text);
+        Assert.DoesNotContain(row.ToString(), record.Text);
+        Assert.DoesNotContain(food.ToString(), record.Text);
+    }
+
+    [Fact]
+    public async Task The_changing_tools_count_against_the_sixty_a_minute()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        for (var i = 0; i < AssistantRate.PerMinute; i++)
+            Assert.False((await ChangeAsync(w, i % 2 == 0 ? Categorise : Approve, Line(Guid.NewGuid(), 0, i % 2 == 0 ? "income" : null))).IsError);
+        Assert.Equal((AssistantRate.Words, true), await CallAsync(w.Client, w.Key, "list_accounts"));
+        Assert.Equal((AssistantRate.Words, true), (await ChangeAsync(w, Approve, Line(Guid.NewGuid(), 0))) is var (_, t, e) ? (t, e) : default);
+    }
+
+    [Fact]
+    public async Task A_line_item_made_under_the_chosen_category_just_before_the_save_changes_nothing()
+    {
+        using var host = new TestHost();
+        Func<Task>? race = null;
+        host.Interceptors.Add(new SaveHook(db => race is not null && db.ChangeTracker.Entries<AssistantMark>().Any(e => e.State == EntityState.Added), () => race!()));
+        var w = await ArrangeAsync(host);
+        var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+        var row = await BankRowAsync(host, account);
+        var version = await VersionAsync(host, row);
+        Guid group = default;
+        await host.WithDbAsync(async db => group = (await db.Set<Category>().AsNoTracking().SingleAsync(c => c.Id == w.Food)).GroupId);
+        race = async () => await w.Api.CreateCategory(group, BudgetKit.Name("Fruit"), w.Food);
+
+        Assert.Equal((AssistantChanges.Clash, true), (await ChangeAsync(w, Categorise, Line(row, version, w.Food.ToString()))) is var (_, t, e) ? (t, e) : default);
+        Assert.Equal(((Guid?)null, version), ((await StoredAsync(host, row)).CategoryId, await VersionAsync(host, row)));
+        Assert.Null(await MarkOfAsync(host, row));
+    }
+
+    [Fact]
+    public async Task The_account_closed_just_before_the_save_changes_nothing()
+    {
+        using var host = new TestHost();
+        Func<Task>? race = null;
+        host.Interceptors.Add(new SaveHook(db => race is not null && db.ChangeTracker.Entries<AssistantMark>().Any(e => e.State == EntityState.Added), () => race!()));
+        var w = await ArrangeAsync(host);
+        var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+        var row = await BankRowAsync(host, account, category: w.Food);
+        var version = await VersionAsync(host, row);
+        race = () => ChangeDbAsync(host, async db => (await db.Set<Account>().SingleAsync(a => a.Id == account)).IsClosed = true);
+
+        Assert.Equal((AssistantChanges.Clash, true), (await ChangeAsync(w, Approve, Line(row, version))) is var (_, t, e) ? (t, e) : default);
+        var stored = await StoredAsync(host, row);
+        Assert.Equal((TransactionState.Uncleared, true, version), (stored.State, stored.NeedsApproval, stored.Revision));
+        Assert.Null(await MarkOfAsync(host, row));
+    }
+
+    [Fact]
+    public async Task Two_assistant_calls_at_once_on_one_row_change_it_once()
+    {
+        using var host = new TestHost();
+        Func<Task>? race = null;
+        host.Interceptors.Add(new SaveHook(db => race is not null && db.ChangeTracker.Entries<AssistantMark>().Any(e => e.State == EntityState.Added), () => race!()));
+        var w = await ArrangeAsync(host);
+        var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+        var row = await BankRowAsync(host, account);
+        var version = await VersionAsync(host, row);
+        int? other = null;
+        race = async () => other = await DoneAsync(w, Categorise, Line(row, version, w.Fuel.ToString()));
+
+        Assert.Equal((AssistantChanges.Clash, true), (await ChangeAsync(w, Categorise, Line(row, version, w.Food.ToString()))) is var (_, t, e) ? (t, e) : default);
+        var stored = await StoredAsync(host, row);
+        Assert.Equal((w.Fuel, other), (stored.CategoryId, (int?)stored.Revision));
+        Assert.Equal(w.Fuel, (await MarkOfAsync(host, row))!.CategoryId);
+    }
+
+    [Fact]
+    public async Task A_row_deleted_just_before_the_save_changes_nothing()
+    {
+        using var host = new TestHost();
+        Func<Task>? race = null;
+        host.Interceptors.Add(new SaveHook(db => race is not null && db.ChangeTracker.Entries<AssistantMark>().Any(e => e.State == EntityState.Added), () => race!()));
+        var w = await ArrangeAsync(host);
+        var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+        var row = await BankRowAsync(host, account);
+        var other = await BankRowAsync(host, account, cents: -4100);
+        race = async () => Assert.True((await w.Api.Delete($"/api/transactions/{row}")).IsSuccessStatusCode);
+
+        Assert.Equal((AssistantChanges.Clash, true), (await ChangeAsync(w, Categorise,
+            Line(row, await VersionAsync(host, row), w.Food.ToString()), Line(other, await VersionAsync(host, other), w.Food.ToString()))) is var (_, t, e) ? (t, e) : default);
+        Assert.Null((await StoredAsync(host, other)).CategoryId);
+        Assert.Null(await MarkOfAsync(host, other));
+    }
+
+    [Fact]
+    public void A_mark_that_cannot_be_written_because_its_row_went_is_a_clash_on_either_database()
+    {
+        static Exception Wrapped(Exception inner) => new DbUpdateException("save", inner);
+        Assert.True(AssistantChangeWriter.IsSaveClash(Wrapped(new Npgsql.PostgresException("fk", "ERROR", "ERROR", "23503", constraintName: "FK_AssistantMarks_Transactions_TransactionId"))));
+        Assert.True(AssistantChangeWriter.IsSaveClash(Wrapped(new Npgsql.PostgresException("pk", "ERROR", "ERROR", "23505", constraintName: "PK_AssistantMarks"))));
+        Assert.True(AssistantChangeWriter.IsSaveClash(Wrapped(new Microsoft.Data.Sqlite.SqliteException("FOREIGN KEY constraint failed", 19, 787))));
+        Assert.True(AssistantChangeWriter.IsSaveClash(Wrapped(new Microsoft.Data.Sqlite.SqliteException("UNIQUE constraint failed: AssistantMarks.Id", 19, 2067))));
+        Assert.True(AssistantChangeWriter.IsSaveClash(new DbUpdateConcurrencyException("gone")));
+        Assert.False(AssistantChangeWriter.IsSaveClash(Wrapped(new Npgsql.PostgresException("fk", "ERROR", "ERROR", "23503", constraintName: "FK_Transactions_Accounts_AccountId"))));
+        Assert.False(AssistantChangeWriter.IsSaveClash(Wrapped(new Microsoft.Data.Sqlite.SqliteException("UNIQUE constraint failed: Payees.Name", 19, 2067))));
+    }
+
+    [Fact]
+    public async Task A_call_where_everything_is_refused_leaves_the_request_read_only()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+        var row = await BankRowAsync(host, account, category: w.Fuel);
+        AssistantKey? key = null;
+        await host.WithDbAsync(async db => key = await db.Set<AssistantKey>().AsNoTracking().SingleAsync(k => k.BudgetId == TestHost.DefaultBudgetId));
+
+        await using var scope = host.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<Budgeting.Api.Data.CurrentBudget>().SetReadOnly(TestHost.DefaultBudgetId);
+        var writer = scope.ServiceProvider.GetRequiredService<AssistantChangeWriter>();
+        var arguments = System.Text.Json.JsonSerializer.SerializeToElement(new { transactions = new[] { Line(row, await VersionAsync(host, row), w.Food.ToString()) } });
+        var answer = await writer.RunAsync(key!, AssistantChange.Categorise, arguments, CancellationToken.None);
+        Assert.Equal(AssistantChanges.HasCategory, Assert.Single(answer.Transactions).Refused);
+
+        var db = scope.ServiceProvider.GetRequiredService<Budgeting.Api.Data.AppDbContext>();
+        (await db.Set<Transaction>().SingleAsync(t => t.Id == row)).Memo = "Changed";
+        var thrown = await Record.ExceptionAsync(() => db.SaveChangesAsync());
+        Assert.Equal("This request may only read the budget.", thrown?.Message);
     }
 }

@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.BankFeed;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
@@ -66,10 +67,16 @@ internal static class AssistantChangeGuard
         _ => false,
     };
 
-    /// <summary>A row stored Uncleared and waiting, now still that, or Cleared and approved; nothing else of it changed.</summary>
+    /// <summary>
+    /// A top-level bank row that is not a transfer (a lone leg included), stored Uncleared and waiting, now still that, or Cleared and
+    /// approved; nothing else of it changed. Which row it is, is read from the entry's own values, which nothing else of it may change.
+    /// </summary>
     private static bool IsAllowedTransaction(EntityEntry entry)
     {
         if (!Only(entry, TransactionFields)) return false;
+        if (Current<Guid?>(entry, nameof(Transaction.SplitParentId)) is not null || Current<Guid?>(entry, nameof(Transaction.TransferAccountId)) is not null
+            || Current<Guid?>(entry, nameof(Transaction.TransferPairId)) is not null || !BankRows.IsBankImportId(Current<string?>(entry, nameof(Transaction.ImportId))))
+            return false;
         if (Original<TransactionState>(entry, nameof(Transaction.State)) != TransactionState.Uncleared || !Original<bool>(entry, nameof(Transaction.NeedsApproval)))
             return false;
         var (state, waiting) = (Current<TransactionState>(entry, nameof(Transaction.State)), Current<bool>(entry, nameof(Transaction.NeedsApproval)));

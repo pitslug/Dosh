@@ -134,13 +134,15 @@ public static class AssistantChanges
     /// <summary>
     /// A possible double (docs/SPEC.md 4.42): on its account, another top-level row of the same amount that is typed
     /// (<see cref="BankMatching.IsTyped"/>, within <see cref="BankMatching.InWindow"/>, or <see cref="BankMatching.PaymentDays"/> either way
-    /// when it is a transfer leg whose other leg is a bank row), or whose import id is of another source within the window. Two alike
+    /// when it is a transfer leg whose other leg is a bank row), or whose import id is of another source within the window either way (judged both ways round, so it never depends on which of the
+    /// two is approved). Two alike
     /// from one source are two transactions.
     /// </summary>
     private static bool IsPossibleDouble(Transaction row, AssistantChangeFacts facts) =>
         facts.Nearby.Any(other => other.Id != row.Id && other.SplitParentId is null && other.AccountId == row.AccountId && other.AmountCents == row.AmountCents
             && ((BankMatching.IsTyped(other) && BankMatching.InWindow(other.Date, row.Date, payment: OtherLegIsBankRow(other, facts)))
-                || (other.ImportId is { } importId && Source(importId) != Source(row.ImportId!) && BankMatching.InWindow(other.Date, row.Date))));
+                || (other.ImportId is { } importId && Source(importId) != Source(row.ImportId!)
+                    && (BankMatching.InWindow(other.Date, row.Date) || BankMatching.InWindow(row.Date, other.Date)))));
 
     /// <summary>
     /// A possible other side of a payment (docs/SPEC.md 4.24, 4.42): a bank row of the opposite amount, not yet a transfer, on another
