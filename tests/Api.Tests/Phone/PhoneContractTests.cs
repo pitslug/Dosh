@@ -167,7 +167,13 @@ public sealed class PhoneContractTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await byPassword.GetAsync("/api/auth/me")).StatusCode);
 
         var start = Listed("GET /auth/oidc/start");
-        var back = await app.RoundTripAsync(app.Client(), start.Path + Assert.Single(start.Queries).Replace("{challenge}", challenge, StringComparison.Ordinal), "phone-subject");
+        var browser = app.Client();
+        var asked = await app.RoundTripAsync(browser, start.Path + Assert.Single(start.Queries).Replace("{challenge}", challenge, StringComparison.Ordinal), "phone-subject");
+        // The browser, not the app, says yes on the server's own page (docs/SPEC.md 4.41); the app still gets the code at its address.
+        Assert.Equal("/app-sign-in", asked.Headers.Location!.OriginalString);
+        var page = await browser.GetStringAsync("/app-sign-in");
+        var value = System.Text.RegularExpressions.Regex.Match(page, "name=\"confirm\" value=\"([A-Za-z0-9_-]+)\"").Groups[1].Value;
+        var back = await browser.PostAsync("/app-sign-in", new FormUrlEncodedContent([new("confirm", value), new("answer", "continue")]));
         const string address = "io.github.pitslug.dosh://signed-in?code=";
         Assert.StartsWith(address, back.Headers.Location!.OriginalString, StringComparison.Ordinal);
         var bySingleSignOn = app.Client();

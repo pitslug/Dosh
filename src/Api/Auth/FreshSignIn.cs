@@ -3,8 +3,10 @@ namespace Budgeting.Api.Auth;
 /// <summary>
 /// Proof of a fresh sign-in, required for changes to who the app trusts, so a stolen session cookie alone is not
 /// enough. A user with a usable password (one, while password sign-in is on) re-enters it in the same request;
-/// it goes through the throttle and the hashing gate, so it cannot be used to guess. Anyone else needs a
-/// single-sign-on re-authentication in the last five minutes, recorded in the session by the server.
+/// it goes through the sign-in throttle (an attempt is reserved before the hash, and a wrong password keeps it, so wrong
+/// proofs use up the same attempts as wrong sign-ins) and the hashing gate, so it cannot be used to guess. A wrong proof and
+/// a throttled one are each logged with the person's id and the address only. Anyone else needs a single-sign-on
+/// re-authentication in the last five minutes, recorded in the session by the server.
 /// </summary>
 public sealed class FreshSignIn(PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, TimeProvider time)
 {
@@ -21,8 +23,12 @@ public sealed class FreshSignIn(PasswordHasher hasher, PasswordHashingGate gate,
                 return Refused(NeedsPassword, "Enter your current password to make this change.");
 
             var address = ClientAddress.Of(http);
+            var logger = Logging.AppEvents.Logger(http, Logging.AppEvents.SignInCategory);
             if (!throttle.TryBeginAttempt(user.NormalisedUsername, address))
+            {
+                Logging.AppEvents.FreshSignInThrottled(logger, user.Id, address);
                 return AuthEndpoints.Problem(StatusCodes.Status429TooManyRequests, "Too many attempts", "Too many sign-in attempts. Wait a few minutes and try again.");
+            }
 
             var hash = user.PasswordHash;
             var (ran, matches) = await gate.TryRunAsync(() => currentPassword.Length <= UsernameRules.MaxPasswordLength && hasher.Verify(currentPassword, hash), ct);
@@ -31,7 +37,11 @@ public sealed class FreshSignIn(PasswordHasher hasher, PasswordHashingGate gate,
                 throttle.CancelAttempt(user.NormalisedUsername, address);
                 return AuthEndpoints.Busy();
             }
-            if (!matches) return Refused(NeedsPassword, "That is not your current password.");
+            if (!matches)
+            {
+                Logging.AppEvents.FreshSignInRefused(logger, user.Id, address);
+                return Refused(NeedsPassword, "That is not your current password.");
+            }
             throttle.RecordSuccess(user.NormalisedUsername, address);
             return null;
         }
