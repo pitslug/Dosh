@@ -79,13 +79,20 @@ public class AppDbContext : DbContext
 
     /// <summary>
     /// A request made with an assistant's key (docs/SPEC.md 4.40) writes nothing at all, whatever a service it reached tries: a
-    /// save with anything to write throws, which is a bug and a 500. The bulk statements that go round a save are kept out of
+    /// save with anything to write throws, which is a bug and a 500. The one exception is the save its categorising or approving
+    /// tool was allowed (<see cref="CurrentBudget.AllowAssistantChanges"/>, 4.42): that save, once, writes only what
+    /// <see cref="Assistant.AssistantChangeGuard"/> lets through. The bulk statements that go round a save are kept out of
     /// everything such a request calls by <c>BudgetFilterSourceTests</c>.
     /// </summary>
     private void RefuseIfReadOnly()
     {
         if (_currentBudget?.IsReadOnly != true) return;
         ChangeTracker.DetectChanges();
+        if (_currentBudget.TakeAssistantChanges() is Guid keyId)
+        {
+            Assistant.AssistantChangeGuard.Require(ChangeTracker, keyId);
+            return;
+        }
         if (ChangeTracker.HasChanges()) throw new InvalidOperationException("This request may only read the budget.");
     }
 
