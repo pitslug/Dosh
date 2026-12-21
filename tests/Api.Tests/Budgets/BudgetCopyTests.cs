@@ -203,10 +203,11 @@ public class BudgetCopyTests
         var created = await CreatedAsync(app.Api.Client, "Copy", source.Id);
         var id = created.Id();
 
+        // The loan's repayment stays behind uncounted: it comes with the loan when it is added.
         // 4 groups (Shopping's, Living, Empty, the card group as an ordinary group); 20 categories; 10 needs; 2 pays; 2 payees; 1 rule; left out:
         // the parent's, the buffer's, the unreadable and the too-large need rows, the passed and the unreadable one-offs, the loan's
         // repayment and the unreadable pay.
-        Assert.Equal("groups=4 categories=20 needs=10 pays=2 payees=2 rules=1 leftOut=8", Counts(created));
+        Assert.Equal("groups=4 categories=20 needs=10 pays=2 payees=2 rules=1 leftOut=7", Counts(created));
         Assert.Equal("tuesday", created.Str("weekCountWeekday"));
         Assert.Equal("Copy", created.Str("name"));
 
@@ -418,7 +419,7 @@ public class BudgetCopyTests
         var source = await SeedAsync(app);
 
         var cats = await CreatedAsync(app.Api.Client, "Categories only", source.Id, payees: false);
-        Assert.Equal("groups=4 categories=20 needs=10 pays=2 payees=0 rules=0 leftOut=8", Counts(cats));
+        Assert.Equal("groups=4 categories=20 needs=10 pays=2 payees=0 rules=0 leftOut=7", Counts(cats));
         await app.WithDbAsync(async db =>
         {
             Assert.False(await db.Set<Payee>().AnyAsync());
@@ -460,7 +461,8 @@ public class BudgetCopyTests
         await TestApi.Problem(await Create(app.Api.Client, "No source", null, true, true), HttpStatusCode.BadRequest);
         var unknown = Guid.NewGuid();
         var refused = await TestApi.Problem(await Create(app.Api.Client, "Unknown", unknown, true, true), HttpStatusCode.BadRequest);
-        Assert.Contains($"There is no budget with id {unknown}.", refused, StringComparison.Ordinal);
+        Assert.Contains("That budget no longer exists.", refused, StringComparison.Ordinal);
+        Assert.DoesNotContain(unknown.ToString(), refused, StringComparison.OrdinalIgnoreCase);
 
         Assert.Equal(count, (await BudgetKit.BudgetsAsync(app.Api.Client)).Count);
     }
@@ -581,6 +583,71 @@ public class BudgetCopyTests
             Assert.False(await db.Set<Category>().IgnoreQueryFilters().AnyAsync(c => !known.Contains(c.BudgetId)));
             Assert.False(await db.Set<Payee>().IgnoreQueryFilters().AnyAsync(c => !known.Contains(c.BudgetId)));
         });
+    }
+
+    /// <summary>Points the update of budgets at a table that does not exist, so a rename's save reaches the database and fails there.</summary>
+    private sealed class BreakBudgetUpdate : DbCommandInterceptor
+    {
+        public bool On { get; set; }
+        public bool Broke { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Break(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Break(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private void Break(DbCommand command)
+        {
+            if (!On || !command.CommandText.Contains("UPDATE \"Budgets\"", StringComparison.Ordinal)) return;
+            command.CommandText = command.CommandText.Replace("UPDATE \"Budgets\"", "UPDATE \"BudgetsMissing\"", StringComparison.Ordinal);
+            Broke = true;
+        }
+    }
+
+    [Fact]
+    public async Task A_rename_whose_save_fails_other_than_on_the_name_is_500_not_name_taken()
+    {
+        var breaker = new BreakBudgetUpdate();
+        using var app = new FixedDateApp(Today, breaker);
+        var id = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Before");
+        breaker.On = true;
+
+        var response = await app.Api.Client.PatchAsJsonAsync($"/api/budgets/{id}", new { name = "After" });
+
+        Assert.True(breaker.Broke);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        breaker.On = false;
+        Assert.Equal("Before", Assert.Single(await BudgetKit.BudgetsAsync(app.Api.Client), b => b.Id == id).Name);
+    }
+
+    [Fact]
+    public async Task A_rename_onto_a_name_taken_between_the_check_and_the_save_is_409()
+    {
+        IServiceProvider? services = null;
+        var hook = new SaveHook(db => db.ChangeTracker.Entries<BudgetRow>().Any(e => e.State == EntityState.Modified && e.Entity.Name == "Wanted"), async () =>
+        {
+            await using var scope = services!.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Add(BudgetRow.Create("WANTED", DateTimeOffset.UnixEpoch));
+            await db.SaveChangesAsync();
+        });
+        using var app = new FixedDateApp(Today, hook);
+        services = app.Services;
+        var id = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Mine");
+
+        var refused = await TestApi.Problem(await app.Api.Client.PatchAsJsonAsync($"/api/budgets/{id}", new { name = "Wanted" }), HttpStatusCode.Conflict);
+
+        Assert.True(hook.Ran);
+        Assert.Contains("Another budget already has that name.", refused, StringComparison.Ordinal);
     }
 
     /// <summary>Runs <see cref="Race"/> once, just before the reader's query of needs.</summary>

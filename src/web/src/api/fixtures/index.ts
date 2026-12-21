@@ -1567,6 +1567,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const to = item.categoryId ? ids.get(item.categoryId) : undefined;
           const leaf = to ? copiedLeaves.get(to) : undefined;
           const passed = item.schedule.pattern === 'once' && (item.schedule.anchor ?? '') < FIXTURE_TODAY;
+          // A loan's repayment comes with the loan when it is added: left behind, not counted.
+          if (!leaf && item.categoryId && leafById(item.categoryId)?.kind === 'loanPayment') continue;
           if (!leaf || !leaf.need || buffers.has(item.categoryId ?? '') || passed) {
             if (leaf) leaf.need = null;
             leftOut++;
@@ -4423,7 +4425,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (from && !from.budgetId) throw new ApiError(400, 'Choose the budget to start from.');
       if (from && !from.categories && !from.payees) throw new ApiError(400, 'Choose what to keep from the other budget: its categories, its payees or both.');
       if (nameTaken(v)) throw new ApiError(409, 'Another budget already has that name.');
-      if (from && !budgets.some((x) => x.id === from.budgetId)) throw new ApiError(400, `There is no budget with id ${from.budgetId}.`);
+      if (from && !budgets.some((x) => x.id === from.budgetId)) throw new ApiError(400, 'That budget no longer exists.');
       if (from) forBudget(from.budgetId); // the source's data is made on first use
       const copier = from ? copyOf.get(from.budgetId) : undefined;
       const copy = from && copier ? copier(from.categories, from.payees) : null;

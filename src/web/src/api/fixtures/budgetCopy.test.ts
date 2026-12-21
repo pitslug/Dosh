@@ -60,7 +60,7 @@ describe('fixture: a new budget from another', () => {
     await expect(api.createBudget('No source', { budgetId: '', categories: true, payees: true }))
       .rejects.toMatchObject({ status: 400, message: 'Choose the budget to start from.' });
     await expect(api.createBudget('Unknown', { budgetId: 'b-gone', categories: true, payees: true }))
-      .rejects.toMatchObject({ status: 400, message: 'There is no budget with id b-gone.' });
+      .rejects.toMatchObject({ status: 400, message: 'That budget no longer exists.' });
     await expect(api.createBudget('household', { budgetId: FIXTURE_SECOND_BUDGET_ID, categories: true, payees: true }))
       .rejects.toMatchObject({ status: 409, message: 'Another budget already has that name.' });
     expect((await api.listBudgets()).map((b) => b.name)).toEqual(['Household', 'Trying things out']);
@@ -68,13 +68,19 @@ describe('fixture: a new budget from another', () => {
     await expect(member.createBudget('Mine', { budgetId: FIXTURE_BUDGET_ID, categories: true, payees: true })).rejects.toMatchObject({ status: 403 });
   });
 
-  it('leaves a need by a date out when its category stays behind, and counts it', async () => {
+  it("leaves a loan's repayment behind without counting it: it comes with the loan when the loan is added", async () => {
     const api = admin();
-    // The household's loan repayment is a need by a date on the loan's payment category, which never comes.
     const source = api.forBudget(FIXTURE_BUDGET_ID);
-    const onPayment = (await source.listScheduledItems()).filter((s) => s.kind === 'bill' && s.categoryId !== null);
+    const kinds = new Map((await source.listCategories()).flatMap((g) => g.categories.flatMap((c) => [c, ...c.items])).map((c) => [c.id, c.kind]));
+    // Give the loan's payment category its repayment, as a loan's terms do.
+    const loanPayment = [...kinds].find(([, kind]) => kind === 'loanPayment')?.[0];
+    if (!loanPayment) throw new Error('The household has a loan.');
+    await source.setNeed(loanPayment, { kind: 'byDate', amountCents: 245000, mode: 'topUp', byDate: { repeat: 'months', nextDue: '2027-01-08', everyMonths: 1 } });
+    const bills = (await source.listScheduledItems()).filter((s) => s.kind === 'bill' && s.categoryId !== null);
+    const repayments = bills.filter((s) => kinds.get(s.categoryId ?? '') === 'loanPayment');
+    expect(repayments.length).toBeGreaterThan(0);
     const created = await api.createBudget('Copy', { budgetId: FIXTURE_BUDGET_ID, categories: true, payees: false });
     const copied = (await api.forBudget(created.id).listScheduledItems()).filter((s) => s.kind === 'bill');
-    expect(copied.length + (created.copied?.leftOut ?? 0)).toBe(onPayment.length);
+    expect(copied.length + (created.copied?.leftOut ?? 0)).toBe(bills.length - repayments.length);
   });
 });

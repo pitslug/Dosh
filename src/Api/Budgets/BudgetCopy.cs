@@ -137,6 +137,8 @@ public static class BudgetCopy
         var scheduled = new List<BudgetTemplate.Item>();
         foreach (var (categoryId, bill) in shown)
         {
+            // A loan's repayment comes with the loan when it is added (4.43), so it is not one that could not be copied.
+            if (byId.TryGetValue(categoryId, out var owner) && owner.Kind == CategoryKind.LoanPayment) continue;
             if (MayHold(categoryId) && ScheduledCopy(bill, CategoryKind.Normal, today) is { } copy) scheduled.Add(copy);
             else leftOut++;
         }

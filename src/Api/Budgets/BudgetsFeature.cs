@@ -92,7 +92,7 @@ public sealed class BudgetsFeature : IFeature
         if (body.From is { BudgetId: Guid sourceId } source)
         {
             template = await BudgetCopy.ReadAsync(services, sourceId, source.Categories == true, source.Payees == true, ct);
-            if (template is null) return CheckFrom($"There is no budget with id {sourceId}.");
+            if (template is null) return CheckFrom(SourceGone);
         }
         try
         {
@@ -136,6 +136,9 @@ public sealed class BudgetsFeature : IFeature
         return false;
     }
 
+    /// <summary>The refusal of a source that names no budget (docs/SPEC.md 4.43), in words with no id.</summary>
+    public const string SourceGone = "That budget no longer exists.";
+
     private static IResult CheckFrom(string detail) => AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", detail);
 
     private static async Task<IResult> RenameAsync(Guid id, BudgetNameRequest body, AppDbContext db, CancellationToken ct)
@@ -155,9 +158,9 @@ public sealed class BudgetsFeature : IFeature
         {
             return NoSuchBudget(); // deleted by another request between loading and saving
         }
-        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
+        catch (DbUpdateException ex) when (IsNameClash(ex))
         {
-            return NameTaken();
+            return NameTaken(); // taken by a concurrent request between the check and the save; anything else is a 500
         }
         return Results.Ok(BudgetView.From(budget, canEdit: true));
     }
