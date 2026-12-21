@@ -37,10 +37,10 @@ jobs:
       matrix:
         share: [1, 2]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
       - run: dotnet restore Budgeting.sln
       - run: dotnet build Budgeting.sln --no-restore -c Release
       # Every test host watches its settings files, and the suite keeps many hosts alive at once: the runner's limit of
@@ -71,7 +71,7 @@ jobs:
     env:
       TEST_POSTGRES: Host=localhost;Port=5432;Username=budget;Password=ci-only-password;Database=budget
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Started by hand, not as a service container, because a service cannot pass server settings. The server is
       # throwaway, so durability is switched off (it changes no query's result, only how often the disk is flushed:
       # each test host's database is created, written and dropped within seconds). The connection limit leaves room
@@ -82,9 +82,9 @@ jobs:
           --env POSTGRES_USER=budget --env POSTGRES_PASSWORD=ci-only-password --env POSTGRES_DB=budget
           postgres:17
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
       - run: dotnet build tests/Api.Tests -c Release
       # Over TCP: the image's first-start set-up runs a temporary server on the Unix socket only, which a plain
       # pg_isready would report as ready before the real server starts.
@@ -120,8 +120,8 @@ jobs:
       run:
         working-directory: src/web
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -131,6 +131,8 @@ jobs:
       - run: node --test ../../.github/scripts/version.test.mjs
       # The test runs' share filters (.github/scripts/test-filter.sh).
       - run: bash ../../.github/scripts/test-filter.test.sh
+      # The script that deletes test builds (.github/scripts/delete-test-builds.sh), against a fake gh.
+      - run: bash ../../.github/scripts/delete-test-builds.test.sh
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -147,13 +149,13 @@ jobs:
         shell: pwsh
     steps:
       # The whole history and every tag, for the version script.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -193,30 +195,14 @@ jobs:
       - name: Smoke test of the published server
         run: dotnet run --project tests/Tray.Smoke -c Release --no-build -- out/server
 
-  android-version:
-    name: Android version
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - id: version
-        run: node .github/scripts/version.mjs
-
   # Type-checked, tested and built on every pull request, so a change to a file the app shares with the website cannot break it
   # unseen (docs/SPEC.md 4.41). Never signed here, and given no secret.
+  # With no version given, the build job works out the pull request's own (.github/scripts/version.mjs).
   android:
     name: Android app
-    needs: android-version
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/android-build.yml
     with:
-      version: ${{ needs.android-version.outputs.version }}
       publish: false
 
   image:
@@ -237,27 +223,48 @@ jobs:
     steps:
       # The whole history and every tag, so the version script can find the nearest release tag and check that a
       # release tag is on main.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       # Refreshes main to what GitHub has now, so a release tag is checked against main as it stands, not as the
       # checkout found it.
       - if: startsWith(github.ref, 'refs/tags/')
         run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-      # X.Y.Z for a release tag (refused unless exactly vX.Y.Z on a commit on main), X.Y.(Z+1)-dev.<n>+<commit> otherwise.
+      # X.Y.Z for a release tag (refused unless exactly vX.Y.Z on a commit on main and above every other release tag, since
+      # its image becomes latest), X.Y.(Z+1)-dev.<n>+<commit> otherwise.
       - id: version
         run: node .github/scripts/version.mjs
+      # The Windows release job, which runs after the image and latest are public, refuses a release with no notes file and
+      # one whose GitHub Release already exists. Both are asked here first, so neither can leave a published image whose
+      # release can never be completed (the Windows job asks again, as a second guard).
+      - name: Refuse a release that could not be completed
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes="docs/release-notes/v${VERSION}.md"
+          [ -f "$notes" ] || { echo "::error::The release notes file $notes is missing."; exit 1; }
+          if answer=$(gh release view "$TAG" --json tagName 2>&1); then
+            echo "::error::The release $TAG already exists."; exit 1
+          fi
+          case "$answer" in
+            *'release not found'*) echo "There are release notes, and no release $TAG yet." ;;
+            *) echo "$answer"; echo "::error::Could not check whether the release $TAG exists."; exit 1 ;;
+          esac
       # Whatever can refuse the release's version for the Android app refuses it here, before the image is out: a version once
       # published cannot be released again (docs/SPEC.md 4.41).
       - if: startsWith(github.ref, 'refs/tags/')
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: node .github/scripts/phone-contract.mjs release "$VERSION"
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
@@ -282,7 +289,7 @@ jobs:
                echo "::error::Could not check whether $image is already published."; exit 1 ;;
           esac
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -290,7 +297,7 @@ jobs:
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
             type=sha,format=short,enable=${{ !startsWith(github.ref, 'refs/tags/') }}
             type=raw,value=${{ steps.version.outputs.image_tag }},enable=${{ steps.version.outputs.image_tag != '' }}
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           push: ${{ env.PUBLISH == 'true' }}
@@ -337,7 +344,7 @@ jobs:
       version: ${{ needs.image.outputs.version }}
       tag: ${{ github.ref_name }}
       prerelease: false
-      # Written by the coordinator before tagging; missing, the release workflow stops before anything is created.
+      # Written by the coordinator before tagging; the image job refuses the tag without it, before anything is published.
       notes: docs/release-notes/v${{ needs.image.outputs.version }}.md
       apk: ${{ needs.android-release.outputs.artifact }}
 
@@ -349,22 +356,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Once a release is out every test build's tray moves on to it, so every test build's release and tag goes. This never
-      # fails the release (docs/SPEC.md 4.35).
+      # fails the release (docs/SPEC.md 4.35): a failure is reported on the step only.
       - name: Delete every test build's release and tag
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          set -uo pipefail
-          # Both tag shapes: X.Y.Z-test.<n>, and test-X.Y.Z-test.<n> from before 18 December 2026.
-          for tag in $(gh release list --limit 1000 --json tagName --jq '.[].tagName | select(test("^(test-)?[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))'); do
-            echo "Deleting the test build $tag"
-            gh release delete "$tag" --cleanup-tag --yes || echo "::warning::Could not delete the release $tag."
-          done
-          # Tags left without a release.
-          for ref in $(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/" --jq '.[].ref | select(test("^refs/tags/(test-)?[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))'); do
-            echo "Deleting the tag ${ref#refs/tags/}"
-            gh api -X DELETE "repos/$GH_REPO/git/$ref" || echo "::warning::Could not delete $ref."
-          done
+        run: bash .github/scripts/delete-test-builds.sh

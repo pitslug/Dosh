@@ -25,10 +25,10 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       # The whole history and every tag, so the version script finds the nearest release tag.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - id: version
@@ -63,8 +63,7 @@ jobs:
 
   # Only the newest test build stays on the Releases page (owner, 18 December 2026), deleted once this one is published,
   # so a failed build leaves the last good one in place. Velopack's GitHub source reads only the 10 newest releases
-  # before it leaves out pre-releases, so this also keeps test builds from hiding a release. Both tag shapes are test
-  # builds: X.Y.Z-test.<n>, and test-X.Y.Z-test.<n> from before 18 December 2026. A draft has no tag to remove.
+  # before it leaves out pre-releases, so this also keeps test builds from hiding a release.
   prune:
     name: Delete older test builds
     needs: [prepare, publish]
@@ -73,24 +72,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The same script as a release's (.github/scripts/delete-test-builds.sh); here a failure fails the job.
       - name: Delete every test build but this one
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEEP: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -uo pipefail
-          list=$(gh release list --limit 1000 --json tagName,isDraft --jq '
-            .[] | select(.tagName | test("^(test-)?[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))
-                | select(.tagName != env.KEEP) | "\(.tagName) \(.isDraft)"') || { echo "::error::Could not list the releases."; exit 1; }
-          failed=0
-          while read -r tag draft; do
-            [ -n "$tag" ] || continue
-            echo "Deleting the test build $tag"
-            if [ "$draft" = "true" ]; then
-              gh release delete "$tag" --yes || failed=1
-            else
-              gh release delete "$tag" --cleanup-tag --yes || failed=1
-            fi
-          done <<< "$list"
-          if [ "$failed" -ne 0 ]; then echo "::error::Some older test builds could not be deleted."; exit 1; fi
+        run: bash .github/scripts/delete-test-builds.sh "$KEEP"
