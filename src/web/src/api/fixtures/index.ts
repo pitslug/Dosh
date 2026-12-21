@@ -236,6 +236,11 @@ export interface FixtureOptions {
    */
   loneLegs?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; state?: TransactionState }[];
   /**
+   * Tests only: ordinary categories stored in a payment group before payment groups kept only payment categories (owner,
+   * 21 December 2026). No write makes one now, so a test seeds it here, last in its group.
+   */
+  oldCategoriesInPaymentGroups?: { budgetId: string; groupId: string; id: string; name: string }[];
+  /**
    * Tests only: rows the bank feed brought in (docs/SPEC.md 4.18), as `IngestService.AddFedAsync` stores them: uncleared and
    * waiting for approval, with the payee's last category. A payee such a row makes is provisional (SPEC 4.12). `paymentAccountId`: its payee
    * is already set to pay that card or loan, so money out of a cash account comes in as that payment (SPEC 4.24).
@@ -925,13 +930,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** One more than the highest number beside `self` in a list (CategoryService.LastOrderAsync), 0 in an empty one. */
     const nextOrder = (list: readonly { id: string }[], self?: string) => Math.max(-1, ...list.filter((x) => x.id !== self).map((x) => orderOf(x.id))) + 1;
-    const debtGroup = (): SeedGroup => {
-      const found = groups.find((g) => g.id === seed.debtGroupId);
+    /** As PaymentCategories.CreateForAsync: the payment group of a kind, found by its system kind, made when there is none. */
+    const paymentGroup = (kind: 'cardPayments' | 'loanPayments'): SeedGroup => {
+      const found = groups.find((g) => g.systemKind === kind);
       if (found) return found;
-      const g: SeedGroup = { id: newId('g'), name: 'Loans and cards', categories: [] };
+      const g: SeedGroup = { id: newId('g'), name: kind === 'cardPayments' ? 'Credit card payments' : 'Loan repayments', categories: [], systemKind: kind };
       orders.set(g.id, nextOrder(groups));
       groups.push(g);
-      seed.debtGroupId = g.id;
       return g;
     };
 
@@ -2581,6 +2586,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       id: newId('t'), accountId, date, amountCents, payeeId: null, payeeName: null, categoryId: null, categoryName: null, memo: '', state: 'uncleared',
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
     });
+    // Ordinary categories in a payment group from before the rule (FixtureOptions.oldCategoriesInPaymentGroups).
+    for (const c of options.oldCategoriesInPaymentGroups ?? []) {
+      const g = c.budgetId === budgetId ? groups.find((x) => x.id === c.groupId) : undefined;
+      if (!g) continue;
+      orders.set(c.id, nextOrder(g.categories));
+      g.categories.push({ id: c.id, name: c.name, leaf: blankLeaf(c.id, c.name) });
+    }
+    resort();
     // Transfer legs whose other side is missing (FixtureOptions.loneLegs): one row each.
     for (const t of options.loneLegs ?? []) {
       if (t.budgetId !== budgetId) continue;
@@ -3180,8 +3193,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const addPaymentCategory = (name: string, group: string): string => {
       const id = newId('cat');
-      orders.set(id, nextOrder(debtGroup().categories));
-      debtGroup().categories.push({ id, name, leaf: {
+      const home = paymentGroup(group === 'credit' ? 'cardPayments' : 'loanPayments');
+      orders.set(id, nextOrder(home.categories));
+      home.categories.push({ id, name, leaf: {
         id, name, kind: group === 'credit' ? 'cardPayment' : 'loanPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0,
       } });
       return id;

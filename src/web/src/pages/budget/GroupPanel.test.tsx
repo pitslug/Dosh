@@ -90,9 +90,9 @@ describe('the group panel', () => {
   it('shows an empty group, offers Delete there (never on the payment group), and deletes it', async () => {
     await home().createCategoryGroup({ name: 'Spare shelf' });
     open();
-    fireEvent.click(await groupButton('Loans and cards'));
-    expect(within(panel('Loans and cards')).queryByRole('button', { name: 'Delete' })).toBeNull();
-    fireEvent.keyDown(within(panel('Loans and cards')).getByLabelText('Group name'), { key: 'Escape' });
+    fireEvent.click(await groupButton('Cards'));
+    expect(within(panel('Cards')).queryByRole('button', { name: 'Delete' })).toBeNull();
+    fireEvent.keyDown(within(panel('Cards')).getByLabelText('Group name'), { key: 'Escape' });
     fireEvent.click(await groupButton('Spare shelf'));
     expect(within(panel('Spare shelf')).queryByRole('button', { name: 'Hide' })).toBeNull();
     fireEvent.click(within(panel('Spare shelf')).getByRole('button', { name: 'Delete' }));

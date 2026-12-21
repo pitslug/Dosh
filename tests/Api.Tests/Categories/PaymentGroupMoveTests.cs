@@ -107,6 +107,65 @@ public class PaymentGroupMoveTests
     }
 
     [Fact]
+    public async Task A_loan_payment_category_does_not_leave_its_group_for_an_ordinary_one()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        await LoanAsync(app, "Van loan");
+        var (loans, loan) = await PaymentAsync(app, PaymentGroupKind.LoanPayments);
+        var fees = await app.Api.CreateGroup("Fees");
+
+        var (code, detail) = await RefusedAsync(await app.Api.Patch($"/api/categories/{loan}", new { groupId = fees }), HttpStatusCode.Conflict);
+
+        Assert.Equal(CategoryService.PaymentCategoryStaysCode, code);
+        Assert.Equal("Card and loan payments stay in their own group.", detail);
+        Assert.Equal(loans, await GroupOfAsync(app, loan));
+    }
+
+    [Fact]
+    public async Task An_ordinary_category_moved_by_parent_alone_under_an_old_category_in_a_payment_group_is_refused()
+    {
+        // No groupId is sent: the group comes from the parent, and the rule is judged after it.
+        using var app = new FixedDateApp("2026-12-10");
+        await app.Api.CreateAccount("Spare card", group: "credit", asAt: "2026-12-01");
+        var (payments, _) = await PaymentAsync(app, PaymentGroupKind.CardPayments);
+        var old = await StoreOldAsync(app, payments, "Card extras");
+        var home = await app.Api.CreateGroup("Garden");
+        var mulch = await app.Api.CreateCategory(home, "Mulch");
+
+        var (code, detail) = await RefusedAsync(await app.Api.Patch($"/api/categories/{mulch}", new { parentId = old }), HttpStatusCode.Conflict);
+
+        Assert.Equal(CategoryService.PaymentGroupOnlyCode, code);
+        Assert.Equal("Only card and loan payments go in that group.", detail);
+        Assert.Equal(home, await GroupOfAsync(app, mulch));
+    }
+
+    [Fact]
+    public async Task An_old_category_in_a_payment_group_moved_under_another_there_is_no_change_of_group_and_is_accepted()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        await app.Api.CreateAccount("Old store card", group: "credit", asAt: "2026-12-01");
+        var (payments, _) = await PaymentAsync(app, PaymentGroupKind.CardPayments);
+        var holder = await StoreOldAsync(app, payments, "Card costs");
+        var fee = await StoreOldAsync(app, payments, "Late fee");
+
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{fee}", new { parentId = holder }));
+
+        await app.WithDbAsync(async db => Assert.Equal(holder, (await db.Set<Category>().AsNoTracking().SingleAsync(c => c.Id == fee)).ParentId));
+    }
+
+    /// <summary>An ordinary category stored in a payment group, as data from before the rule; no write makes one now.</summary>
+    private static async Task<Guid> StoreOldAsync(FixedDateApp app, Guid groupId, string name)
+    {
+        var id = Guid.NewGuid();
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Category { Id = id, GroupId = groupId, Name = name, Kind = CategoryKind.Normal, SortOrder = 20 });
+            await db.SaveChangesAsync();
+        });
+        return id;
+    }
+
+    [Fact]
     public async Task A_payment_category_naming_its_own_group_is_no_move_and_is_accepted()
     {
         using var app = new FixedDateApp("2026-12-10");

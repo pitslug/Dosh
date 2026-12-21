@@ -238,7 +238,7 @@ describe('the Category box', () => {
     expect((category as HTMLInputElement).value).toBe('Bills: Utilities: Gas');
     // A payment category keeps its own name.
     fireEvent.change(category, { target: { value: 'home loan' } });
-    expect(shown(category)).toEqual(['# Loans and cards', 'Home loan repayment', 'Split']);
+    expect(shown(category)).toEqual(['# Loans', 'Home loan repayment', 'Split']);
   });
 
   it('saves the category the full name names', async () => {

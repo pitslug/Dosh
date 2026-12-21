@@ -422,12 +422,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     const item = findItem(groups, m.id);
     if (!item) return null;
     const payment = item.kind !== 'normal', child = isLineItem(groups, item.id);
+    // An ordinary category stored in a payment group from before takes no line item there (payment_group_payments_only).
+    const inPaymentGroup = groups.some((g) => g.systemKind !== null && g.categories.some((c) => c.id === item.id));
     const holdsItems = groups.some((g) => g.categories.some((c) => c.id === item.id && c.items.length > 0));
     return {
       label: `Actions for ${item.name}`,
       items: [
         rename,
-        ...(!child && !payment ? [{ go: 'additem' as const, label: 'Add a line item', key: 'L', off: '' }] : []),
+        ...(!child && !payment && !inPaymentGroup ? [{ go: 'additem' as const, label: 'Add a line item', key: 'L', off: '' }] : []),
         { go: 'hide', label: item.isHidden ? 'Show' : 'Hide', key: item.isHidden ? 'S' : 'H', off: '' },
         { go: 'moveto', label: 'Move to…', key: 'M', off: '' },
         ...(!payment && !holdsItems ? [{ go: 'mergeinto' as const, label: MERGE_TEXT.button, key: 'I', off: '' }] : []),
@@ -1068,7 +1070,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
             </li>
           ))}
         </ul>
-        {addLine(addKey.category(g.id), `New category in ${g.name}`, (name) => b.createCategory({ groupId: g.id, name }), (name) => `${name} added`)}
+        {/* A payment group takes no new category (the server's payment_group_payments_only). */}
+        {g.systemKind === null && addLine(addKey.category(g.id), `New category in ${g.name}`, (name) => b.createCategory({ groupId: g.id, name }), (name) => `${name} added`)}
       </div>
     );
   }

@@ -28,9 +28,11 @@ describe('deleting a group in the fixtures', () => {
     await h.deleteCategoryGroup(empty.id);
     expect((await tree(h)).some((g) => g.id === empty.id)).toBe(false);
     await expect(h.deleteCategoryGroup('living')).rejects.toMatchObject({ status: 409, message: 'Living still holds categories. Move or delete them first.' });
-    await expect(h.deleteCategoryGroup('debt')).rejects.toMatchObject({ status: 409, message: 'Loans and cards is where card payment categories are kept, so it cannot be deleted.' });
+    await expect(h.deleteCategoryGroup('cards')).rejects.toMatchObject({ status: 409, message: 'Cards is where card payment categories are kept, so it cannot be deleted.' });
+    await expect(h.deleteCategoryGroup('debt')).rejects.toMatchObject({ status: 409, message: 'Loans is where loan repayment categories are kept, so it cannot be deleted.' });
     await expect(h.deleteCategoryGroup('nope')).rejects.toMatchObject({ status: 404, message: 'There is no category group with id nope.' });
-    expect((await h.listCategories()).find((g) => g.id === 'debt')?.systemKind).toBe('cardPayments');
+    expect((await h.listCategories()).find((g) => g.id === 'cards')?.systemKind).toBe('cardPayments');
+    expect((await h.listCategories()).find((g) => g.id === 'debt')?.systemKind).toBe('loanPayments');
   });
 });
 
@@ -159,18 +161,24 @@ describe('moving a category in the fixtures, as the server does', () => {
 describe('payment groups in the fixtures', () => {
   it('refuse an ordinary category moved or added into a payment group, and a payment category moved out', async () => {
     const h = home();
-    await expect(h.updateCategory('holiday', { groupId: 'debt', parentId: null }))
+    await expect(h.updateCategory('holiday', { groupId: 'cards', parentId: null }))
       .rejects.toMatchObject({ status: 409, code: 'payment_group_payments_only', message: 'Only card and loan payments go in that group.' });
     await expect(h.createCategory({ groupId: 'debt', name: 'Tolls' }))
       .rejects.toMatchObject({ status: 409, code: 'payment_group_payments_only', message: 'Only card and loan payments go in that group.' });
     await expect(h.updateCategory('cardpay', { groupId: 'later', parentId: null }))
       .rejects.toMatchObject({ status: 409, code: 'payment_category_stays', message: 'Card and loan payments stay in their own group.' });
-    expect((await tree(h)).find((g) => g.id === 'debt')?.ids).toEqual(['homeloan', 'cardpay']);
+    // A card's payment category never goes to the loans group, nor a loan's to the cards group.
+    await expect(h.updateCategory('cardpay', { groupId: 'debt', parentId: null }))
+      .rejects.toMatchObject({ status: 409, code: 'payment_category_stays', message: 'Card and loan payments stay in their own group.' });
+    await expect(h.updateCategory('homeloan', { groupId: 'cards', parentId: null }))
+      .rejects.toMatchObject({ status: 409, code: 'payment_category_stays', message: 'Card and loan payments stay in their own group.' });
+    expect((await tree(h)).find((g) => g.id === 'debt')?.ids).toEqual(['homeloan']);
+    expect((await tree(h)).find((g) => g.id === 'cards')?.ids).toEqual(['cardpay']);
     expect((await tree(h)).find((g) => g.id === 'later')?.ids).toContain('holiday');
   });
 
   it('accept a payment category naming the group it is in', async () => {
     const h = home();
-    expect((await h.updateCategory('cardpay', { groupId: 'debt', parentId: null })).groupId).toBe('debt');
+    expect((await h.updateCategory('cardpay', { groupId: 'cards', parentId: null })).groupId).toBe('cards');
   });
 });

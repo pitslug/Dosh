@@ -88,11 +88,14 @@ public class FundPeriodTests
         await app.Allocate("2026-12", netflix, 1_400);
 
         // The week is not a read scale (owner, 21 December 2026): the writes say what they add. Fund to Plan is Fund to Needed
-        // for a need by a date, so once the week is funded to Plan there is nothing left to add to Needed.
+        // for a need by a date: from the same starting state each adds 14.00 in the same parts. Undone between the two, so the
+        // second starts where the first did.
         var plan = await app.Api.Ok(FundPlan(app.Api, "2026-12", netflix, "week"));
-        Assert.Equal(1_400, plan.Cents("allocatedCents"));
-        Assert.Equal(new[] { ("2026-12", 1_400L) }, Parts(plan.GetProperty("parts")));
-        Assert.Equal(0, (await app.Api.Ok(FundPeriod(app.Api, "2026-12", netflix, "week"))).Cents("allocatedCents"));
+        await app.Api.Ok(app.Api.Post($"/api/undo-steps/{plan.Str("undoStepId")}/undo", null));
+        var needed = await app.Api.Ok(FundPeriod(app.Api, "2026-12", netflix, "week"));
+        Assert.Equal((1_400L, 1_400L), (needed.Cents("allocatedCents"), plan.Cents("allocatedCents")));
+        Assert.Equal(new[] { ("2026-12", 1_400L) }, Parts(needed.GetProperty("parts")));
+        Assert.Equal(needed.GetProperty("parts").GetRawText(), plan.GetProperty("parts").GetRawText());
     }
 
     [Fact]

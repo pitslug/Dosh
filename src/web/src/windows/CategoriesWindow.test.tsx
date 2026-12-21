@@ -628,8 +628,26 @@ describe('Move to', () => {
   it('for a payment category, offers no other group: only its own payment group, as here now', async () => {
     await categories();
     openMove('Credit card payment');
-    expect(labels()).toEqual(['Loans and cards', 'Loans and cards: Home loan repayment']);
-    expect(option('Loans and cards').getAttribute('aria-disabled')).toBe('true');
+    expect(labels()).toEqual(['Cards']);
+    expect(option('Cards').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('for a loan payment category, offers only its own loan payment group', async () => {
+    await categories();
+    openMove('Home loan repayment');
+    expect(labels()).toEqual(['Loans']);
+    expect(option('Loans').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('a payment group has no add box, and an ordinary category stored in one offers no Add a line item', async () => {
+    server.api = createFixtureApi({ signedIn: true, oldCategoriesInPaymentGroups: [{ budgetId: FIXTURE_BUDGET_ID, groupId: 'cards', id: 'old-fee', name: 'Card fee' }] });
+    await categories();
+    for (const name of ['Loans', 'Cards']) expect(group(name).queryByLabelText(`New category in ${name}`)).toBeNull();
+    expect(group('Later').getByLabelText('New category in Later')).toBeTruthy();
+    fireEvent.click(more('Card fee'));
+    const words = within(must(screen.queryByRole('menu'))).getAllByRole('menuitem').map((b) => b.firstElementChild?.textContent);
+    expect(words).not.toContain('Add a line item');
+    expect(words).toContain('Move to…');
   });
 
   it('for a line item, leaves out no category but its own, marks the one holding it as here now, and marks hidden ones', async () => {
@@ -696,12 +714,14 @@ describe('Move to', () => {
   });
 
   it('still offers a destination the server will refuse, and shows its refusal under the row', async () => {
+    // An ordinary category stored in the card group from before: the card's payment category beside it is offered.
+    server.api = createFixtureApi({ signedIn: true, oldCategoriesInPaymentGroups: [{ budgetId: FIXTURE_BUDGET_ID, groupId: 'cards', id: 'old-fee', name: 'Card fee' }] });
     await categories();
-    const q = openMove('Credit card payment');
-    fireEvent.change(q, { target: { value: 'Loans and cards: Home loan repayment' } });
+    const q = openMove('Card fee');
+    fireEvent.change(q, { target: { value: 'Cards: Credit card payment' } });
     fireEvent.keyDown(q, { key: 'Enter' });
-    expect((await row('Credit card payment').findByRole('alert')).textContent).toBe('Credit card payment is a payment category, so it cannot be a line item.');
-    expect(document.activeElement).toBe(more('Credit card payment'));
+    expect((await row('Card fee').findByRole('alert')).textContent).toBe('Credit card payment is a payment category, so it cannot hold line items.');
+    expect(document.activeElement).toBe(more('Card fee'));
   });
 
   it('refuses a category holding line items under another category, in the server’s words', async () => {
