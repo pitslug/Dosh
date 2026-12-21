@@ -17,6 +17,11 @@ namespace Budgeting.Api.Accounts;
 public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.BudgetSnapshotLoader budget, BankFeedKeys bankFeedKeys,
     IHttpContextAccessor http, IAuthorizationService authorization, IServiceProvider services)
 {
+    /// <summary>A kind change asked of a tracking account (docs/SPEC.md 4.29).</summary>
+    public const string TrackingKindFixedCode = "tracking_kind_fixed";
+
+    public const string TrackingKindFixedText = "A tracking account cannot change kind. Close it and add a new account.";
+
     public async Task<List<AccountView>> ListAsync()
     {
         var accounts = await db.Set<Account>().ToListAsync();
@@ -99,6 +104,10 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     private async Task UpdateInTransactionAsync(Guid id, UpdateAccountInput input)
     {
         var account = await FindAsync(id);
+        // A tracking account keeps its kind (owner, 21 December 2026): its value is its valuations, which no other kind reads,
+        // so a new kind starts as a new account. Its own kind sent back is no change.
+        if (account.Group == AccountGroup.Tracking && input.Group is { } asked && asked != AccountGroup.Tracking)
+            throw ApiProblem.BadInput(TrackingKindFixedText, TrackingKindFixedCode);
 
         // A card's or loan's name is its payment category's: a new name, or a kind that gives the account a payment category
         // under its name, is held to one name, one category before anything changes (owner, 3 December 2026). Its own
@@ -306,6 +315,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     private async Task<Dictionary<Guid, AccountView>> ViewsAsync(IReadOnlyCollection<Account> accounts)
     {
         var totals = await AccountBalances.ForAccountsAsync(db, accounts);
+        var owingToday = await AccountBalances.OwingTodayAsync(db, accounts, Today());
         var attention = await AccountAttention.ForAccountsAsync(db, accounts);
         var lastReconciled = (await db.Set<Reconciliation>().ToListAsync())
             .GroupBy(r => r.AccountId)
@@ -317,12 +327,12 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var feeds = await BankFeedAccountView.ForAccountsAsync(db, bankFeedKeys, time.LocalTimeZone, services.GetRequiredService<BankFeedOptions>());
         var admin = feeds.Count > 0 && await IsAdminAsync();
         // A loan's next repayment has one holder at a time (docs/SPEC.md 4.2, 4.8): the need by a date its payment category
-        // shows (OneNeed.ShownByCategory: a Need row wins; one holding a word the app does not know is left out,
+        // shows (OneNeed.ShownByCategory: a readable Need row wins; anything holding a word the app does not know is left out,
         // StoredShapes), read as its next date on or after today and its start, on or off; with none shown, the date on the
         // terms. A repayment moves neither.
         var bills = OneNeed.ShownByCategory(
                 (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill).ToListAsync()).Where(StoredShapes.IsReadable),
-                await db.Set<Need>().AsNoTracking().Select(n => n.CategoryId).ToListAsync());
+                await db.Set<Need>().AsNoTracking().ToListAsync());
         DateOnly? NextDue(Account a, LoanTerms t) =>
             a.PaymentCategoryId is Guid categoryId && bills.GetValueOrDefault(categoryId) is { } bill
                 ? LoanRepaymentBill.NextDueOf(bill, today)
@@ -337,7 +347,8 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
             return new AccountView(
                 a.Id, a.BudgetId, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, total.ToApproveCents, total.NotClearedCents, a.IsClosed, total.HasTransactions,
                 attention.GetValueOrDefault(a.Id), a.PaymentCategoryId, lastReconciled.TryGetValue(a.Id, out var at) ? at : null, loan,
-                admin ? feeds.GetValueOrDefault(a.Id) : null, feeds.GetValueOrDefault(a.Id)?.Stopped ?? false);
+                admin ? feeds.GetValueOrDefault(a.Id) : null, feeds.GetValueOrDefault(a.Id)?.Stopped ?? false,
+                owingToday.TryGetValue(a.Id, out var owing) ? owing : null);
         });
     }
 

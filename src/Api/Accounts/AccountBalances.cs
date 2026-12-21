@@ -67,6 +67,20 @@ public static class AccountBalances
         (await ForAccountsAsync(db, [account]))[account.Id];
 
     /// <summary>
+    /// What each given loan owes at the end of <paramref name="today"/>: minus its balance from its rows dated today or earlier
+    /// (<see cref="AsAt"/>), so a future-dated row is left out. The loan simulator's start fills its balance with it and the
+    /// accounts read gives it as <c>owingTodayCents</c> for the start's picker (docs/SPEC.md 4.27), so the two never differ.
+    /// Any account that is not a loan is left out.
+    /// </summary>
+    public static async Task<Dictionary<Guid, long>> OwingTodayAsync(AppDbContext db, IReadOnlyCollection<Account> accounts, DateOnly today)
+    {
+        var loans = accounts.Where(a => a.Group == AccountGroup.Loan).ToList();
+        if (loans.Count == 0) return [];
+        var asAt = await AsAt.LoadAsync(db, loans);
+        return loans.ToDictionary(a => a.Id, a => checked(-asAt.Cents(a.Id, today)));
+    }
+
+    /// <summary>
     /// Balances at a date, for the reports (docs/SPEC.md 4.28): a Cash, Credit or Loan account's is the sum of its top-level rows
     /// dated on or before it, every state counted; a tracking account's is its latest valuation dated on or before it (ties: the
     /// greatest id), zero before its first, and its rows are never summed. It reads only account, date and amount of the given

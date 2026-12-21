@@ -41,6 +41,8 @@ public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFre
 /// <c>ToApproveCents</c> and <c>NotClearedCents</c>: with the cleared balance they add up to the balance (docs/SPEC.md 4.20).
 /// <c>BankFeed</c>: the link view (docs/SPEC.md 4.18) for an admin, null for a member or an account with no feed.
 /// <c>BankFeedStopped</c>: the feed is stopped (its view's <c>stopped</c>), for everyone, for the side panel's dot.
+/// <c>OwingTodayCents</c>: a loan's amount owing from its rows dated today or earlier, the loan simulator's start balance
+/// (<see cref="AccountBalances.OwingTodayAsync"/>, docs/SPEC.md 4.27); null on every other kind.
 /// </summary>
 public sealed record AccountView(
     Guid Id,
@@ -59,4 +61,5 @@ public sealed record AccountView(
     DateTimeOffset? LastReconciledAt,
     LoanView? Loan,
     BankFeedLinkView? BankFeed,
-    bool BankFeedStopped);
+    bool BankFeedStopped,
+    long? OwingTodayCents);

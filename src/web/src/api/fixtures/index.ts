@@ -12,7 +12,7 @@ import type {
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
 import { fixtureAssistant, type FixtureAssistantSeed } from './assistant';
-import { fixtureLoanSimulator, type FixtureScenarioSeed } from './loanSimulator';
+import { fixtureLoanSimulator, owingToday, type FixtureScenarioSeed } from './loanSimulator';
 import { fixtureReports } from './reports';
 import { fixtureValuations } from './valuations';
 import { fixtureFileImport, type FixtureFileImportSeed } from './fileImport';
@@ -403,6 +403,10 @@ const UPDATE_NOT_READY = 'No update is ready to install.';
 const FIXTURE_RESTART_READS = 2;
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 export const FIXTURE_BUDGET_ID = 'b-home';
+
+/** AccountService.TrackingKindFixedCode and its words (SPEC 4.29), pinned to the server's source by accountKind.test.ts. */
+export const TRACKING_KIND_FIXED = 'tracking_kind_fixed';
+export const TRACKING_KIND_FIXED_TEXT = 'A tracking account cannot change kind. Close it and add a new account.';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
 
 /** The server's words (BudgetAccessFilter.ViewOnlyDetail, BudgetGrants.JudgeAsync), pinned by viewOnly.test.ts. */
@@ -1022,6 +1026,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           offsetAccountId: a.loan.offsetAccountId, nextDue: loanNextDue(a.paymentCategoryId, a.loan) },
         // As AccountService: the feed view for an admin, and whether it is stopped for everyone.
         bankFeed: me().isAdmin ? feeds.viewFor(id) : null, bankFeedStopped: feeds.viewFor(id)?.stopped ?? false,
+        // As AccountBalances.OwingTodayAsync, the loan simulator's start balance; null on any other kind.
+        owingTodayCents: a.group === 'loan' ? owingToday(rows, FIXTURE_TODAY) : null,
       };
     };
     const txView = (stored: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => {
@@ -3513,6 +3519,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateAccount: (id, body) => requireSignIn(() => {
         const a = seedAccount(id);
         const group = body.group ?? a.group;
+        // As AccountService, first: a tracking account keeps its kind (SPEC 4.29).
+        if (a.group === 'tracking' && body.group !== undefined && body.group !== 'tracking') throw new ApiError(400, TRACKING_KIND_FIXED_TEXT, null, TRACKING_KIND_FIXED);
         // As AccountService, every refusal before anything changes: the name rule for a card or loan, a change of kind only
         // without transactions and a loan only with its terms, and terms only on a loan.
         const name = body.name ?? a.name;

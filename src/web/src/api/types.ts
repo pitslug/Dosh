@@ -381,6 +381,8 @@ export interface Account {
   bankFeed: BankFeedLinkView | null;
   /** The feed is stopped, for everyone: the side panel's dot turns red. */
   bankFeedStopped: boolean;
+  /** A loan's amount owing from its rows dated today or earlier, the loan simulator's start balance (SPEC 4.2, 4.27); null on any other kind. */
+  owingTodayCents: Cents | null;
 }
 
 export interface CreateAccountRequest {
