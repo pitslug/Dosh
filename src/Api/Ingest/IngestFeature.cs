@@ -526,6 +526,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// <summary>Why the ingest endpoint refuses a <c>file:</c> import id (docs/SPEC.md 4.5, 4.31).</summary>
     public const string FilePrefixRefusal = "import IDs starting file: are kept for bank file imports.";
 
+    /// <summary>Why the ingest endpoint refuses an import id holding a control character (docs/SPEC.md 4.5).</summary>
+    public const string ImportIdControlRefusal = "holds a control character, which import IDs may not.";
+
     /// <summary>The most rows one ingest batch may hold (docs/SPEC.md 4.5), as many as a bank file.</summary>
     public const int MaxBatchRows = FileImport.BankFileReader.MaxRows;
 
@@ -537,6 +540,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             // A JSON null in the list binds as null whatever the type says.
             var row = (IngestRow?)rows[i] ?? throw ApiProblem.BadInput($"Transaction {i + 1} is empty. Nothing was imported.");
             if (string.IsNullOrWhiteSpace(row.ImportId)) throw ApiProblem.BadInput($"Transaction {i + 1} has no importId. Nothing was imported.");
+            // Before any message names the id: Postgres refuses NUL in text, so one would fail the whole batch as a 500 (security
+            // review, 21 December 2026). Refused whole, never cleaned, since the id is what makes a re-run idempotent.
+            if (row.ImportId.Any(char.IsControl)) throw ApiProblem.BadInput($"Transaction {i + 1}'s importId {ImportIdControlRefusal} Nothing was imported.");
             // The prefix is what makes a row a bank row (docs/SPEC.md 4.5, 4.19): only the bank feed writes one.
             if (row.ImportId.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal))
                 throw ApiProblem.BadInput($"Transaction {i + 1}: {BankFeedPrefixRefusal} Nothing was imported.");

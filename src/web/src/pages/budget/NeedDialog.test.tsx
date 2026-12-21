@@ -126,7 +126,7 @@ describe('opening the need window', () => {
     expect(screen.queryByText('Asks for nothing while inactive.')).toBeNull();
     for (const gone of [/Paid to/, /weekend/i, /Days after/, /More options/]) expect(screen.queryByLabelText(gone)).toBeNull();
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
-    expect(screen.getByLabelText('Every how many months')).toBeTruthy();
+    expect(screen.getByLabelText('Months apart')).toBeTruthy();
     expect(screen.queryByLabelText('Day of the month')).toBeNull();
   });
 
@@ -167,7 +167,7 @@ describe('a need by a date that does not repeat', () => {
     const save = vi.spyOn(home(), 'setNeed');
     await open(await category('rego'));
     fireEvent.change(select('Repeats'), { target: { value: 'once' } });
-    expect(screen.queryByLabelText('Every how many months')).toBeNull();
+    expect(screen.queryByLabelText('Months apart')).toBeNull();
     fireEvent.change(select('Save from'), { target: { value: '2027-01' } });
     expect(select('Save from').selectedOptions[0]?.textContent).toBe('January 2027');
     expect(await screen.findByText('$780.00 once, on Mon 3 May 2027, saving from January 2027.')).toBeTruthy();
@@ -222,10 +222,10 @@ describe('each field changes only by the person’s own act on it', () => {
   it('keeps Custom’s number of months while Repeats is elsewhere', async () => {
     await open(await category('water'));
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
-    fireEvent.change(input('Every how many months'), { target: { value: '4' } });
+    fireEvent.change(input('Months apart'), { target: { value: '4' } });
     fireEvent.change(select('Repeats'), { target: { value: 'm1' } });
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
-    expect(input('Every how many months').value).toBe('4');
+    expect(input('Months apart').value).toBe('4');
   });
 });
 
@@ -324,7 +324,7 @@ describe('a changed schedule is sent as months', () => {
     const put = refuseSave();
     await open(await category('water'));
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
-    fireEvent.change(input('Every how many months'), { target: { value: '3' } });
+    fireEvent.change(input('Months apart'), { target: { value: '3' } });
     await saveRefused();
     expect(sent(put).byDate).toEqual({ scheduledItemId: read.byDate?.scheduledItemId, nextDue: '2027-02-08', repeat: 'months', everyMonths: 3, dayOfMonth: 8, isActive: true });
   });
@@ -333,7 +333,7 @@ describe('a changed schedule is sent as months', () => {
     const put = refuseSave();
     await open(await category('water'));
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
-    fireEvent.change(input('Every how many months'), { target: { value: '4' } });
+    fireEvent.change(input('Months apart'), { target: { value: '4' } });
     await saveRefused();
     expect(sent(put).byDate).toMatchObject({ nextDue: '2027-02-08', repeat: 'months', everyMonths: 4, dayOfMonth: 8 });
   });
@@ -524,13 +524,13 @@ describe('the preview', () => {
   });
 
   it('shows the server’s refusal where the sentence would be, and typing goes on', async () => {
-    const preview = vi.spyOn(home(), 'previewNeed').mockRejectedValue(new ApiError(400, 'Every how many months must be from 1 to 120.', null, 'need_invalid'));
+    const preview = vi.spyOn(home(), 'previewNeed').mockRejectedValue(new ApiError(400, 'Months apart must be from 1 to 120.', null, 'need_invalid'));
     await open(await category('water'));
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
-    fireEvent.change(input('Every how many months'), { target: { value: '0' } });
-    expect(await screen.findByText('Every how many months must be from 1 to 120.')).toBeTruthy();
-    fireEvent.change(input('Every how many months'), { target: { value: '4' } });
-    expect(input('Every how many months').value).toBe('4');
+    fireEvent.change(input('Months apart'), { target: { value: '0' } });
+    expect(await screen.findByText('Months apart must be from 1 to 120.')).toBeTruthy();
+    fireEvent.change(input('Months apart'), { target: { value: '4' } });
+    expect(input('Months apart').value).toBe('4');
     await waitFor(() => expect(sent(preview, preview.mock.calls.length - 1)).toMatchObject({ byDate: { everyMonths: 4, repeat: 'months' } }));
   });
 });
@@ -584,7 +584,7 @@ describe('Save sends one PUT', () => {
     expect(await screen.findByText('Enter the date as dd/mm/yyyy.', { selector: '.err' })).toBeTruthy();
     fireEvent.change(input('Next due'), { target: { value: '08/02/2027' } });
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
-    fireEvent.change(input('Every how many months'), { target: { value: '' } });
+    fireEvent.change(input('Months apart'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Enter how many months apart, such as 2.', { selector: '.err' })).toBeTruthy();
     await settle();

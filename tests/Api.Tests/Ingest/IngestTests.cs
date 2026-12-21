@@ -11,6 +11,31 @@ public class IngestTests(TestHost host) : IClassFixture<TestHost>
     private static object Row(string importId, long amountCents = -1250, string payeeName = "Corner Deli", string date = "2026-11-14") =>
         new { importId, date, amountCents, payeeName, memo = "Card purchase" };
 
+    // Security review, 21 December 2026: a NUL in an import id failed the batch on Postgres as a 500. Any control character is
+    // refused before anything is read or written, in words that do not repeat the id.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)]
+    [InlineData(10)]
+    [InlineData(31)]
+    [InlineData(127)]
+    [InlineData(133)]
+    public async Task An_import_id_holding_a_control_character_is_refused_and_nothing_is_imported(int control)
+    {
+        var account = await _api.CreateAccount($"Ingest Control Cash {control}");
+        var importId = "ctl:" + (char)control + "x";
+
+        var response = await _api.Post($"/api/ingest/accounts/{account}/transactions", new
+        {
+            source = "testbank",
+            transactions = new object[] { Row($"ctl-ok:{control}"), Row(importId) },
+        });
+
+        Assert.Equal("Transaction 2's importId holds a control character, which import IDs may not. Nothing was imported.",
+            await TestApi.Problem(response, HttpStatusCode.BadRequest));
+        Assert.Equal(0, (await _api.Transactions(account)).GetArrayLength());
+    }
+
     [Fact]
     public async Task Created_rows_are_uncleared_and_wait_for_approval()
     {
