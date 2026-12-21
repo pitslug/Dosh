@@ -195,9 +195,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// The one save of a hand write: the undo step it records lands with it or not at all (docs/SPEC.md 4.14), and old steps
     /// are pruned only after it has committed.
     /// </summary>
-    private async Task SaveRecordedAsync()
+    private async Task SaveRecordedAsync(BulkAction? bulk = null)
     {
         await journal.RecordAsync(UndoKind.Register);
+        RefuseTooLargeToUndo(bulk);
         await db.SaveChangesAsync();
         await journal.PruneAsync();
     }
@@ -210,7 +211,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// <see cref="BudgetService.MoveWithCategoryChangeAsync"/>, and the rows, the allocations and the moves list land in one save
     /// with one register step holding both. A change that moves nothing saves exactly as without. Prunes after the commit.
     /// </summary>
-    private async Task<T> SaveMovingAllocationsAsync<T>(Func<Task<T>> apply, Func<Task>? save = null)
+    private async Task<T> SaveMovingAllocationsAsync<T>(Func<Task<T>> apply, Func<Task>? save = null, BulkAction? bulk = null)
     {
         var result = await budget.InAllocationTransactionAsync(async () =>
         {
@@ -221,6 +222,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             // What this write applied, from the plan it used: the answer says it, never the preview or the choice.
             AllocationMoves = await follow.DescribeAsync(pending.Plan, pending.Refused, RefusedForm.Answer);
             await journal.RecordAsync(UndoKind.Register, withAllocations: true);
+            RefuseTooLargeToUndo(bulk);
             if (save is null) await db.SaveChangesAsync();
             else await save();
             return applied;
@@ -497,13 +499,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         {
             if (input.Action != BulkAction.SetCategory) throw ApiProblem.BadInput(MoveAllocationsNeedsSetCategory);
             BulkApplied? moved = null;
-            await SaveMovingAllocationsAsync(async () => moved = await ApplyBulkAsync(input), () => SaveBulkAsync(moved!));
+            await SaveMovingAllocationsAsync(async () => moved = await ApplyBulkAsync(input), () => SaveBulkAsync(moved!), input.Action);
             return moved!.Result(journal.LastStepId) with { AllocationMoves = AllocationMoves };
         }
         var applied = await ApplyBulkAsync(input);
         var stayed = input.Action is BulkAction.Clear or BulkAction.Unclear && await follow.WouldMoveAsync();
         var declined = input.MoveAllocations == false && input.Action == BulkAction.SetCategory ? await AppliedNothingAsync() : null;
-        await SaveBulkAsync(applied, async () => await SaveRecordedAsync());
+        await SaveBulkAsync(applied, async () => await SaveRecordedAsync(input.Action));
         return applied.Result(journal.LastStepId) with { AllocationsStayed = stayed, AllocationMoves = declined };
     }
 
@@ -734,6 +736,22 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     public const string BulkFilterActionCode = "bulk_filter_action";
     public const string BulkTooManyCode = "bulk_too_many";
     public const string BulkCountChangedCode = "bulk_count_changed";
+    public const string BulkTooLargeCode = "bulk_too_large";
+    public const string BulkTooLargeToDeleteWords = "That is too many to delete at once. Delete fewer at a time.";
+    public const string BulkTooLargeToChangeWords = "That is too many to change at once. Change fewer at a time.";
+
+    /// <summary>
+    /// A bulk action whose undo step would hold more rows than the largest step (<see cref="UndoJournal.MaxRows"/>, counted as the
+    /// journal counts them: the rows named, their split lines, transfers' other legs, and tombstones) is refused before its save
+    /// (security review, 21 December 2026; docs/SPEC.md 4.4), rather than made with no way to undo it. Ids are capped at the
+    /// largest step, but a delete or a clear of transfers or splits touches more rows than it names. A single write is never
+    /// refused for its size (<paramref name="bulk"/> null).
+    /// </summary>
+    private void RefuseTooLargeToUndo(BulkAction? bulk)
+    {
+        if (bulk is null || !journal.LastTooLarge) return;
+        throw ApiProblem.BadInput(bulk == BulkAction.Delete ? BulkTooLargeToDeleteWords : BulkTooLargeToChangeWords, BulkTooLargeCode);
+    }
     private const string FingerprintRequired = "fingerprint is required with filter: the fingerprint of the list shown.";
 
     /// <summary>

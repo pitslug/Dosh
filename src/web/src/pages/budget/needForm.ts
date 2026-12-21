@@ -76,7 +76,7 @@ export function initialValues(read: CategoryNeed, today: Date): NeedFormValues {
 
 const wholeNumber = (text: string): number | null => (/^\s*\d{1,4}\s*$/.test(text) ? Number(text) : null);
 
-/** Every how many months the Repeats choice says, or null when Custom's number cannot be read. */
+/** How many months apart the Repeats choice says, or null when Custom's number cannot be read. */
 export function everyMonthsOf(v: NeedFormValues): number | null {
   return v.repeat === 'custom' ? wholeNumber(v.months) : FIXED_MONTHS[v.repeat] ?? null;
 }

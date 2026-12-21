@@ -45,6 +45,12 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// <summary>The step the last <see cref="RecordAsync"/> in this request added, or null if it recorded none.</summary>
     public Guid? LastStepId { get; private set; }
 
+    /// <summary>
+    /// Whether the last <see cref="RecordAsync"/> in this request recorded nothing because the step would hold more than
+    /// <see cref="MaxRows"/> rows. A bulk action refuses then rather than make a change that cannot be undone (docs/SPEC.md 4.4).
+    /// </summary>
+    public bool LastTooLarge { get; private set; }
+
     /// <summary>The signed-in person, or null when the request has none.</summary>
     public Guid? UserId() => http.HttpContext?.User is { } user ? AuthPrincipal.UserId(user) : null;
 
@@ -60,6 +66,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     public async Task RecordAsync(UndoKind kind, bool withAllocations = false)
     {
         LastStepId = null;
+        LastTooLarge = false;
         if (withAllocations && kind != UndoKind.Register) throw new ArgumentException("Only a register step holds allocations beside its rows.", nameof(withAllocations));
         db.ChangeTracker.DetectChanges();
         RequireOnlyChangesOfKind(kind, withAllocations);
@@ -244,6 +251,12 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
         public IEnumerable<TransactionImage> Images => new[] { Before, After }.OfType<TransactionImage>();
     }
 
+    private StepRows? TooLarge()
+    {
+        LastTooLarge = true;
+        return null;
+    }
+
     private async Task<StepRows?> RegisterRowsAsync()
     {
         var tracked = db.ChangeTracker.Entries<Transaction>().ToDictionary(e => e.Entity.Id);
@@ -309,7 +322,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             if (!wanted) break;
             foreach (var (id, entry) in tracked)
                 if (!step.ContainsKey(id) && Belongs(Images(entry), parents, pairs, ids)) step[id] = FromTracker(entry);
-            if (step.Count > MaxRows) return null;
+            if (step.Count > MaxRows) return TooLarge();
             var stored = await db.Set<Transaction>().AsNoTracking()
                 .Where(t => ids.Contains(t.Id)
                     || (t.SplitParentId != null && parents.Contains(t.SplitParentId.Value))
@@ -320,11 +333,11 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 var image = TransactionImage.From(row);
                 step[row.Id] = new Imaged(image, row.Revision, image, row.Revision);
             }
-            if (step.Count > MaxRows) return null;
+            if (step.Count > MaxRows) return TooLarge();
         }
 
         var count = step.Count + tombstones.Count + reconciliations.Count + payeeRules.Count + bankMatches.Count;
-        if (count > MaxRows) return null;
+        if (count > MaxRows) return TooLarge();
 
         var context = ContextRows(step);
         return new StepRows

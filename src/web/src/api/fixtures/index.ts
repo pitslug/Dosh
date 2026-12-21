@@ -3351,6 +3351,38 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
     };
     /** POST /transactions/bulk, the endpoint's own work: the bulk preview (SPEC 4.4) runs it too. */
+    /** UndoJournal.MaxRows: a step holds at most this many rows. */
+    const UNDO_MAX_ROWS = 5000;
+    /**
+     * The rows a register step would hold for a write from `stored` to the rows now, counted as UndoJournal counts them: every
+     * row changed or removed, widened to whole transactions (a split's lines, a transfer's other leg and its lines), and a
+     * tombstone for each removed row that held an import id. The fixtures keep split lines inside their row.
+     */
+    const undoRowsOf = (stored: SeedTransaction[], removed: ReadonlySet<string>): number => {
+      const now = new Map(txns.map((t) => [t.id, t]));
+      const legKey = (accountId: string, transferAccountId: string, date: string, amountCents: number) => `${accountId}|${transferAccountId}|${date}|${amountCents}`;
+      const legs = new Map<string, SeedTransaction[]>();
+      for (const t of stored) {
+        if (!t.transferAccountId || t.lone) continue;
+        const key = legKey(t.accountId, t.transferAccountId, t.date, t.amountCents);
+        legs.set(key, [...(legs.get(key) ?? []), t]);
+      }
+      const whole = new Map<string, SeedTransaction>();
+      let tombstoned = 0;
+      for (const t of stored) {
+        const after = now.get(t.id);
+        if (after && same(t, after)) continue;
+        whole.set(t.id, t);
+        if (!after && removed.has(t.id) && importIdOf(t.id)) tombstoned++;
+        if (t.transferAccountId && !t.lone) {
+          const other = legs.get(legKey(t.transferAccountId, t.accountId, t.date, -t.amountCents))?.find((o) => o.id !== t.id);
+          if (other) whole.set(other.id, other);
+        }
+      }
+      let rows = tombstoned;
+      for (const t of whole.values()) rows += 1 + t.splits.length;
+      return rows;
+    };
     const bulkNow = (body: BulkRequest): BulkResult => {
         // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
         const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; fingerprint?: string; action: string; categoryId?: string; isIncome?: boolean };
@@ -3369,6 +3401,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0, named.fingerprint ?? '') : (named.ids ?? []);
         const { result, undoStepId } = recordRegister(() => withMoves(named.action === 'setCategory' ? body.moveAllocations : undefined, (): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
+        const stored = txns.map(clone);
         const remove = new Set<string>();
         const deletedIds: string[] = [];
         for (const id of ids) {
@@ -3412,6 +3445,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
+        if (undoRowsOf(stored, remove) > UNDO_MAX_ROWS) {
+          txns = stored;
+          throw new ApiError(400, body.action === 'delete' ? 'That is too many to delete at once. Delete fewer at a time.'
+            : 'That is too many to change at once. Change fewer at a time.', null, 'bulk_too_large');
+        }
         return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances, skippedNoIncome };
         }));
         return { ...result, undoStepId: result.changed ? undoStepId : null };

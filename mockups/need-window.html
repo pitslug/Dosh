@@ -120,7 +120,7 @@ function preview() {
   if (F.repeat === 'weeks2') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth(), due.getDate() + 14 * k))) };
   if (F.repeat === 'lastDay') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth() + k + 1, 0))) };
   const n = stepOf();
-  if (!Number.isInteger(n) || n < 1 || n > 120) return { error: 'Every how many months must be from 1 to 120.' };
+  if (!Number.isInteger(n) || n < 1 || n > 120) return { error: 'Months apart must be from 1 to 120.' };
   /* The day always comes from the date. */
   const dom = due.getDate();
   /* A day past the end of a short month falls on its last day. */
@@ -161,7 +161,7 @@ function windowHtml() {
     const repeats = (START.stored ? [[START.stored, LEGACY[START.stored]]] : []).concat(REPEATS);
     const p = preview();
     const custom = F.repeat !== 'custom' ? '' : `<div class="custom" role="group" aria-label="Custom repeat">Every
-        <input id="nw-n" inputmode="numeric" value="${esc(F.n)}" data-f="n" aria-label="Every how many months"> months</div>`;
+        <input id="nw-n" inputmode="numeric" value="${esc(F.n)}" data-f="n" aria-label="Months apart"> months</div>`;
     /* Does not repeat: Save from, a month box in the window's own select style, in Custom's place. */
     const due = parseDmy(F.due), lastYm = due ? ymOf(due) : ymOf(new Date(TODAY.getFullYear() + 2, TODAY.getMonth(), 1));
     const months = [];

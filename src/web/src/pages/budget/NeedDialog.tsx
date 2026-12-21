@@ -375,7 +375,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
             {v.repeat === 'custom' && (
               <div className="custom" role="group" aria-label="Custom repeat">
                 Every
-                <input id="nd-months" inputMode="numeric" value={v.months} onChange={(e) => set('months', e.target.value)} aria-label="Every how many months" />
+                <input id="nd-months" inputMode="numeric" value={v.months} onChange={(e) => set('months', e.target.value)} aria-label="Months apart" />
                 months
               </div>
             )}

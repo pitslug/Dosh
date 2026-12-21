@@ -191,7 +191,7 @@ public class UndoStepAccessTests
     }
 
     [Fact]
-    public async Task A_change_of_more_than_the_largest_step_records_no_step_but_is_made()
+    public async Task A_bulk_clear_of_more_rows_than_the_largest_step_is_refused_and_changes_nothing()
     {
         using var app = new UndoApp();
         var (cash, food) = await app.HouseholdAsync();
@@ -221,10 +221,86 @@ public class UndoStepAccessTests
             await db.SaveChangesAsync();
         });
 
+        // As many rows as the largest step is still one step.
         var at = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = plain, action = "setCategory", categoryId = await app.Api.NewCategory("Other") }));
         UndoApp.StepOf(at);
-        var over = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids, action = "clear" }));
-        Assert.Equal(splits, over.GetProperty("changed").GetInt32());
-        Assert.Equal(JsonValueKind.Null, over.GetProperty("undoStepId").ValueKind);
+
+        var steps = await app.StepCountAsync();
+        var over = await app.Api.Post("/api/transactions/bulk", new { ids, action = "clear" });
+
+        await AssertTooLargeAsync(over, "That is too many to change at once. Change fewer at a time.");
+        Assert.Equal(TransactionState.Uncleared, (await app.RowAsync(ids[0]))!.State);
+        Assert.Equal(TransactionState.Uncleared, (await app.RowAsync(ids[^1]))!.State);
+        Assert.Equal(steps, await app.StepCountAsync());
+    }
+
+    [Fact]
+    public async Task A_bulk_delete_of_more_transfer_legs_than_the_largest_step_holds_is_refused_and_deletes_nothing()
+    {
+        using var app = new UndoApp();
+        var (cash, _) = await app.HouseholdAsync();
+        var savings = await app.Api.CreateAccount("Savings", openingCents: 0, asAt: "2026-11-01");
+        var ids = new List<Guid>();
+        // Each transfer named brings its other leg: one more than half the largest step is more rows than it holds.
+        var transfers = UndoJournal.MaxRows / 2 + 1;
+        await app.WithDbAsync(async db =>
+        {
+            for (var i = 0; i < transfers; i++)
+            {
+                var pair = Guid.NewGuid();
+                var at = DateTimeOffset.UnixEpoch.AddSeconds(2 * i);
+                var leg = new Transaction { AccountId = cash, Date = new DateOnly(2026, 11, 9), AmountCents = -1, TransferAccountId = savings, TransferPairId = pair, CreatedAt = at };
+                db.Add(leg);
+                db.Add(new Transaction { AccountId = savings, Date = leg.Date, AmountCents = 1, TransferAccountId = cash, TransferPairId = pair, CreatedAt = at.AddSeconds(1) });
+                ids.Add(leg.Id);
+            }
+            await db.SaveChangesAsync();
+        });
+
+        var over = await app.Api.Post("/api/transactions/bulk", new { ids, action = "delete" });
+
+        await AssertTooLargeAsync(over, "That is too many to delete at once. Delete fewer at a time.");
+        Assert.NotNull(await app.RowAsync(ids[0]));
+        Assert.NotNull(await app.RowAsync(ids[^1]));
+    }
+
+    [Fact]
+    public async Task A_bulk_delete_of_imported_rows_whose_tombstones_make_more_than_the_largest_step_is_refused()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var ids = new List<Guid>();
+        // Each imported row deleted leaves a tombstone, which the step holds too.
+        var rows = UndoJournal.MaxRows / 2 + 1;
+        await app.WithDbAsync(async db =>
+        {
+            for (var i = 0; i < rows; i++)
+            {
+                var row = new Transaction
+                {
+                    AccountId = cash, Date = new DateOnly(2026, 11, 9), AmountCents = -1, CategoryId = food, ImportId = $"big-delete:{i}",
+                    CreatedAt = DateTimeOffset.UnixEpoch.AddSeconds(i),
+                };
+                db.Add(row);
+                ids.Add(row.Id);
+            }
+            await db.SaveChangesAsync();
+        });
+
+        var over = await app.Api.Post("/api/transactions/bulk", new { ids, action = "delete" });
+
+        await AssertTooLargeAsync(over, "That is too many to delete at once. Delete fewer at a time.");
+        Assert.NotNull(await app.RowAsync(ids[0]));
+        var tombstones = 0;
+        await app.WithDbAsync(async db => tombstones = await db.Set<ImportTombstone>().CountAsync(t => t.AccountId == cash));
+        Assert.Equal(0, tombstones);
+    }
+
+    private static async Task AssertTooLargeAsync(HttpResponseMessage response, string detail)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        Assert.Equal("bulk_too_large", (string?)body["code"]);
+        Assert.Equal(detail, (string?)body["detail"]);
     }
 }

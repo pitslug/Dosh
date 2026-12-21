@@ -109,7 +109,7 @@ public partial class UndoModelTests
     [GeneratedRegex(@"\.RecordAsync\(")]
     private static partial Regex RecordCall();
 
-    [GeneratedRegex(@"await SaveRecordedAsync\(\)")]
+    [GeneratedRegex(@"await SaveRecordedAsync\(")]
     private static partial Regex SaveRecordedCall();
 
     [GeneratedRegex(@"await SaveMovingAllocationsAsync\(")]

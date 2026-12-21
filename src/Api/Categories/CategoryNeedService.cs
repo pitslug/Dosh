@@ -355,8 +355,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
             if (saveFrom > YearMonth.From(nextDue)) throw Invalid(ScheduledRules.SaveFromAfterDate);
             return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, nextDue, IsActive: active, SaveFrom: saveFrom);
         }
-        var everyMonths = byDate.EveryMonths ?? throw Invalid("Choose every how many months it repeats.");
-        if (everyMonths < 1 || everyMonths > ScheduleMapping.MaxEveryNMonths) throw Invalid("Every how many months must be from 1 to 120.");
+        var everyMonths = byDate.EveryMonths ?? throw Invalid("Choose how many months apart it repeats.");
+        if (everyMonths < 1 || everyMonths > ScheduleMapping.MaxEveryNMonths) throw Invalid("Months apart must be from 1 to 120.");
         // Left out, the day means "as stored" (the echo) or, for a rebuild, the date's own day; it is never derived here.
         var day = byDate.DayOfMonth;
         if (day is < 1 or > 31) throw Invalid("The day of the month must be from 1 to 31.");
