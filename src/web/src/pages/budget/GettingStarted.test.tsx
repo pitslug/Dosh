@@ -306,10 +306,10 @@ describe('Getting started', () => {
     await b.addStarterCategories();
     // The first is hidden, and the second is a parent whose line items are all hidden: neither may be given a need from the page.
     const byName = async (name: string) => must((await b.listCategories()).flatMap((g) => g.categories).find((x) => x.name === name));
-    await b.updateCategory((await byName('Rent or mortgage')).id, { isHidden: true });
+    await b.hideCategory('2026-12', (await byName('Rent or mortgage')).id);
     const bills = must((await b.listCategories()).find((g) => g.name === 'Bills'));
     const solar = await b.createCategory({ groupId: bills.id, parentId: (await byName('Power')).id, name: 'Solar' });
-    await b.updateCategory(solar.id, { isHidden: true });
+    await b.hideCategory('2026-12', solar.id);
     // The third is the monthly buffer, which takes no need.
     await b.updateCategory((await byName('Water')).id, { isMonthlyBuffer: true });
     open(id);

@@ -163,13 +163,13 @@ describe('the monthly buffer in the fixtures (SPEC 2.2, 4.9)', () => {
     await expect(refused('utilities')).rejects.toMatchObject({ status: 409, code: 'buffer_not_allowed', message: 'Utilities holds line items, so it cannot be the monthly buffer.' });
     await expect(refused('cardpay')).rejects.toMatchObject({ status: 409, code: 'buffer_not_allowed', message: 'Credit card payment is a payment category, so it cannot be the monthly buffer.' });
     const spare = await h.createCategory({ groupId: 'later', name: 'Spare money' });
-    await h.updateCategory(spare.id, { isHidden: true });
+    await h.hideCategory('2026-12', spare.id);
     await expect(refused(spare.id)).rejects.toMatchObject({ status: 409, code: 'buffer_not_allowed', message: 'Spare money is hidden. Show it before making it the monthly buffer.' });
   });
 
   it('keeps the buffer shown, needless and without line items while it is nominated', async () => {
     const h = home();
-    await expect(h.updateCategory(FIXTURE_BUFFER_ID, { isHidden: true })).rejects.toMatchObject({
+    await expect(h.hideCategory('2026-12', FIXTURE_BUFFER_ID)).rejects.toMatchObject({
       status: 409, code: 'buffer_stays_shown', message: 'Monthly buffer is the monthly buffer. Choose another category as the buffer, or none, before hiding it.',
     });
     await expect(h.setNeed(FIXTURE_BUFFER_ID, { kind: 'weekly', amountCents: 100, mode: 'topUp' })).rejects.toMatchObject({
@@ -186,7 +186,7 @@ describe('the monthly buffer in the fixtures (SPEC 2.2, 4.9)', () => {
     const parent = await h.createCategory({ groupId: 'later', name: 'Savings pots' });
     const line = await h.createCategory({ groupId: 'later', parentId: parent.id, name: 'Rounding' });
     await h.updateCategory(line.id, { isMonthlyBuffer: true });
-    await h.updateCategory(parent.id, { isHidden: true });
+    await h.hideCategory('2026-12', parent.id);
     const b = must((await read(h, FIXTURE_BUFFER_ID)).m.buffer);
     expect(b).toEqual({
       categoryId: line.id, inEffect: false, notInEffect: 'hidden', monthCents: null, parts: [], releaseCents: null, releaseSetToCents: null,

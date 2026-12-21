@@ -53,7 +53,8 @@ describe('moves in the fixtures', () => {
   });
 
   it('judge a category\'s line items per row as the server does: later allocations adding up to zero still hold money', async () => {
-    const h = createFixtureApi({ signedIn: true, laterAllocations: [
+    let hide: (categoryId: string) => void = () => undefined;
+    const h = createFixtureApi({ signedIn: true, hideHoldingMoney: (b, x) => { if (b === FIXTURE_BUDGET_ID) hide = x; }, laterAllocations: [
       { budgetId: FIXTURE_BUDGET_ID, categoryId: 'power', month: '2027-01', cents: 100 },
       { budgetId: FIXTURE_BUDGET_ID, categoryId: 'power', month: '2027-02', cents: -100 },
     ] }).forBudget(FIXTURE_BUDGET_ID);
@@ -64,7 +65,8 @@ describe('moves in the fixtures', () => {
     expect([power.figures.availableCents, must(power.funding).laterAllocatedCents, must(power.funding).hasLaterAllocations]).toEqual([0, 0, true]);
     await expect(h.hideCategory(FIXTURE_MONTH, 'utilities', 'month', 'now'))
       .rejects.toMatchObject({ status: 409, code: 'line_items_hold_money', message: 'Utilities has line items holding money. Hide each line item first.' });
-    await h.updateCategory('power', { isHidden: true });
+    // Hidden holding its later allocations, as data hidden before Hide was the one way can be (Hide would clear them).
+    hide('power');
     await expect(h.hideCategory(FIXTURE_MONTH, 'utilities', 'month', 'now')).rejects.toMatchObject({
       status: 409, code: 'line_items_hold_money', message: 'Electricity, a hidden line item of Utilities, has allocations in later months. Show it and hide it again to clear them.',
     });
@@ -107,7 +109,7 @@ describe('moves in the fixtures', () => {
     await expect(h.setAllocation(FIXTURE_MONTH, payment.id, -500)).resolves.toBeTruthy();
     await expect(h.setAllocation(FIXTURE_MONTH, payment.id, -1000)).resolves.toBeTruthy();
     // An ordinary hidden category is not affected.
-    await h.updateCategory('gifts', { isHidden: true });
+    await h.hideCategory('2026-12', 'gifts');
     await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'gifts', amountCents: 500 })).resolves.toBeTruthy();
   });
 

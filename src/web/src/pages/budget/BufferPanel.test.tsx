@@ -18,7 +18,12 @@ vi.mock('../../api', async (importOriginal) => {
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
 
-beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
+// Marks a category hidden holding what it holds, as data hidden before Hide became the one way (owner, 21 December 2026).
+let captured: (categoryId: string) => void = () => { throw new Error('No budget yet.'); };
+const legacyHide = { hideHoldingMoney: (budgetId: string, hide: (categoryId: string) => void) => { if (budgetId === FIXTURE_BUDGET_ID) captured = hide; } };
+// The fixtures make a budget when it is first reached, which hands over its hide.
+const hideHolding = (categoryId: string) => { void home(); captured(categoryId); };
+beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true, ...legacyHide }); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
 const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
@@ -103,7 +108,7 @@ describe('the buffer’s panel in a short month', () => {
   });
 
   it('reads Nothing to fund, with no tick, in a month whose Needed is zero', async () => {
-    for (const id of ['groceries', 'fuel', 'eating', 'cleaner']) await home().updateCategory(id, { isHidden: true });
+    for (const id of ['groceries', 'fuel', 'eating', 'cleaner']) hideHolding(id);
     open();
     const panel = await select(BUFFER);
     const button = await within(panel).findByRole('button', { name: 'Nothing to fund' });

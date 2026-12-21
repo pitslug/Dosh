@@ -30,8 +30,9 @@ public class PaymentCategoryHidingTests
 
     private static Task<JsonElement> Reopen(FixedDateApp app, Guid account) => app.Api.Ok(app.Api.Post($"/api/accounts/{account}/reopen", null));
 
+    /// <summary>Hides with Hide, the one way (owner, 21 December 2026), or shows again with the PATCH.</summary>
     private static Task<HttpResponseMessage> SetHidden(FixedDateApp app, Guid category, bool hidden) =>
-        app.Api.Patch($"/api/categories/{category}", new { isHidden = hidden });
+        hidden ? app.Api.Post("/api/budget/2026-12/hide", new { categoryId = category }) : app.Api.Patch($"/api/categories/{category}", new { isHidden = false });
 
     [Theory]
     [InlineData("credit", "Wattle card")]
@@ -135,7 +136,7 @@ public class PaymentCategoryHidingTests
         var shown = await app.Api.Ok(SetHidden(app, category, false));
         Assert.False(shown.GetProperty("isHidden").GetBoolean());
         var hidden = await app.Api.Ok(SetHidden(app, category, true));
-        Assert.True(hidden.GetProperty("isHidden").GetBoolean());
+        Assert.Equal((0, 0), (hidden.Cents("returnedCents"), hidden.Cents("laterCents")));
         Assert.True(await IsHidden(app, category));
     }
 

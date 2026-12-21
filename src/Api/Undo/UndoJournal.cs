@@ -63,6 +63,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
         if (withAllocations && kind != UndoKind.Register) throw new ArgumentException("Only a register step holds allocations beside its rows.", nameof(withAllocations));
         db.ChangeTracker.DetectChanges();
         RequireOnlyChangesOfKind(kind, withAllocations);
+        if (kind == UndoKind.Register) await RequireOpenForBalanceAsync();
         var rows = kind == UndoKind.Register ? await RegisterRowsAsync() : AllocationRows();
         if (rows is not null && withAllocations) rows.Allocations = PendingAllocations();
         if (rows is null || UserId() is not Guid userId) return;
@@ -77,6 +78,44 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
         };
         db.Add(step);
         LastStepId = step.Id;
+    }
+
+    /// <summary>
+    /// A closed account's balance stays where the close left it (security review, 21 December 2026; docs/SPEC.md 4.4). Every hand
+    /// register write records a step here, and importers never do, so this is the one place the rule is kept: a top-level row
+    /// added to or removed from an account, or one whose amount, account or transfer changes, refuses the write with 409
+    /// <see cref="TransactionWriter.AccountClosedCode"/> while that account (before or after) is closed. Split lines, categories,
+    /// memos, payees, dates and states are open. Every account so judged open is held (<see cref="Account.HoldKind"/>), so a close
+    /// landing before the save fails it rather than leaving a closed account with a balance.
+    /// </summary>
+    private async Task RequireOpenForBalanceAsync()
+    {
+        var ids = new HashSet<Guid>();
+        foreach (var e in db.ChangeTracker.Entries<Transaction>())
+        {
+            var original = e.State == EntityState.Added ? null : e.OriginalValues;
+            switch (e.State)
+            {
+                case EntityState.Added when e.Entity.SplitParentId is null:
+                    ids.Add(e.Entity.AccountId);
+                    break;
+                case EntityState.Deleted when original!.GetValue<Guid?>(nameof(Transaction.SplitParentId)) is null:
+                    ids.Add(original.GetValue<Guid>(nameof(Transaction.AccountId)));
+                    break;
+                case EntityState.Modified when original!.GetValue<Guid?>(nameof(Transaction.SplitParentId)) is null
+                    && (original.GetValue<long>(nameof(Transaction.AmountCents)) != e.Entity.AmountCents
+                        || original.GetValue<Guid>(nameof(Transaction.AccountId)) != e.Entity.AccountId
+                        || original.GetValue<Guid?>(nameof(Transaction.TransferAccountId)) != e.Entity.TransferAccountId):
+                    ids.Add(original.GetValue<Guid>(nameof(Transaction.AccountId)));
+                    ids.Add(e.Entity.AccountId);
+                    break;
+            }
+        }
+        if (ids.Count == 0) return;
+        var accounts = await db.Set<Account>().Where(a => ids.Contains(a.Id)).ToListAsync();
+        if (accounts.Where(a => a.IsClosed).OrderBy(a => a.Name, StringComparer.Ordinal).ThenBy(a => a.Id).FirstOrDefault() is { } closed)
+            throw Infrastructure.ApiProblem.Conflict(TransactionWriter.AccountClosedWords(closed.Name), TransactionWriter.AccountClosedCode);
+        foreach (var account in accounts) Account.HoldKind(db, account);
     }
 
     /// <summary>

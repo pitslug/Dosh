@@ -150,14 +150,19 @@ public sealed class ValuationService(AppDbContext db, TimeProvider time)
         });
     }
 
-    public async Task DeleteAsync(Guid id)
+    /// <summary>
+    /// Deletes a valuation unless it is the account's only one. The check and the save run in the one-a-day serialisable
+    /// transaction, so two deletes at once cannot leave an account with none.
+    /// </summary>
+    public Task DeleteAsync(Guid id) => OneADayAsync(() => null, async () =>
     {
         var valuation = await db.Set<Valuation>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no valuation with id {id}.");
         if (!await db.Set<Valuation>().AnyAsync(v => v.AccountId == valuation.AccountId && v.Id != id))
             throw ApiProblem.Conflict("This is the account's only valuation, and its value comes from it. Add another before deleting this one.");
         db.Remove(valuation);
         await db.SaveChangesAsync();
-    }
+        return true;
+    });
 
     private Task<T> OneADayAsync<T>(DateOnly date, Func<Task<T>> work) => OneADayAsync(() => date, work);
 

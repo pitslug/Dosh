@@ -694,7 +694,7 @@ describe('splitting', () => {
   it('names a line whose category was hidden since, and still saves it as it is', async () => {
     const id = await stored([['fuel', -3000], ['household', -1000]]);
     await fireEvent.press(button('Close'));
-    await home.updateCategory('fuel', { isHidden: true });
+    await home.hideCategory('2026-12', 'fuel');
     await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); }); jest.setSystemTime(new Date(2026, 11, 10, 9, 20));
     await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); }); await rest(500);
     await press('Split Shop');

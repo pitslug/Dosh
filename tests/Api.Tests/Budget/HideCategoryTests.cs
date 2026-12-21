@@ -226,7 +226,7 @@ public class HideCategoryTests
     {
         var (app, _, fuel) = await HouseholdAsync();
         using var _ = app;
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{fuel}", new { isHidden = true }));
+        await app.Api.Hide(fuel);
         await app.Allocate("2026-12", fuel, 3_000);
 
         var answer = await app.Api.Ok(Hide(app.Api, "2026-12", fuel));
@@ -315,7 +315,7 @@ public class HideCategoryTests
         var car = await app.Api.CreateCategory(group, "Car");
         var tyres = await app.Api.CreateCategory(group, "Tyres", parentId: car);
         foreach (var (id, cents) in new[] { (power, 1_000L), (oldPhone, 500L), (repairs, 300L), (garden, 200L), (tyres, 700L) }) await app.Allocate("2026-12", id, cents);
-        foreach (var id in new[] { oldPhone, garden, car }) await app.Api.Ok(app.Api.Patch($"/api/categories/{id}", new { isHidden = true }));
+        await app.HideHoldingMoneyAsync(oldPhone, garden, car);
 
         var month = await app.Month("2026-12");
 
@@ -359,7 +359,7 @@ public class HideCategoryTests
         var repairs = await app.Api.CreateCategory(group, "Repairs", parentId: house);
         var garden = await app.Api.CreateCategory(group, "Garden", parentId: house);
         await app.Allocate("2027-03", garden, 500);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{garden}", new { isHidden = true }));
+        await app.HideHoldingMoneyAsync(garden);
 
         var refused = await RefusalAsync(await Hide(app.Api, "2026-12", house), HttpStatusCode.Conflict);
         Assert.Equal(("line_items_hold_money", "Garden, a hidden line item of House, has allocations in later months. Show it and hide it again to clear them."), refused);

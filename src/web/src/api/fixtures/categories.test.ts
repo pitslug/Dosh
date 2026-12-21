@@ -30,9 +30,19 @@ describe('category names in the fixtures', () => {
 
   it('refuse a rename to a used name, adding that the holder is hidden when it is', async () => {
     const h = home();
-    await h.updateCategory('fuel', { isHidden: true });
+    await h.hideCategory('2026-12', 'fuel');
     expect(await refusal(h.updateCategory('holiday', { name: ' fuel ' })))
       .toEqual([409, 'There is already a category called Fuel (in Living). Names are used once. It is hidden.']);
+  });
+
+  it('refuse a patch that hides, as the server does, and show a hidden one again', async () => {
+    // CategoryService.HideThroughHideWords (owner, 21 December 2026): Hide is the one way to hide.
+    const h = home();
+    expect(await refusal(h.updateCategory('holiday', { isHidden: true })))
+      .toEqual([400, 'A category is hidden with Hide, which gives back the money it holds first. Use Hide on the budget page.']);
+    await h.hideCategory('2026-12', 'holiday');
+    await h.updateCategory('holiday', { isHidden: false });
+    expect((await h.listCategories()).flatMap((g) => g.categories).find((c) => c.id === 'holiday')).toMatchObject({ isHidden: false });
   });
 
   // The mock-up's hidden Gym, in the second budget so the household's list stays as asserted elsewhere.

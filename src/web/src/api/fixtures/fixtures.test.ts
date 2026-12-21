@@ -514,9 +514,11 @@ describe('fixture api', () => {
   });
 
   it('leaves hidden categories and the line items of a hidden category out of the fund figures', async () => {
-    const api = home();
+    // Utilities' line items hold money, so Hide refuses it; data hidden before Hide was the one way can still be so.
+    let hide: (categoryId: string) => void = () => undefined;
+    const api = createFixtureApi({ signedIn: true, hideHoldingMoney: (b, h) => { if (b === FIXTURE_BUDGET_ID) hide = h; } }).forBudget(FIXTURE_BUDGET_ID);
     const before = (await api.getBudget('2026-12', 'month', 'now')).fund.underfundedCents;
-    await api.updateCategory('utilities', { isHidden: true });
+    hide('utilities');
     // Water (43.34 short) is a line item of Utilities.
     expect((await api.getBudget('2026-12', 'month', 'now')).fund.underfundedCents).toBe(before - 4334);
   });

@@ -25,7 +25,7 @@ public class PaymentCategoryUpgradeTests
         var closedCash = await app.Api.CreateAccount("Old jar", group: "cash");
         var ordinary = await app.Api.NewCategory("Firewood");
         var hiddenOrdinary = await app.Api.NewCategory("Old hobby");
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{hiddenOrdinary}", new { isHidden = true }));
+        await app.Api.Hide(hiddenOrdinary);
         // As the data stood before this change: closed accounts whose payment categories were never hidden.
         var payments = new Dictionary<Guid, Guid>();
         await app.WithDbAsync(async db =>

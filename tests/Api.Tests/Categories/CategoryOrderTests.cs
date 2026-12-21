@@ -92,7 +92,7 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         var a = await api.CreateCategory(group, "Rent");
         var b = await api.CreateCategory(group, "Power");
         var c = await api.CreateCategory(group, "Water");
-        await api.Ok(api.Patch($"/api/categories/{b}", new { isHidden = true }));
+        await api.Hide(b);
         await api.CreateCategory(group, "Phone line", parentId: c);
 
         Assert.Equal(HttpStatusCode.NoContent, (await PutCategories(api, group, null, new[] { c, b, a })).StatusCode);

@@ -202,6 +202,9 @@ export const HOUSEHOLD_ASSISTANT_MARKS: readonly FixtureAssistantMarkSeed[] = [
   { transactionId: 't15', gaveCategory: true, approved: false },
 ];
 
+/** The server's refusal of `PATCH /categories/{id}` with `isHidden: true` (`CategoryService.HideThroughHideWords`). */
+const HIDE_THROUGH_HIDE = 'A category is hidden with Hide, which gives back the money it holds first. Use Hide on the budget page.';
+
 export interface FixtureOptions {
   onUnauthorised?: () => void;
   /** As the HTTP client: called when a budget's routes answer the `budget_not_found` 404. */
@@ -212,6 +215,11 @@ export interface FixtureOptions {
   viewer?: FixtureViewer;
   /** Tests only: handed a function that changes the signed-in person's access to a budget, as an administrator would from elsewhere. */
   giveAccess?: (give: (budgetId: string, access: BudgetAccess | null) => void) => void;
+  /**
+   * Tests only: handed, for each budget, a function that marks a category hidden holding whatever it holds, as data hidden
+   * before Hide became the one way (owner, 21 December 2026) can be; no write makes that shape now.
+   */
+  hideHoldingMoney?: (budgetId: string, hide: (categoryId: string) => void) => void;
   /**
    * Tests only: transfers already brought across by an import, with no category on either leg. Hand entry refuses a
    * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here. `state` is the
@@ -738,6 +746,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { checked };
     };
     const hidden = new Set<string>(seed.hiddenIds ?? []);
+    options.hideHoldingMoney?.(budgetId, (categoryId) => { hidden.add(categoryId); });
     // Priority of each category; anything not listed is important (the default).
     const priorities = new Map<string, Priority>(seed.priorities);
     const priorityOf = (id: string): Priority => priorities.get(id) ?? 'important';
@@ -2389,14 +2398,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return parent;
     };
     /** As CategoryService.SetMonthlyBufferAsync: a nomination the rule refuses, in the server's words. */
-    const refuseBuffer = (id: string, hiding: boolean) => {
+    const refuseBuffer = (id: string) => {
       const f = findCat(id);
       if (!f) return;
-      const why = hiding ? 'hidden' : whyNotBuffer(id);
+      const why = whyNotBuffer(id);
       if (!why) return;
       const name = f.c.name, parent = f.parent;
       const words = why === 'hidden'
-        ? (parent && hidden.has(parent.id) && !hidden.has(id) && !hiding ? `${name} is under ${parent.name}, which is hidden. Show it before making it the monthly buffer.` : `${name} is hidden. Show it before making it the monthly buffer.`)
+        ? (parent && hidden.has(parent.id) && !hidden.has(id) ? `${name} is under ${parent.name}, which is hidden. Show it before making it the monthly buffer.` : `${name} is hidden. Show it before making it the monthly buffer.`)
         : why === 'hasItems' ? `${name} holds line items, so it cannot be the monthly buffer.`
         : why === 'notNormal' ? `${name} is a payment category, so it cannot be the monthly buffer.`
         : f.c.leaf?.need && f.c.leaf.need.kind !== 'bill' && !billOf(f.c.leaf) ? `${name} has a Needed amount. Remove it before making it the monthly buffer: the buffer works out its own.`
@@ -3698,6 +3707,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return summary(leaf.id);
       }),
       updateCategory: (id, body) => requireSignIn(() => {
+        // As CategoryService.UpdateAsync (owner, 21 December 2026): Hide is the one way to hide; the patch only shows again.
+        if (body.isHidden === true) throw new ApiError(400, HIDE_THROUGH_HIDE);
         const f = findCat(id);
         if (!f) throw new ApiError(404, 'There is no such category.');
         if (body.holdExistingAs != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
@@ -3705,10 +3716,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const moving = 'groupId' in body || 'parentId' in body ? planMove(f, body) : null;
         // The monthly buffer (SPEC 4.9): judged before anything changes, in the server's words and codes.
         if ('isMonthlyBuffer' in body && (body.isMonthlyBuffer === null || body.isMonthlyBuffer === undefined)) throw new ApiError(400, 'isMonthlyBuffer cannot be empty.');
-        if (body.isHidden === true && !hidden.has(id) && buffers.has(id) && body.isMonthlyBuffer !== false) {
-          throw new ApiError(409, `${f.c.name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
-        }
-        if (body.isMonthlyBuffer === true && !buffers.has(id)) refuseBuffer(id, body.isHidden === true);
+        if (body.isMonthlyBuffer === true && !buffers.has(id)) refuseBuffer(id);
         if (body.name !== undefined) {
           if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
           refuseUsedName(body.name, id);
@@ -3718,10 +3726,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           else { const top = f.g.categories.find((x) => x.id === id); if (top) top.name = f.c.name; }
         }
         if (body.priority !== undefined) priorities.set(id, body.priority);
-        if (body.isHidden !== undefined) {
-          if (body.isHidden && !hidden.has(id) && f.c.leaf && f.c.leaf.kind !== 'normal') refusePaymentHide(f.c.name, f.c.leaf);
-          if (body.isHidden) hidden.add(id); else hidden.delete(id);
-        }
+        if (body.isHidden === false) hidden.delete(id);
         // A sortOrder is stored as sent; with a move it is the number in the new place (CategoryService.MoveAsync).
         if (body.sortOrder !== undefined && !moving) orders.set(id, body.sortOrder);
         if (moving) moving(body.sortOrder);

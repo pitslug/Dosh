@@ -75,7 +75,7 @@ public class StarterCategoriesTests
     {
         using var app = new FixedDateApp("2026-12-19");
         var old = await app.Api.NewCategory("Fax line");
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{old}", new { isHidden = true }));
+        await app.Api.Hide(old);
 
         var refused = await RefusedAsync(await app.Api.Post("/api/categories/starter", null));
 

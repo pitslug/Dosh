@@ -687,6 +687,29 @@ public class ImportPlannerTests
         Assert.NotEqual(plain.PlanHash, named.PlanHash);
     }
 
+    /// <summary>
+    /// Security review, 21 December 2026: a source name with a tab finds the payee stored under its cleaned name, and one stored
+    /// before cleaning (its key holding the tab) by the same text, so a re-run makes no twin and lists nothing new.
+    /// </summary>
+    [Fact]
+    public void A_source_payee_name_with_a_tab_is_planned_as_the_payee_stored_under_its_cleaned_or_its_old_key()
+    {
+        var grocer = Guid.Parse("00000000-0000-0000-0000-0000000000c2");
+        var x = new ExportBuilder();
+        var cash = x.Account("Everyday", id: "acct-everyday");
+        var food = x.Category(x.Group("Spending"), "Groceries", id: "cat-groceries");
+        x.Tx(cash, -4_200, "2026-11-03", payee: "Corner\tGrocer", categoryId: food, id: "tx-groceries");
+        var empty = Empty();
+        ImportSnapshot With(string name, string key) => new()
+        {
+            BudgetId = empty.BudgetId, Budget = empty.Budget, Tombstones = [],
+            PayeeNames = [new PayeeName { PayeeId = grocer, Name = name, NormalisedName = key }],
+        };
+
+        Assert.Equal(PayeeRef.Existing(grocer), Created(Plan(x, snapshot: With("Corner Grocer", "CORNER GROCER")), "tx-groceries").Payee);
+        Assert.Equal(PayeeRef.Existing(grocer), Created(Plan(x, snapshot: With("Corner\tGrocer", "CORNER\tGROCER")), "tx-groceries").Payee);
+    }
+
     // ---------------------------------------------------------------- every shape
 
     [Fact]

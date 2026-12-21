@@ -1299,7 +1299,8 @@ public static class ImportPlanner
         /// </summary>
         private PayeeRef? PayeeRefOf(string? name) =>
             name is null ? null
-            : _payeeByName.TryGetValue(Payee.Normalise(name), out var id) ? PayeeRef.Existing(id)
+            // A stored key from before cleaning (Payee.LegacyKey) is found by the same source text, so a re-run makes no twin.
+            : Payee.LookupKeys(name).Select(k => _payeeByName.TryGetValue(k, out var found) ? found : (Guid?)null).FirstOrDefault(f => f is not null) is Guid id ? PayeeRef.Existing(id)
             : PayeeRef.New(name);
 
         private PlannedRow PlainRow(Want w) => new(

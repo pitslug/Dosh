@@ -107,7 +107,7 @@ public class CategoryNameTests(TestHost host) : IClassFixture<TestHost>
     {
         var group = await _api.CreateGroup("Old six");
         var old = await _api.CreateCategory(group, "Gym six");
-        await _api.Ok(_api.Patch($"/api/categories/{old}", new { isHidden = true }));
+        await _api.Hide(old);
 
         var detail = await TestApi.Problem(await Add(group, "Gym six"), HttpStatusCode.Conflict);
 
@@ -120,7 +120,7 @@ public class CategoryNameTests(TestHost host) : IClassFixture<TestHost>
         var group = await _api.CreateGroup("Old seven");
         var parent = await _api.CreateCategory(group, "Clubs seven");
         var item = await _api.CreateCategory(group, "Chess seven", parent);
-        await _api.Ok(_api.Patch($"/api/categories/{item}", new { isHidden = true }));
+        await _api.Hide(item);
 
         var detail = await TestApi.Problem(await Add(group, "CHESS SEVEN"), HttpStatusCode.Conflict);
 
@@ -205,7 +205,7 @@ public class CategoryNameTests(TestHost host) : IClassFixture<TestHost>
             await db.SaveChangesAsync();
         });
 
-        await _api.Ok(_api.Patch($"/api/categories/{first}", new { isHidden = true }));
+        await _api.Hide(first);
         await _api.Ok(_api.Patch($"/api/categories/{first}", new { priority = "critical", sortOrder = 5 }));
         await _api.Ok(_api.Patch($"/api/categories/{second}", new { parentId = holder }));
         await _api.Ok(_api.Patch($"/api/categories/{first}", new { groupId = other }));

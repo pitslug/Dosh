@@ -41,6 +41,8 @@ public sealed class Budget
         var trimmed = name?.Trim() ?? "";
         if (trimmed.Length == 0) return "A budget needs a name.";
         if (trimmed.Length > MaxNameLength) return $"A budget's name can be at most {MaxNameLength} characters.";
+        // Postgres refuses NUL in text; no name needs a control character.
+        if (trimmed.Any(char.IsControl)) return "A budget's name cannot hold control characters such as tabs or line breaks.";
         return null;
     }
 

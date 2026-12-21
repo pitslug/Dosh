@@ -192,7 +192,7 @@ public class RunwayTests
         await app.Api.CreateCategory(group, "Paint", parentId: hobbies);
         var music = await app.Api.CreateCategory(group, "Music", parentId: hobbies);
         await app.SetNeed(music, "weekly", 2000);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{music}", new { isHidden = true }));
+        await app.Api.Hide(music);
 
         var runway = await app.Api.Get("/api/budget/2026-11/runway?scale=week");
 

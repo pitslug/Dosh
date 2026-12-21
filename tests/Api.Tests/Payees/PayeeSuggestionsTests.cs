@@ -91,7 +91,7 @@ public class PayeeSuggestionsTests(TestHost host) : IClassFixture<TestHost>
         await Spend(account, "Wallaby Wares", "2026-11-01", hidden);
         await Spend(account, "Wallaby Wares", "2026-11-02", hidden);
         await Spend(account, "Wallaby Wares", "2026-11-03", shown);
-        await _api.Ok(_api.Patch($"/api/categories/{hidden}", new { isHidden = true }));
+        await _api.Hide(hidden, "2026-10");
 
         Assert.Equal(new (Guid?, int)[] { (shown, 1) }, Used(await PayeeNamed("Wallaby Wares")));
     }

@@ -48,8 +48,26 @@ public sealed class Payee : IBudgetOwned
     /// </summary>
     public bool IsProvisional { get; set; }
 
-    public static string Normalise(string name) =>
+    /// <summary>
+    /// The one key a payee name is found and stored by: control characters made spaces (<see cref="Accounts.FieldLimits.Clean"/>,
+    /// as the stored name is cleaned), case and runs of spaces ignored. Idempotent.
+    /// </summary>
+    public static string Normalise(string name) => LegacyKey(Accounts.FieldLimits.Clean(name) ?? "");
+
+    /// <summary>
+    /// The key a name had before control characters were cleaned (21 December 2026): a stored key holding one is still found by
+    /// the same text (<see cref="PayeeDirectory"/>, the import planner), so a re-run never makes it again. Only lookups read it.
+    /// </summary>
+    public static string LegacyKey(string name) =>
         string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToUpperInvariant();
+
+    /// <summary>The keys a name is looked up by: its key, then, when it differs, the key it had before cleaning.</summary>
+    public static IReadOnlyList<string> LookupKeys(string name)
+    {
+        var key = Normalise(name);
+        var legacy = LegacyKey(name);
+        return key == legacy ? [key] : [key, legacy];
+    }
 }
 
 /// <summary>How a payee's category is read from its history (docs/SPEC.md 4.12): most used (the default) or last used.</summary>
