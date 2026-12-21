@@ -13,10 +13,11 @@ namespace Budgeting.Api.Tests.Budget;
 /// A budget read's cost does not grow with the distance between the last data month and the month viewed, or with one
 /// far-dated row (a mistyped year): the engine works out an empty stretch of months once, not once per month, and its months share
 /// one list of rows. Measured as the bytes the read allocates on its own thread (the engine run and the shaping are synchronous),
-/// on a budget of 100 categories, three of them with weekly, fortnightly and monthly needs that are sources of spare money (whose
-/// later-month check reaches the last data month; a need by a date there is judged month by month, TODO.md "Spare money of a need
-/// by a date is judged month by month"). Before the fixes a read of 2999-12 allocated about 440 MB here and one row in 2206 about 80 MB; after the
-/// engine's fix, <c>BudgetComputation</c> still walked every month (about 1.6 MB for 2999-12). All names and figures are invented.
+/// on a budget of 100 categories, four of them with weekly, fortnightly and monthly needs and a need by a date that are sources of
+/// spare money (whose later-month check reaches the last data month). Before the fixes a read of 2999-12 allocated about 440 MB here
+/// and one row in 2206 about 80 MB; after the engine's fix, <c>BudgetComputation</c> still walked every month (about 1.6 MB for
+/// 2999-12), and until 21 December 2026 spare judged a need by a date month by month (about 2.4 MB more for a row in 2206). All
+/// names and figures are invented.
 /// </summary>
 public class BudgetReadDistanceTests(ITestOutputHelper output)
 {
@@ -40,6 +41,7 @@ public class BudgetReadDistanceTests(ITestOutputHelper output)
         await app.SetNeed(categories[0], "weekly", 1_000);
         await app.SetNeed(categories[1], "fortnightly", 2_000);
         await app.SetNeed(categories[2], "monthly", 5_000);
+        await app.MonthlyBill("Rent", categories[3], 2_000, 15, "2026-10-01");
         return categories;
     }
 

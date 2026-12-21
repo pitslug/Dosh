@@ -358,10 +358,20 @@ public sealed record BillNeed : Need
         CycleFor(month, history) is { } c ? NeededIn(c) : Money.Zero;
 
     /// <summary>The month's Needed from its cycle with money: max(0, ceiling((T - Counted(m)) / months left)).</summary>
-    private static Money NeededIn(BillCycle c) => (c.Target - c.Counted).ClampToZero().DivideCeiling(c.MonthsLeft);
+    private static Money NeededIn(BillCycle c) => NeededIn(c, c.MonthsLeft);
+
+    /// <summary>As <see cref="NeededIn(BillCycle)"/> with <paramref name="monthsLeft"/> months left in the cycle.</summary>
+    private static Money NeededIn(BillCycle c, int monthsLeft) => (c.Target - c.Counted).ClampToZero().DivideCeiling(monthsLeft);
 
     /// <summary>The allocation target from the month's cycle with money (<see cref="AllocationTarget"/> when there is a cycle).</summary>
-    internal static Money TargetIn(BillCycle c) => c.Counted > c.Target ? c.Target - c.Counted : NeededIn(c);
+    internal static Money TargetIn(BillCycle c) => TargetIn(c, c.MonthsLeft);
+
+    /// <summary>
+    /// The allocation target of cycle <paramref name="c"/>'s month with <paramref name="monthsLeft"/> months left, read with
+    /// the cycle's Counted: <see cref="TargetIn(BillCycle)"/> for that month when the cycle allocates nothing between the two
+    /// months (spare's judging of a stretch of months with no data).
+    /// </summary>
+    internal static Money TargetIn(BillCycle c, int monthsLeft) => c.Counted > c.Target ? c.Target - c.Counted : NeededIn(c, monthsLeft);
 
     /// <summary>
     /// Needed less the surplus max(0, Counted(m) - T): T - Counted(m) when the cycle is over-covered (below zero), otherwise
