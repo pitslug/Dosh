@@ -50,7 +50,7 @@ public static partial class BudgetCalculator
         var allocations = SumAllocations(inputs.Allocations, model);
         var activity = ClassifyEntries(inputs.Entries, model);
         var dataMonths = new SortedSet<YearMonth>(allocations.Keys.Select(k => k.Month).Concat(activity.Keys));
-        return new PreparedBudget(model, allocations, activity, dataMonths);
+        return new PreparedBudget(model, allocations, activity, dataMonths, () => inputs.Entries);
     }
 
     /// <summary>
@@ -65,9 +65,16 @@ public static partial class BudgetCalculator
         private readonly Dictionary<YearMonth, MonthActivity> _activity;
         private readonly SortedSet<YearMonth> _dataMonths;
 
-        internal PreparedBudget(BudgetModel model, Dictionary<(YearMonth, Guid), Money> allocations, Dictionary<YearMonth, MonthActivity> activity, SortedSet<YearMonth> dataMonths)
+        // The entries, for a need by a date's activity before its half-way date (SPEC 2.2): read only when one asks, so a budget
+        // with no such need pays nothing for dates.
+        private readonly Func<IReadOnlyList<LedgerEntry>> _entries;
+        private Dictionary<YearMonth, List<(DateOnly Date, EntryEffect Effect)>>? _datedByMonth;
+        private Dictionary<(Guid, DateOnly), Money>? _datedRead;
+
+        internal PreparedBudget(BudgetModel model, Dictionary<(YearMonth, Guid), Money> allocations, Dictionary<YearMonth, MonthActivity> activity, SortedSet<YearMonth> dataMonths,
+            Func<IReadOnlyList<LedgerEntry>> entries)
         {
-            (_model, _allocations, _activity, _dataMonths) = (model, allocations, activity, dataMonths);
+            (_model, _allocations, _activity, _dataMonths, _entries) = (model, allocations, activity, dataMonths, entries);
             DataMonths = dataMonths.Count == 0 ? (null, null) : (dataMonths.Min, dataMonths.Max);
         }
 
@@ -151,8 +158,36 @@ public static partial class BudgetCalculator
         /// day: what a need by a date's half-way date reads (SPEC 2.2). Zero for a month with no data. Money moved into a payment
         /// category is undated and not in it.
         /// </summary>
-        internal Money ActivityBefore(Guid categoryId, DateOnly day) =>
-            _activity.TryGetValue(YearMonth.From(day), out var month) ? month.ActivityBefore(categoryId, day) : Money.Zero;
+        internal Money ActivityBefore(Guid categoryId, DateOnly day)
+        {
+            var month = YearMonth.From(day);
+            if (!_activity.ContainsKey(month)) return Money.Zero;
+            _datedRead ??= new Dictionary<(Guid, DateOnly), Money>();
+            if (_datedRead.TryGetValue((categoryId, day), out var known)) return known;
+            if (_datedByMonth is null)
+            {
+                // Classified once, the first time any need asks, exactly as the preparation classified them.
+                _datedByMonth = new Dictionary<YearMonth, List<(DateOnly, EntryEffect)>>();
+                var entries = _entries();
+                var lone = TransferPairs.LoneFlags(entries);
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    var effect = EntryEffects.Classify(entries[i], _model, lone[i]);
+                    if (effect.Kind is not (EffectKind.CashActivity or EffectKind.CreditActivity or EffectKind.PaymentActivity)) continue;
+                    var key = YearMonth.From(entries[i].Date);
+                    if (!_datedByMonth.TryGetValue(key, out var list)) _datedByMonth[key] = list = new List<(DateOnly, EntryEffect)>();
+                    list.Add((entries[i].Date, effect));
+                }
+            }
+            var total = Money.Zero;
+            if (_datedByMonth.TryGetValue(month, out var dated))
+                foreach (var (date, effect) in dated)
+                    if (date < day && effect.CategoryId == categoryId) total += effect.Amount;
+            return _datedRead[(categoryId, day)] = total;
+        }
+
+        /// <summary>Whether any need has read dated activity from this preparation: the cost tests read it.</summary>
+        internal bool DatedActivityRead => _datedByMonth is not null;
 
         /// <summary>How many months (a data month, or a stretch of empty months) this preparation has worked out: the cost tests read it.</summary>
         internal int MonthsWorked { get; private set; }
@@ -205,11 +240,12 @@ public static partial class BudgetCalculator
                     if (effect.Kind == EffectKind.None) continue;
                     var month = YearMonth.From(entries[i].Date);
                     if (!activity.TryGetValue(month, out var sums)) activity[month] = sums = new MonthActivity();
-                    sums.Add(effect, entries[i].Date);
+                    sums.Add(effect);
                 }
             }
             var dataMonths = new SortedSet<YearMonth>(net.Keys.Select(k => k.Item1).Concat(activity.Keys));
-            return new PreparedBudget(_model, net, activity, dataMonths);
+            var baseEntries = _base.Entries;
+            return new PreparedBudget(_model, net, activity, dataMonths, () => baseEntries.Concat(entries).ToList());
         }
     }
 
@@ -248,7 +284,7 @@ public static partial class BudgetCalculator
             if (effect.Kind == EffectKind.None) continue;
             var month = YearMonth.From(entry.Date);
             if (!byMonth.TryGetValue(month, out var sums)) byMonth[month] = sums = new MonthActivity();
-            sums.Add(effect, entry.Date);
+            sums.Add(effect);
         }
         return byMonth;
     }
@@ -444,29 +480,8 @@ public static partial class BudgetCalculator
         public Dictionary<Guid, Money> Cash { get; } = new();
         public Dictionary<Guid, Money> Payment { get; } = new();
         private readonly Dictionary<Guid, Dictionary<Guid, Money>> _creditByCategoryThenCard = new();
-        // Each category's activity with its entry's date, for the half-way date of a need by a date (SPEC 2.2).
-        private readonly Dictionary<Guid, List<(DateOnly Date, Money Amount)>> _dated = new();
 
-        /// <summary>Adds an entry's effect, keeping its date with any activity on a category.</summary>
-        public void Add(EntryEffect effect, DateOnly date)
-        {
-            Add(effect);
-            if (effect.Kind is not (EffectKind.CashActivity or EffectKind.CreditActivity or EffectKind.PaymentActivity)) return;
-            if (!_dated.TryGetValue(effect.CategoryId, out var list)) _dated[effect.CategoryId] = list = new List<(DateOnly, Money)>();
-            list.Add((date, effect.Amount));
-        }
-
-        /// <summary>The category's activity from entries dated before <paramref name="day"/> (this month's entries only).</summary>
-        public Money ActivityBefore(Guid categoryId, DateOnly day)
-        {
-            var total = Money.Zero;
-            if (_dated.TryGetValue(categoryId, out var list))
-                foreach (var (date, amount) in list)
-                    if (date < day) total += amount;
-            return total;
-        }
-
-        private void Add(EntryEffect effect)
+        public void Add(EntryEffect effect)
         {
             switch (effect.Kind)
             {
@@ -494,7 +509,6 @@ public static partial class BudgetCalculator
             foreach (var (k, v) in Cash) copy.Cash[k] = v;
             foreach (var (k, v) in Payment) copy.Payment[k] = v;
             foreach (var (category, byCard) in _creditByCategoryThenCard) copy._creditByCategoryThenCard[category] = new Dictionary<Guid, Money>(byCard);
-            foreach (var (category, list) in _dated) copy._dated[category] = new List<(DateOnly, Money)>(list);
             return copy;
         }
 

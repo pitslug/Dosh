@@ -312,6 +312,47 @@ public class BillNeedHalfWayDateTests
         Assert.Equal(new[] { new PeriodPart(Scenario.Dec, Dollars(100)), new PeriodPart(Scenario.Jan, Dollars(40)) }, parts);
     }
 
+    [Fact]
+    public void The_fortnight_from_25_January_reads_February_after_the_turn_through_Januarys_add()
+    {
+        // February is after the half-way date's month (D 13 January 2027), so its Counted is the balance on the date, which
+        // holds January's allocation: read after January's 100.00 is added, February asks 100.00 and its first share is 25.00.
+        var need = new BillNeed(Dollars(300), new Schedule(new MonthlyOnDay(28, 3, M(2027, 2))), D(2026, 11, 28), D(2027, 1, 25));
+        var s = Funded(Scenario.Nov1).Allocate(Scenario.Dec, Line, 100);
+        var history = NeedHistory.From(s.Run(Scenario.Nov, Scenario.Feb), Line, Scenario.Nov);
+        var parts = PeriodFunding.Through(need, history, Scenario.Jan, D(2027, 2, 7), Friday);
+        Assert.Equal(new[] { new PeriodPart(Scenario.Jan, Dollars(100)), new PeriodPart(Scenario.Feb, Dollars(25)) }, parts);
+    }
+
+    // ---- Dated activity is read only for a need with a half-way date ----
+
+    [Fact]
+    public void A_budget_whose_needs_have_no_half_way_date_reads_no_dates()
+    {
+        var s = RandomBudgets.Make(7);
+        var result = s.Run(Scenario.Nov, M(2027, 6));
+        var history = NeedHistory.From(result, Line, Scenario.Nov);
+        var today = D(2026, 12, 5);
+        Need[] needs =
+        [
+            new WeeklyNeed(Dollars(25)), new MonthlyNeed(Dollars(80)),
+            new BillNeed(Dollars(28), new Schedule(new MonthlyOnDay(15)), D(2026, 11, 15), today),
+            new BillNeed(Dollars(420), new Schedule(new MonthlyOnDay(19, 3, Scenario.Jan)), D(2026, 10, 19), today, NeedMode.SetAside),
+            new BillNeed(Dollars(900), new Schedule(new Once(D(2027, 3, 15))), D(2027, 3, 15), today, saveFrom: Scenario.Dec),
+        ];
+        foreach (var need in needs)
+            for (var m = Scenario.Nov; m <= M(2027, 6); m = m.Next)
+            {
+                need.NeededForMonth(m, Friday, history);
+                Spare.LargestTakeLeavingLaterMonths(need, m, Friday, history, M(2027, 6), Dollars(1_000));
+                if (need is BillNeed bill) bill.CoveringMoney(history, Dollars(10));
+            }
+        Assert.False(result.Prepared!.DatedActivityRead);
+
+        new BillNeed(Dollars(420), new Schedule(new MonthlyOnDay(19, 3, Scenario.Jan)), D(2026, 10, 19), today).NeededForMonth(Scenario.Jan, Friday, history);
+        Assert.True(result.Prepared!.DatedActivityRead);
+    }
+
     // ---- Explain panel ----
 
     [Fact]

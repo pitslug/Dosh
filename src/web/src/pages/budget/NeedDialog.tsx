@@ -10,7 +10,7 @@ import { useInvalidatePlan } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 import { DateBox } from '../account/DateBox';
-import { dropsStored, initialValues, needBody, removesStored, saveFromMonths, scheduleUntouched, type NeedFormValues, type Repeat } from './needForm';
+import { dropsStored, everyMonthsOf, initialValues, needBody, removesStored, saveFromMonths, scheduleUntouched, type NeedFormValues, type Repeat } from './needForm';
 import { Field } from './ScheduleFields';
 
 const KIND_TEXT: Record<NeedChoice, string> = {
@@ -22,9 +22,15 @@ const KINDS = Object.keys(KIND_TEXT) as NeedChoice[];
 const MODE_LABEL: Record<NeedMode, string> = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
 const MODE_HINT: Record<'month' | 'cycle', Record<NeedMode, string>> = {
   month: { topUp: 'Left-over money counts towards it.', setAside: 'Left-over money is kept and a balance builds.' },
-  // A need by a date (docs/SPEC.md 4.15): judged by what is assigned in each cycle of its dates.
-  cycle: { topUp: "Money on this line counts towards it. If it leaves early on, it's asked for again.", setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
+  // A need by a date repeating every month or more often (docs/SPEC.md 4.15): top up counts what is left over.
+  cycle: { topUp: 'Left-over money counts towards it.', setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
 };
+/** Top up on a need by a date that does not repeat: the money on its line counts (no half-way date, SPEC 2.2). */
+const ONE_OFF_TOP_UP = 'Money on this line counts towards it.';
+/** Top up on a repeat longer than a month: it turns half-way between its dates (SPEC 2.2, "The half-way date"). */
+const LONG_TOP_UP = "Money on this line counts towards it. If it leaves early on, it's asked for again.";
+/** Shown with {@link LONG_TOP_UP} only, beneath the modes (owner, 21 December 2026). */
+const LONG_TOP_UP_WARNING = "Top up works when it's paid regularly, close to its date. If it isn't, choose Set aside or set the date to when you pay it.";
 const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 
 const REPEATS: readonly [Repeat, string][] = [['once', 'Does not repeat'], ['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
@@ -293,6 +299,10 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
   }
 
   const kinds = mayHold ? KINDS : (['none'] as NeedChoice[]);
+  // Months between dates, for the top up hint only (display): a kept stored repeat says it with its read's everyMonths.
+  const monthsApart = v.repeat === 'stored' ? rb?.everyMonths ?? 1 : everyMonthsOf(v) ?? 1;
+  const longRepeat = v.repeat !== 'once' && monthsApart > 1;
+  const byDateTopUp = v.repeat === 'once' ? ONE_OFF_TOP_UP : longRepeat ? LONG_TOP_UP : MODE_HINT.cycle.topUp;
   const repeats: readonly [Repeat, string][] = rb && rb.repeat === 'keep' ? [['stored', storedLabel(rb)], ...REPEATS] : REPEATS;
   const legacyNote = storedChosen && rb && !rb.stored.offered
     ? (/^Every (\d+ )?weeks?$/.test(rb.stored.words ?? '') ? 'Weekly and fortnightly dates are no longer offered here. Use an amount each week or fortnight.'
@@ -413,11 +423,12 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
             {MODES.map((m) => (
               <label key={m} className="check">
                 <input type="radio" name="nd-mode" value={m} checked={v.mode === m} onChange={() => set('mode', m)} aria-describedby={`nd-mode-${m}`} />
-                <span><b>{MODE_LABEL[m]}</b><small id={`nd-mode-${m}`}>{MODE_HINT[kind === 'byDate' ? 'cycle' : 'month'][m]}</small></span>
+                <span><b>{MODE_LABEL[m]}</b><small id={`nd-mode-${m}`}>{kind === 'byDate' && m === 'topUp' ? byDateTopUp : MODE_HINT[kind === 'byDate' ? 'cycle' : 'month'][m]}</small></span>
               </label>
             ))}
           </fieldset>
         )}
+        {kind === 'byDate' && v.mode === 'topUp' && longRepeat && <p className="warnbox">{LONG_TOP_UP_WARNING}</p>}
         {kind === 'byDate' && (
           <>
             <label className="check"><input type="checkbox" checked={v.active} onChange={(e) => set('active', e.target.checked)} /> Active</label>

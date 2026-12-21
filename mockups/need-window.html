@@ -81,8 +81,15 @@ const LEGACY_NOTE = { weeks2: 'Weekly and fortnightly dates are no longer offere
 const MODE_LABEL = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
 const MODE_HINT = {
   month: { topUp: 'Left-over money counts towards it.', setAside: 'Left-over money is kept and a balance builds.' },
-  cycle: { topUp: "Money on this line counts towards it. If it leaves early on, it's asked for again.", setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
+  cycle: { topUp: 'Left-over money counts towards it.', setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
 };
+/* Top up by a date (SPEC 4.15, the half-way date): a one-off counts the money on its line; a repeat longer than a month turns
+   half-way between its dates, so money leaving early in the cycle is asked for again, and it carries the owner's warning. */
+const ONE_OFF_TOP_UP = 'Money on this line counts towards it.';
+const LONG_TOP_UP = "Money on this line counts towards it. If it leaves early on, it's asked for again.";
+const LONG_TOP_UP_WARNING = "Top up works when it's paid regularly, close to its date. If it isn't, choose Set aside or set the date to when you pay it.";
+/* Months between dates, for the hint: a stored weekly or last-day repeat is a month or less. */
+const longRepeat = () => F.repeat !== 'once' && stepOf() > 1;
 
 /* The invented category each state opens on. Pretend today: Thursday 10 December 2026, as in the other mock-ups. */
 const START = {
@@ -144,10 +151,15 @@ function sentence(dates) {
 /* ---------- the window ---------- */
 const field = (id, label, control) => `<div class="field sm"><label for="${id}">${label}</label>${control}</div>`;
 const opts = (list, cur) => list.map(([v, t]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${t}</option>`).join('');
+function modeHint(kind, m) {
+  if (kind === 'bill' && m === 'topUp') return F.repeat === 'once' ? ONE_OFF_TOP_UP : longRepeat() ? LONG_TOP_UP : MODE_HINT.cycle.topUp;
+  return MODE_HINT[kind === 'bill' ? 'cycle' : 'month'][m];
+}
 function modes(kind) {
   return `<fieldset class="modes"><legend>Money left over</legend>
     ${['topUp', 'setAside'].map(m => `<label class="check"><input type="radio" name="nw-mode" value="${m}" ${F.mode === m ? 'checked' : ''} data-f="mode" aria-describedby="nw-mode-${m}">
-      <span><b>${MODE_LABEL[m]}</b><small id="nw-mode-${m}">${MODE_HINT[kind === 'bill' ? 'cycle' : 'month'][m]}</small></span></label>`).join('')}</fieldset>`;
+      <span><b>${MODE_LABEL[m]}</b><small id="nw-mode-${m}">${modeHint(kind, m)}</small></span></label>`).join('')}</fieldset>
+    ${kind === 'bill' && F.mode === 'topUp' && longRepeat() ? `<p class="warnbox">${LONG_TOP_UP_WARNING}</p>` : ''}`;
 }
 /* If money is short, on one line. */
 const priorityRow = () => `<div class="field sm oneline"><label for="nw-priority">If money is short</label><select id="nw-priority" data-f="priority">${opts(PRIORITY, F.priority)}</select></div>`;

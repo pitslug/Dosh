@@ -237,6 +237,31 @@ public class SpareOnePassTests
         Assert.True(limited, "a later month must limit the take, or the test proves nothing");
     }
 
+    [Fact]
+    public void A_half_way_date_strictly_inside_a_stretch_with_no_data_is_judged_on_both_sides_of_its_month()
+    {
+        // BillStretchLimit's split (docs/SPEC.md 2.4): yearly 1,200.01 due 10 October 2027, top up, half-way date 10 April 2027;
+        // data only in November and December 2026 and in October 2027, so January to September 2027 is one stretch with April
+        // strictly inside it; the viewed month, December, is before it. 1,200.01, so no month's figure divides evenly and every
+        // month of the stretch, April's both sides, is judged.
+        var need = new BillNeed(Cents(120_001), new Schedule(new MonthlyOnDay(10, 12, new YearMonth(2027, 10))), new DateOnly(2026, 10, 10), Today);
+        var s = new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 9_000)
+            .Allocate(Nov, Pot, 300).Allocate(Scenario.Dec, Pot, 400).Spend(Scenario.Cash, new DateOnly(2026, 12, 4), 20, Pot)
+            .Spend(Scenario.Cash, new DateOnly(2027, 10, 3), 5, Scenario.Fuel);
+        var last = new YearMonth(2027, 10);
+        var result = s.Run(Nov, last);
+        var history = NeedHistory.From(result, Pot, Nov);
+        Assert.Equal(new YearMonth(2027, 9), history.StretchEnd(Scenario.Jan));
+        var limited = false;
+        foreach (var cap in new long[] { 1, 2_500, 9_000, 40_000, 1_000_000 })
+        {
+            var expected = ReferenceLargestTake(need, Scenario.Dec, result, last, Cents(cap));
+            Assert.Equal(expected, Spare.LargestTakeLeavingLaterMonths(need, Scenario.Dec, Friday, history, last, Cents(cap)));
+            limited |= expected < Cents(cap);
+        }
+        Assert.True(limited, "a later month must limit the take, or the test proves nothing");
+    }
+
     // ---- A need kind the one-pass check has no rule for ----
 
     /// <summary>A need kind the engine does not know (made here, delegating to a weekly top up need).</summary>

@@ -116,6 +116,39 @@ describe('the need window', () => {
     expect(dialog.getByText('Left-over money is kept; every cycle asks for the full amount.')).toBeTruthy();
   });
 
+  it('says what top up counts for the repeat chosen, and warns only for a repeat longer than a month', async () => {
+    // docs/SPEC.md 4.15 "The half-way date": a repeat longer than a month turns half-way between its dates; a one-off counts
+    // the money on its line; a monthly repeat counts what is left over. Set aside's words never change and never warn.
+    const LONG = "Money on this line counts towards it. If it leaves early on, it's asked for again.";
+    const WARNING = "Top up works when it's paid regularly, close to its date. If it isn't, choose Set aside or set the date to when you pay it.";
+    open();
+    const about = await explain('Electricity');
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
+    const repeats = dialog.getByLabelText<HTMLSelectElement>('Repeats');
+    const topUpHint = () => dialog.getByRole('radio', { name: /Top up to this amount/ }).getAttribute('aria-describedby') ?? '';
+    const hintText = () => document.getElementById(topUpHint())?.textContent;
+    const warned = () => dialog.queryByText(WARNING) !== null;
+    for (const [repeat, words, warns] of [
+      ['m3', LONG, true], ['m6', LONG, true], ['m12', LONG, true], ['custom', LONG, true],
+      ['m1', 'Left-over money counts towards it.', false], ['once', 'Money on this line counts towards it.', false],
+    ] as const) {
+      fireEvent.change(repeats, { target: { value: repeat } });
+      expect(hintText(), repeat).toBe(words);
+      expect(warned(), repeat).toBe(warns);
+    }
+    fireEvent.change(repeats, { target: { value: 'custom' } });
+    fireEvent.change(dialog.getByLabelText('Months apart'), { target: { value: '1' } });
+    expect(hintText()).toBe('Left-over money counts towards it.');
+    expect(warned()).toBe(false);
+    fireEvent.change(dialog.getByLabelText('Months apart'), { target: { value: '4' } });
+    expect(warned()).toBe(true);
+    fireEvent.click(dialog.getByRole('radio', { name: /Set aside this much every time/ }));
+    expect(warned()).toBe(false);
+    expect(dialog.getByText('Left-over money is kept; every cycle asks for the full amount.')).toBeTruthy();
+  });
+
   it('sends the mode chosen in its one PUT, and refreshes the page', async () => {
     const put = vi.spyOn(home(), 'setNeed');
     const reads = vi.spyOn(home(), 'getBudget');

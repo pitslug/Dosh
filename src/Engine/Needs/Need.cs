@@ -344,15 +344,16 @@ public sealed record BillNeed : Need
         var end = YearMonth.From(due);
         // A one-off saves from its save-from month, never later than its due month; a repeating need from the month after
         // the occurrence before.
+        var previous = SaveFrom is null ? Schedule.PreviousBefore(due) : null;
         var start = SaveFrom is { } saveFrom ? (saveFrom < end ? saveFrom : end)
-            : Schedule.PreviousBefore(due) is { } previous && YearMonth.From(previous) < end
-            ? YearMonth.From(previous).Next
+            : previous is { } before && YearMonth.From(before) < end
+            ? YearMonth.From(before).Next
             : end;
         if (start > month) return null;
         // Every counting date of the cycle is in E, from due on (nothing falls between the previous date and due).
         int dueCount = Schedule.Occurrences(due, end.Last).Count();
         int past = DueFrom > due ? Schedule.Occurrences(due, Earlier(end.Last, DueFrom.AddDays(-1))).Count() : 0;
-        return new BillCycle(start, end, due, dueCount, Amount * dueCount, end - month + 1, past) { HalfWay = HalfWayDate(start, end, due) };
+        return new BillCycle(start, end, due, dueCount, Amount * dueCount, end - month + 1, past) { HalfWay = HalfWayDate(start, end, due, previous) };
     }
 
     /// <summary>
@@ -360,10 +361,9 @@ public sealed record BillNeed : Need
     /// half the days to <paramref name="due"/>, rounded down, never before S's first day. Null otherwise, so a cycle of one month
     /// keeps the 1 December 2026 rule exactly.
     /// </summary>
-    private DateOnly? HalfWayDate(YearMonth start, YearMonth end, DateOnly due)
+    private DateOnly? HalfWayDate(YearMonth start, YearMonth end, DateOnly due, DateOnly? before)
     {
-        if (Mode != NeedMode.TopUp || SaveFrom is not null || start >= end) return null;
-        if (Schedule.PreviousBefore(due) is not { } previous) return null;
+        if (Mode != NeedMode.TopUp || SaveFrom is not null || start >= end || before is not { } previous) return null;
         var half = previous.AddDays((due.DayNumber - previous.DayNumber) / 2);
         return half < start.First ? start.First : half;
     }
