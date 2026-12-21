@@ -31,6 +31,9 @@ asks="$("$tools/aapt2" dump permissions "$apk" | sed -nE "s/^uses-permission: na
 unzip -p "$apk" 'classes*.dex' > "$out/dex"
 grep -aq 'ArchiveCheck' "$out/dex" || { echo "::error::The module that checks a downloaded update is not in the app."; exit 1; }
 rm "$out/dex"
+# It installs only on Android 10 and later (src/phone/plugins/minSdk.js): the update check reads signers in the way that version allows.
+min="$("$tools/aapt2" dump badging "$apk" | sed -nE "s/^(min)?[sS]dkVersion:'([0-9]+)'.*$/\2/p" | head -1)"
+[ "$min" = "29" ] || { echo "::error::The app's oldest Android is API $min, not 29 (Android 10)."; exit 1; }
 # It keeps nothing for a backup or a move to a new phone, takes no debugger and no plain HTTP (no cleartext flag and no network
 # config that could allow it), and nothing in it is open to other apps but its own page, and androidx's profile receiver, which
 # asks for DUMP: only Android itself and adb's shell hold that.
