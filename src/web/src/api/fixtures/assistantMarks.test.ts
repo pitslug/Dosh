@@ -7,7 +7,7 @@ import type { AllAccountsRow } from '../types';
 const home = (options: FixtureOptions = {}) => createFixtureApi({ signedIn: true, viewer: 'admin', ...options }).forBudget(FIXTURE_BUDGET_ID);
 const withMarks = () => home({ assistantMarks: HOUSEHOLD_ASSISTANT_MARKS });
 const pw = { currentPassword: 'right' };
-const NEEDS_PAYEES = 'Include payees and notes first.';
+const NEEDS_PAYEES = 'The assistant can categorise and approve only while it reads payees and notes. Include them first.';
 
 async function rowsOf(b: ReturnType<typeof home>, category?: string): Promise<AllAccountsRow[]> {
   return (await b.listAllTransactions({ limit: 5000, ...(category ? { category } : {}) })).transactions;
@@ -99,7 +99,7 @@ describe('fixture AI assistant permission (SPEC 4.42)', () => {
     const first = await b.makeAssistantKey({ replaces: null, includePayees: true, mayChange: true, ...pw });
     expect(first.assistant).toMatchObject({ includePayees: true, mayChange: true });
     await expect(b.makeAssistantKey({ replaces: first.assistant.keyId, mayChange: false, ...pw }))
-      .rejects.toMatchObject({ status: 400, message: 'mayChange is not taken with replaces: a new key does what the old one could.' });
+      .rejects.toMatchObject({ status: 400, message: 'mayChange is not taken with replaces: a new key may do what the old one could.' });
     expect((await b.makeAssistantKey({ replaces: first.assistant.keyId, ...pw })).assistant.mayChange).toBe(true);
   });
 });

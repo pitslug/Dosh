@@ -59,6 +59,7 @@ const tick = () => screen.findByRole<HTMLInputElement>('checkbox', { name: /^Inc
 const changeTick = () => screen.findByRole<HTMLInputElement>('checkbox', { name: /^Let it categorise and approve/ });
 const RECONNECT = 'It can categorise and approve. You may have to reconnect it.';
 const NEEDS_PAYEES = 'Include payees and notes first.';
+const NEEDS_PAYEES_REFUSED = 'The assistant can categorise and approve only while it reads payees and notes. Include them first.';
 const keyBox = () => screen.getByLabelText<HTMLInputElement>('Key');
 async function confirm() {
   fireEvent.change(await screen.findByLabelText('Your current password'), { target: { value: 'right' } });
@@ -604,7 +605,7 @@ describe('AI assistant in budget settings', () => {
     await real().setAssistantPayees({ keyId, includePayees: false });
     fireEvent.click(await changeTick());
     const s = await section();
-    expect(await s.findByText(NEEDS_PAYEES, { selector: '[role="alert"]' })).toBeTruthy();
+    expect(await s.findByText(NEEDS_PAYEES_REFUSED, { selector: '[role="alert"]' })).toBeTruthy();
     // Read again: payees are off now, so the tick is unavailable once nothing is on its way.
     await settled(qc);
     await waitFor(async () => expect((await tick()).checked).toBe(false));

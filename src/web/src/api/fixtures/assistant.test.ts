@@ -17,13 +17,21 @@ const mockup = () => file('mockups/budget-settings.html');
 
 describe('fixture AI assistant (SPEC 4.40)', () => {
   it('copies every word from the server’s own source, as one whole string literal there', async () => {
-    const source = (await file('src/Api/Assistant/AssistantEndpoints.cs')) + (await file('src/Api/Assistant/AssistantAddress.cs'));
+    const source = (await file('src/Api/Assistant/AssistantEndpoints.cs')) + (await file('src/Api/Assistant/AssistantAddress.cs'))
+      + (await file('src/Api/Assistant/AssistantChecked.cs'));
     const said: string[] = [CHANGED, 'Only an administrator can manage the AI assistant.', 'assistant_changed'];
     for (const reach of ['internet', 'network', 'computer', 'http'] as const) said.push((await home({ reach }).getAssistant()).addressWords);
     const refusal = (p: Promise<unknown>) => p.then(() => '', (e: Error) => e.message);
     said.push(await refusal(home().makeAssistantKey({ replaces: null, ...pw })));
     const b = home({ on: {} });
     said.push(await refusal(b.makeAssistantKey({ replaces: (await b.getAssistant()).keyId, includePayees: true, ...pw })));
+    // SPEC 4.42: the second tick's refusals and Checked's.
+    said.push(await refusal(home().makeAssistantKey({ replaces: null, includePayees: true, ...pw })));
+    said.push(await refusal(b.makeAssistantKey({ replaces: (await b.getAssistant()).keyId, mayChange: true, ...pw })));
+    said.push(await refusal(home().makeAssistantKey({ replaces: null, includePayees: false, mayChange: true, ...pw })));
+    const off = home({ on: { includePayees: false } });
+    said.push(await refusal(off.setAssistantChanges({ keyId: (await off.getAssistant()).keyId!, mayChange: true, ...pw })));
+    said.push(await refusal(off.assistantChecked({ markIds: [] })), 'assistant_needs_payees');
     for (const words of said) expect(source, words).toContain(`"${words}"`);
   });
 

@@ -23,10 +23,10 @@ const CHANGED = 'This was changed while you were looking at it. Nothing was save
 const PAYEES_REQUIRED = 'includePayees is required: true or false.';
 const PAYEES_REFUSED = 'includePayees is not taken with replaces: a new key reads what the old one could.';
 // SPEC 4.42: letting it categorise and approve needs payees. The first is said on the page; the page never sends the other two.
-export const ASSISTANT_NEEDS_PAYEES = 'Include payees and notes first.';
-const CHANGE_REQUIRED = 'mayChange is required with includePayees: true or false.';
-const CHANGE_NEEDS_PAYEES = 'mayChange can be true only with includePayees.';
-const CHANGE_REFUSED = 'mayChange is not taken with replaces: a new key does what the old one could.';
+export const ASSISTANT_NEEDS_PAYEES = 'The assistant can categorise and approve only while it reads payees and notes. Include them first.';
+const CHANGE_REQUIRED = 'mayChange is required: true or false.';
+const CHANGE_NEEDS_PAYEES = 'mayChange needs includePayees: the assistant categorises from payees and notes.';
+const CHANGE_REFUSED = 'mayChange is not taken with replaces: a new key may do what the old one could.';
 
 interface Deps {
   seed: FixtureAssistantSeed;
@@ -61,7 +61,9 @@ export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFr
       if (body.replaces === null && body.includePayees === undefined) throw new ApiError(400, PAYEES_REQUIRED);
       if (body.replaces !== null && body.includePayees !== undefined) throw new ApiError(400, PAYEES_REFUSED);
       // mayChange is taken exactly when includePayees is (SPEC 4.42).
-      if ((body.includePayees === undefined) !== (body.mayChange === undefined)) throw new ApiError(400, body.includePayees === undefined ? (body.replaces === null ? PAYEES_REQUIRED : CHANGE_REFUSED) : CHANGE_REQUIRED);
+      // In the server's order (AssistantEndpoints.MakeAsync).
+      if (body.replaces === null && body.mayChange === undefined) throw new ApiError(400, CHANGE_REQUIRED);
+      if (body.replaces !== null && body.mayChange !== undefined) throw new ApiError(400, CHANGE_REFUSED);
       if (body.mayChange && !body.includePayees) throw new ApiError(400, CHANGE_NEEDS_PAYEES);
       requireFresh(body.currentPassword);
       key = key
