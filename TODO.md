@@ -27,9 +27,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Every All accounts read loads and sorts every transaction in the budget (`TransactionQueries.MatchAsync`, `src/Api/Transactions/TransactionQueries.cs`), and each 100-row growth step repeats it (up to 50 times to reach 5,000 rows). By design: no SQL narrowing sits in front of the rules (AGENTS, All accounts), so it is fine at today's sizes and will first be felt at tens of thousands of rows. Cheap gain when it is: skip the banner counts and the sort when only `limit` grew, or cache the matched list per fingerprint.
 - Stored amounts sent before amounts were bounded (12 December 2026) can still make `GET /accounts` fail: `AccountBalances.ForAccountsAsync` sums in SQL, and an overflow there is the provider's own error (sqlite's integer overflow, a Postgres numeric too large for a long), not mapped to words; so can a reconcile of such an account (`Reconciler` adds the settled rows with LINQ's checked `Sum`, a bare 500). Only rows someone sent through the API or ingest beyond 1,000,000,000,000 cents can cause either; the budget read and the reports answer 409 with words. If it is ever seen, remove the rows; map it only if it recurs.
 
-## Undo and redo (4.14), left after review
-- Undo by hand not yet tried for a reconcile against the real server (desktop).
-
 ## Updating and versions (owner, 1 December 2026)
 
 
