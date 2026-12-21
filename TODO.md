@@ -47,6 +47,8 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
+- **The month read at the week scale has no caller** (21 December 2026, after Plan became the List's alone). `GET /budget/{month}?scale=week`, and the writes that answer with the month at `week`, were only for the Runway's Plan read, which the web client no longer makes. A quick look finds no other user: `src/phone/contract.json` lists only `scale=month`, and the AI assistant reads `Scale.Month`. Confirm both, then drop `week` from `BudgetQuery.ReadScale` (and its refusal words, SPEC 4.6) in a change of its own.
+
 
 
 

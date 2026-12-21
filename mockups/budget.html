@@ -322,8 +322,8 @@ function headline() {
     <div class="subright">${viewOnly() ? '' : `<span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>`}
       ${segHtml('dir', DIRS, dir)}
       <span class="seg mode" role="group" aria-label="mode"${dir === 'a' ? '' : ' aria-disabled="true" title="Plan is on the List"'}>
-        <button data-mode="now" aria-pressed="${shownMode() === 'now'}"${dir === 'a' ? '' : ' aria-disabled="true"'}>Now</button>
-        <button data-mode="plan" aria-pressed="${shownMode() === 'plan'}"${dir === 'a' ? '' : ' aria-disabled="true"'}>Plan</button></span></div></section>`;
+        <button data-mode="now" aria-pressed="${shownMode() === 'now'}"${dir === 'a' ? '' : ' aria-disabled="true" title="Plan is on the List"'}>Now</button>
+        <button data-mode="plan" aria-pressed="${shownMode() === 'plan'}"${dir === 'a' ? '' : ' aria-disabled="true" title="Plan is on the List"'}>Plan</button></span></div></section>`;
 }
 /* Now's small line beside the month: the weeks counted, with why behind its i. Plan has none here. */
 function modeShort() {

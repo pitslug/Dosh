@@ -57,7 +57,13 @@ function expectGreyedNow() {
   expect(group.getAttribute('aria-disabled')).toBe('true');
   expect(group.getAttribute('title')).toBe('Plan is on the List');
   const now = within(group).getByRole('button', { name: 'Now' }), plan = within(group).getByRole('button', { name: 'Plan' });
-  for (const b of [now, plan]) { expect(b.getAttribute('aria-disabled')).toBe('true'); expect((b as HTMLButtonElement).disabled).toBe(false); }
+  for (const b of [now, plan]) {
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect((b as HTMLButtonElement).disabled).toBe(false);
+    // Each button carries the reason, so a screen reader on it hears why it does nothing.
+    expect(b.getAttribute('title')).toBe('Plan is on the List');
+    expect(document.getElementById(b.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Plan is on the List');
+  }
   expect(now.getAttribute('aria-pressed')).toBe('true');
   expect(plan.getAttribute('aria-pressed')).toBe('false');
 }
