@@ -18,7 +18,8 @@ jest.mock('expo-file-system', () => {
   class Directory { at: string; constructor(...parts: (string | { at: string })[]) { this.at = parts.map((p) => (typeof p === 'string' ? p : p.at)).join('/'); } get exists() { return [...mockGitHub.files].some((f) => f === this.at || f.startsWith(`${this.at}/`)); } create() { mockGitHub.files.add(this.at); } delete() { for (const f of [...mockGitHub.files]) if (f.startsWith(this.at)) mockGitHub.files.delete(f); } }
   class File {
     at: string; constructor(d: Directory, name: string) { this.at = `${d.at}/${name}`; }
-    get exists() { return mockGitHub.files.has(this.at); } get contentUri() { return `content://${this.at}`; }
+    get exists() { return mockGitHub.files.has(this.at); } get contentUri() { return `content://${this.at}`; } get uri() { return `file:///${this.at}`; }
+    delete() { if (!mockGitHub.files.delete(this.at)) throw new Error('no such file'); }
     static createDownloadTask(url: string, to: File, o: { signal: AbortSignal; onProgress: typeof mockGitHub.onProgress }) {
       return { downloadAsync: () => new Promise<File>((done, no) => {
         mockGitHub.asked.push(url); mockGitHub.onProgress = o.onProgress;
@@ -31,6 +32,9 @@ jest.mock('expo-file-system', () => {
 });
 const mockInstaller = jest.fn(async (..._: unknown[]) => ({ resultCode: 0 }));
 jest.mock('expo-intent-launcher', () => ({ startActivityAsync: (...a: unknown[]) => mockInstaller(...a) }));
+/** Whether Android finds the file to be this app, signed as it is (`apkCheck.ts`, tested there). */
+const mockIsThisApp = jest.fn(async (_: string) => true);
+jest.mock('./apkCheck', () => ({ ...jest.requireActual<object>('./apkCheck'), isThisApp: (uri: string) => mockIsThisApp(uri) }));
 
 const ME: Me = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, hasPassword: true, hasOidc: false, lastSignedInAt: null };
 const RELEASES = 'https://github.com/pitslug/Dosh/releases/latest';
@@ -44,7 +48,7 @@ async function open(answer: Partial<VersionView> | Error) {
   signedOut = jest.fn();
   await render(<SignedIn server="https://a.example" me={ME} onEnded={() => undefined} onSignOut={signedOut} />);
 }
-beforeEach(() => { Object.assign(mockGitHub, { asked: [], aborted: 0, settles: true, files: new Set() }); mockInstaller.mockReset().mockResolvedValue({ resultCode: 0 }); AppState.currentState = 'active'; });
+beforeEach(() => { Object.assign(mockGitHub, { asked: [], aborted: 0, settles: true, files: new Set() }); mockInstaller.mockReset().mockResolvedValue({ resultCode: 0 }); mockIsThisApp.mockReset().mockResolvedValue(true); AppState.currentState = 'active'; });
 afterEach(() => jest.restoreAllMocks());
 
 it('stops when the server no longer works with it, and offers the new one there', async () => {
@@ -154,6 +158,36 @@ describe('updating', () => {
     await fireEvent.press(screen.getByText('Try again'));
     expect(mockGitHub.asked).toHaveLength(2);
     expect(screen.getByText('Downloading 1.4.0')).toBeTruthy();
+  });
+  it('opens the installer only on the file it fetched, once Android has found it to be this app', async () => {
+    let answer = (_: boolean) => undefined as void;
+    mockIsThisApp.mockReturnValue(new Promise<boolean>((go) => { answer = go; }));
+    await start();
+    await act(async () => mockGitHub.finish());
+    await waitFor(() => expect(mockIsThisApp).toHaveBeenCalledWith('file:///cache/update/1/Dosh-1.4.0.apk'));
+    expect(mockInstaller).not.toHaveBeenCalled();
+    await act(async () => answer(true));
+    await waitFor(() => expect(mockInstaller).toHaveBeenCalledTimes(1));
+  });
+  it('installs nothing that is not this app signed as it is, says so, and deletes the file', async () => {
+    mockIsThisApp.mockResolvedValue(false);
+    await start();
+    await act(async () => mockGitHub.finish());
+    expect(await screen.findByText("This download isn't Dosh. It wasn't installed.")).toBeTruthy();
+    expect(mockInstaller).not.toHaveBeenCalled();
+    expect([...mockGitHub.files].filter((f) => f.endsWith('.apk'))).toEqual([]);
+    expect(screen.queryByText('Install')).toBeNull();
+  });
+  it('checks again when Install is pressed later', async () => {
+    await start();
+    AppState.currentState = 'background';
+    await act(async () => mockGitHub.finish());
+    await screen.findByText('Install');
+    mockIsThisApp.mockResolvedValue(false);
+    AppState.currentState = 'active';
+    await fireEvent.press(screen.getByText('Install'));
+    expect(await screen.findByText("This download isn't Dosh. It wasn't installed.")).toBeTruthy();
+    expect(mockInstaller).not.toHaveBeenCalled();
   });
   it('says so when the phone has no installer to open', async () => {
     mockInstaller.mockRejectedValue(new Error('no activity'));

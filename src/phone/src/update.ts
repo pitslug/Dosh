@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import { startActivityAsync } from 'expo-intent-launcher';
+import { isThisApp, NOT_THIS_APP } from './apkCheck';
 
 /**
  * Where an update stands (docs/SPEC.md 4.41): offered, on its way (`percent` null until GitHub says how long the file is), on the
@@ -38,6 +39,12 @@ export function useUpdate(version: string | null): Update | null {
     if (!file.exists) { setStage({ at: 'offered' }); return; }
     opening.current = true;
     try {
+      // Android's own check would let in an app of another name, signed by anyone, beside this one: so the file is asked first.
+      if (!(await isThisApp(file.uri))) {
+        try { file.delete(); } catch { /* as `clear` */ }
+        setStage((now) => (now.at === 'ready' && now.file === file ? { at: 'failed', words: NOT_THIS_APP } : now));
+        return;
+      }
       await startActivityAsync('android.intent.action.VIEW', { data: file.contentUri, type: 'application/vnd.android.package-archive', flags: READ });
     } catch {
       setStage({ at: 'failed', words: 'This phone could not open its installer.' });
