@@ -4,7 +4,7 @@
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
   AssistantChangesRequest, AssistantChecked, AssistantCheckedRequest, AssistantKeyMade, AssistantKeyRequest, AssistantPayeesRequest, AssistantView,
-  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetGrant, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetGrant, CopyFrom, CreatedBudget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, StarterResult, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
@@ -42,7 +42,8 @@ export interface Api {
   // 4.10 Budgets
   /** The budgets the caller may see, by name. */
   listBudgets(): Promise<Budget[]>;
-  createBudget(name: string): Promise<Budget>;
+  /** With `from`, the budget starts from another (SPEC 4.43); send it only when a budget is chosen and something is ticked. */
+  createBudget(name: string, from?: CopyFrom): Promise<CreatedBudget>;
   renameBudget(id: Id, name: string): Promise<Budget>;
   /** Needs the name typed exactly and a fresh sign-in. */
   deleteBudget(id: Id, body: { confirmName: string; currentPassword?: string }): Promise<void>;

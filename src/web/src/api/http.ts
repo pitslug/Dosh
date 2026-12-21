@@ -276,7 +276,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     },
     pollVersion: () => request('GET', '/version', undefined, false),
     listBudgets: () => get('/budgets'),
-    createBudget: (name) => post('/budgets', { name }),
+    createBudget: (name, from) => post('/budgets', from ? { name, from } : { name }),
     renameBudget: (id, name) => patch(`/budgets/${enc(id)}`, { name }),
     deleteBudget: (id, body) => request('DELETE', `/budgets/${enc(id)}`, body),
     setUserBudgets: (id, body) => put(`/users/${enc(id)}/budgets`, body),
