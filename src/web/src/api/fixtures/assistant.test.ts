@@ -30,7 +30,7 @@ describe('fixture AI assistant (SPEC 4.40)', () => {
     said.push(await refusal(b.makeAssistantKey({ replaces: (await b.getAssistant()).keyId, mayChange: true, ...pw })));
     said.push(await refusal(home().makeAssistantKey({ replaces: null, includePayees: false, mayChange: true, ...pw })));
     const off = home({ on: { includePayees: false } });
-    said.push(await refusal(off.setAssistantChanges({ keyId: (await off.getAssistant()).keyId!, mayChange: true, ...pw })));
+    said.push(await refusal(off.setAssistantChanges({ keyId: (await off.getAssistant()).keyId ?? 'none', mayChange: true, ...pw })));
     said.push(await refusal(off.assistantChecked({ markIds: [] })), 'assistant_needs_payees');
     for (const words of said) expect(source, words).toContain(`"${words}"`);
   });
