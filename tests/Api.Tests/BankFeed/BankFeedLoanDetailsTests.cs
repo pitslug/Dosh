@@ -6,7 +6,7 @@ using Budgeting.Api.Tests.Budgets;
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// Fill in from bank (docs/SPEC.md 4.25): <c>GET /accounts/{id}/bank-link/loan</c> against <see cref="StubOpenfeed"/>. All names
+/// Fill in from bank (docs/SPEC.md 4.25): <c>POST /accounts/{id}/bank-link/loan</c> against <see cref="StubOpenfeed"/>. All names
 /// and figures are invented.
 /// </summary>
 public class BankFeedLoanDetailsTests
@@ -17,7 +17,7 @@ public class BankFeedLoanDetailsTests
     private const string Bsb = "901234";
 
     private static Task<HttpResponseMessage> Get(BankFeedApp app, Guid account, HttpClient? client = null) =>
-        app.Keep((client ?? app.Client()).GetAsync($"/api/budgets/{TestHost.DefaultBudgetId}/accounts/{account}/bank-link/loan"));
+        app.Keep((client ?? app.Client()).PostAsync($"/api/budgets/{TestHost.DefaultBudgetId}/accounts/{account}/bank-link/loan", null));
 
     private static async Task<(Guid Loan, Guid Connection)> LinkedLoanAsync(BankFeedApp app)
     {

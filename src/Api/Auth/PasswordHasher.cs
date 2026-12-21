@@ -44,9 +44,13 @@ public sealed class PasswordHasher
             $"$argon2id$v={Argon2Version}$m={_parameters.MemoryKiB},t={_parameters.Iterations},p={_parameters.Parallelism}${Encode(salt)}${Encode(hash)}");
     }
 
-    /// <summary>Checks a password in constant time. A malformed stored hash never verifies.</summary>
+    /// <summary>
+    /// Checks a password in constant time. A malformed stored hash never verifies, and nor does an empty password (no account
+    /// has one, and the hash refuses empty input): a sign-in with none is the ordinary wrong-password answer.
+    /// </summary>
     public bool Verify(string password, string storedHash)
     {
+        if (password.Length == 0) return false;
         if (!TryParse(storedHash, out var parameters, out var salt, out var expected)) return false;
         var actual = Compute(password, salt, parameters, expected.Length);
         return CryptographicOperations.FixedTimeEquals(actual, expected);

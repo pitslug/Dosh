@@ -173,6 +173,21 @@ public class ImportPlannerTests
     }
 
     [Fact]
+    public void A_name_or_memo_cut_at_its_limit_never_ends_half_way_through_a_surrogate_pair()
+    {
+        // An emoji is two chars: placed so the limit falls between them, the cut must step back before it.
+        var name = new string('n', FieldLimits.Name - 1) + char.ConvertFromUtf32(0x1F525) + "tail";
+        var memo = new string('m', FieldLimits.Memo - 1) + char.ConvertFromUtf32(0x1F525) + "tail";
+        var x = new ExportBuilder();
+        var cash = x.Account(name);
+        var id = x.Tx(cash, -1000, categoryId: x.Category(x.Group("Spending"), "Food"), memo: memo);
+        var plan = Plan(x);
+
+        Assert.Equal(new string('n', FieldLimits.Name - 1), Assert.Single(plan.Accounts).Name);
+        Assert.Equal(new string('m', FieldLimits.Memo - 1), Created(plan, id).Memo);
+    }
+
+    [Fact]
     public void A_scheduled_transactions_memo_is_cut_to_the_memo_limit_in_the_report()
     {
         var x = new ExportBuilder();

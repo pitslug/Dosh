@@ -68,7 +68,8 @@ public static class BankFeedConnections
 
     internal static async Task<IResult> ListAsync(AppDbContext db, BankFeedKeys keys, CancellationToken ct)
     {
-        using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
+        // Only which keys and client ID connections were made with: no private key is unprotected for a list.
+        using var setup = await BankFeedSetup.ReadForViewAsync(db, keys, ct);
         var connections = await db.Set<BankConnection>().AsNoTracking().ToListAsync(ct);
         var links = await (from l in db.Set<BankLink>()
                            join a in db.Set<Account>() on l.AccountId equals a.Id

@@ -73,6 +73,9 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 
     public const string MoveUnavailableText = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
     public const string NotLoanText = "Only a loan account has loan details.";
+    /// <summary>More history from the start date than one read brings (<see cref="OpenfeedOutcome.TooMuch"/>): asking again brings the same.</summary>
+    public const string TooMuchHistoryCode = "bank_feed_too_much_history";
+    public const string TooMuchHistoryText = "The bank has more transactions from that date than can be brought in at once. Choose a later start date.";
     public const string MoveTooLargeText = "The starting balance would be too large, so the start date cannot move earlier.";
 
     /// <summary>What Move the start date earlier did with the starting balance (the answer's <c>startingBalance</c>).</summary>
@@ -192,12 +195,19 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         return LoanAtBank.From(await ValueOrRefuseAsync(bank, read, MoveUnavailableText, ct));
     }
 
-    /// <summary>The value of a read about the account, or Link's refusal: the connection stopped, the account not shared, or no answer.</summary>
+    /// <summary>
+    /// The value of a read about the account, or Link's refusal: the connection stopped, the account not shared, more history
+    /// than one read brings (409 <c>bank_feed_too_much_history</c>: a later start date, not trying again, helps), or no answer.
+    /// </summary>
     private async Task<T> ValueOrRefuseAsync<T>(OpenBank bank, OpenfeedResult<T> read, string unavailableText, CancellationToken ct) where T : class
     {
         await StopIfConnectionRefusedAsync(bank.Connection, read.Outcome, bank.Now, unavailableText, ct);
-        return read.Value ?? throw (read.Outcome == OpenfeedOutcome.NotShared ? Unavailable(unavailableText)
-            : ApiProblem.BadGateway(BankFeedConnectEndpoints.UnreachableText, BankFeedConnectEndpoints.UnreachableCode));
+        return read.Value ?? throw read.Outcome switch
+        {
+            OpenfeedOutcome.NotShared => Unavailable(unavailableText),
+            OpenfeedOutcome.TooMuch => ApiProblem.Conflict(TooMuchHistoryText, TooMuchHistoryCode),
+            _ => ApiProblem.BadGateway(BankFeedConnectEndpoints.UnreachableText, BankFeedConnectEndpoints.UnreachableCode),
+        };
     }
 
     /// <summary>
@@ -365,21 +375,12 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             // by that row for good. Each comes in as a bank row; a Merge by hand then does the arithmetic right.
             var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, matchTyped: false);
             var createdAt = Timestamps.ToMicroseconds(read.Now);
-            var order = 1;
             long added = 0;
-            foreach (var row in rows)
+            await FedRowsAdding.AddAllAsync(ingest, account, rows, createdAt, 1, known, (row, status) =>
             {
-                switch (await ingest.AddFedAsync(account, row, createdAt.AddMicroseconds(order++), known))
-                {
-                    case IngestStatus.Created:
-                        counts.Created++;
-                        added = checked(added + row.AmountCents);
-                        break;
-                    case IngestStatus.Duplicate: counts.AlreadyIn++; break;
-                    case IngestStatus.PreviouslyDeleted: counts.PreviouslyDeleted++; break;
-                    case IngestStatus.Matched: counts.Matched++; break;
-                }
-            }
+                counts.Count(status);
+                if (status == IngestStatus.Created) added = checked(added + row.AmountCents);
+            });
 
             // The balance does not change: the starting balance gives back what the rows added.
             var result = checked((opening?.AmountCents ?? 0) - added);
@@ -466,24 +467,14 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         // A bank file's rows this link's rows are (docs/SPEC.md 4.31) are taken over, as a pull takes them over.
         var known = await ingest.LoadFedLookupsAsync(account.Id, prepared.Rows, ct, takeOverFiles: true);
         var createdAt = Timestamps.ToMicroseconds(now);
-        var order = 1;
         long created = 0;
         DateOnly? newest = null;
-        foreach (var row in prepared.Rows)
+        await FedRowsAdding.AddAllAsync(ingest, account, prepared.Rows, createdAt, 1, known, (row, status) =>
         {
             if (newest is null || row.Date > newest) newest = row.Date;
-            switch (await ingest.AddFedAsync(account, row, createdAt.AddMicroseconds(order++), known))
-            {
-                case IngestStatus.Created:
-                    prepared.Counts.Created++;
-                    created = checked(created + row.AmountCents);
-                    break;
-                case IngestStatus.Duplicate: prepared.Counts.AlreadyIn++; break;
-                case IngestStatus.PreviouslyDeleted: prepared.Counts.PreviouslyDeleted++; break;
-                case IngestStatus.Matched: prepared.Counts.Matched++; break;
-                case IngestStatus.FromFile: prepared.Counts.FromFile++; break;
-            }
-        }
+            prepared.Counts.Count(status);
+            if (status == IngestStatus.Created) created = checked(created + row.AmountCents);
+        });
         // The next pull starts from the newest posted date brought in, never later than today.
         var today = time.Today();
         link.NewestPostedDate = newest > today ? today : newest;
@@ -586,11 +577,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 
     private static ApiProblem Unavailable(string text = UnavailableText) => ApiProblem.Conflict(text, UnavailableCode);
 
-    private static string? Cut(string? text, int max)
-    {
-        var trimmed = text?.Trim();
-        return trimmed is null || trimmed.Length <= max ? trimmed : trimmed[..max];
-    }
+    private static string? Cut(string? text, int max) => text is null ? null : TextCut.Within(text.Trim(), max);
 
     /// <summary>
     /// True when a unique index on links refused the save (one link per account, per bank account in a connection, per bank

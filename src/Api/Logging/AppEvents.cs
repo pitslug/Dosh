@@ -33,6 +33,18 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in throttled {Address}")]
     public static partial void SignInThrottled(ILogger logger, string address);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Fresh sign-in proof refused {UserId} {Address}")]
+    public static partial void FreshSignInRefused(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Fresh sign-in proof throttled {UserId} {Address}")]
+    public static partial void FreshSignInThrottled(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "App sign-in confirmed in the browser {UserId}")]
+    public static partial void AppSignInConfirmed(ILogger logger, Guid userId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "App sign-in cancelled in the browser {UserId}")]
+    public static partial void AppSignInCancelled(ILogger logger, Guid userId);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Signed out {UserId}")]
     public static partial void SignedOut(ILogger logger, Guid? userId);
 

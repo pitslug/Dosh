@@ -65,6 +65,7 @@ public sealed class AuthFeature : IFeature
         services.AddSingleton<FreshSignIn>();
         services.AddSingleton<InviteThrottle>(); // its own counters: invite traffic never limits signing in
         services.AddSingleton<AppSignInCodes>(); // in memory only: a restart forgets every code
+        services.AddSingleton<AppSignInHolds>(); // codes waiting for the browser's yes, in memory as the codes are
         services.AddSingleton<ProbeThrottle>(); // its own counter: the issuer test call limits nothing else
         services.AddScoped<SettingsVersionHold>(); // one per request: the single-sign-on callback's save holds the settings version
         services.AddScoped<InviteService>();
@@ -85,4 +86,7 @@ public sealed class AuthFeature : IFeature
         OidcLinkEndpoints.Map(api);
         InviteEndpoints.Map(api);
     }
+
+    /// <summary>The phone app's confirm page (docs/SPEC.md 4.41), outside <c>/api</c> so its plain form can post.</summary>
+    public void MapPublicEndpoints(IEndpointRouteBuilder root) => AppSignInConfirm.Map(root);
 }

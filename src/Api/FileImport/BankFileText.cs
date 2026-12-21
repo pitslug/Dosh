@@ -59,16 +59,8 @@ internal static class BankFileText
     }
 
     /// <summary>Text as it is stored: cleaned as bank feed text is, then cut to <paramref name="max"/> characters.</summary>
-    public static string Stored(string? text, int max) => Cut(FeedRows.Clean(text) ?? "", max);
+    public static string Stored(string? text, int max) => Infrastructure.TextCut.Within(FeedRows.Clean(text) ?? "", max);
 
     /// <summary>A value as words quote it: cleaned and at most 40 characters.</summary>
     public static string Shown(string text) => Stored(text, 40);
-
-    /// <summary>At most <paramref name="max"/> characters, never ending half way through a surrogate pair.</summary>
-    private static string Cut(string text, int max)
-    {
-        if (text.Length <= max) return text;
-        var length = char.IsHighSurrogate(text[max - 1]) ? max - 1 : max;
-        return text[..length].TrimEnd();
-    }
 }

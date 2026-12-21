@@ -151,7 +151,8 @@ internal static class OfxReader
     private const string Cdata = "<![CDATA[";
 
     /// <summary>An element's text: a CDATA section as it is, otherwise everything up to the next tag, with the five standard
-    /// entities decoded.</summary>
+    /// entities and numeric character references (<c>&amp;#39;</c>, <c>&amp;#x27;</c>) decoded. A reference that names no
+    /// character (a surrogate, past U+10FFFF, NUL, or no digits) stays as the text it is.</summary>
     private static string Value(string text, int from)
     {
         var first = from;
@@ -179,9 +180,33 @@ internal static class OfxReader
                     i += decoded.Item2 - 1;
                     continue;
                 }
+                if (NumericReference(rest) is ({ } named, var length))
+                {
+                    value.Append(named);
+                    i += length - 1;
+                    continue;
+                }
             }
             value.Append(raw[i]);
         }
         return value.ToString();
+    }
+
+    /// <summary>
+    /// The character a reference at the start of <paramref name="rest"/> names (<c>&amp;#</c> and up to seven decimal digits,
+    /// or <c>&amp;#x</c> and up to six hex digits, then <c>;</c>) and the reference's length, or (null, 0).
+    /// </summary>
+    private static (string? Text, int Length) NumericReference(ReadOnlySpan<char> rest)
+    {
+        if (rest.Length < 4 || rest[1] != '#') return (null, 0);
+        var hex = rest[2] is 'x' or 'X';
+        var digits = hex ? 3 : 2;
+        var end = rest.IndexOf(';');
+        var span = end < 0 ? default : rest[digits..end];
+        if (span.IsEmpty || span.Length > (hex ? 6 : 7)) return (null, 0);
+        var style = hex ? System.Globalization.NumberStyles.AllowHexSpecifier : System.Globalization.NumberStyles.None;
+        if (!int.TryParse(span, style, System.Globalization.CultureInfo.InvariantCulture, out var code)) return (null, 0);
+        if (code is <= 0 or > 0x10FFFF || code is >= 0xD800 and <= 0xDFFF) return (null, 0);
+        return (char.ConvertFromUtf32(code), end + 1);
     }
 }

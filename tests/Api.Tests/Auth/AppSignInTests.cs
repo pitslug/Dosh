@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -49,12 +50,38 @@ public class AppSignInTests
         return location.StartsWith(Address + "?code=", StringComparison.Ordinal) ? location[(Address.Length + "?code=".Length)..] : null;
     }
 
+    // Written out: the browser's page before the code goes to the app (owner, 21 December 2026).
+    private const string ConfirmPath = "/app-sign-in";
+
+    /// <summary>The confirm page as <paramref name="browser"/> loads it, and the one-time value its form carries (null when it has none).</summary>
+    private static async Task<(HttpResponseMessage Response, string Html, string? Value)> PageAsync(HttpClient browser)
+    {
+        var page = await browser.GetAsync(ConfirmPath);
+        var html = await page.Content.ReadAsStringAsync();
+        var value = Regex.Match(html, "name=\"confirm\" value=\"([A-Za-z0-9_-]+)\"");
+        return (page, html, value.Success ? value.Groups[1].Value : null);
+    }
+
+    private static Task<HttpResponseMessage> Answer(HttpClient browser, string? value, string answer) =>
+        browser.PostAsync(ConfirmPath, new FormUrlEncodedContent([new("confirm", value ?? ""), new("answer", answer)]));
+
+    /// <summary>After a callback that reached the confirm page: loads it and presses <paramref name="answer"/>.</summary>
+    private static async Task<HttpResponseMessage> ConfirmAsync(HttpClient browser, HttpResponseMessage callback, string answer = "continue")
+    {
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Equal(ConfirmPath, callback.Headers.Location!.OriginalString);
+        var (_, _, value) = await PageAsync(browser);
+        Assert.NotNull(value);
+        return await Answer(browser, value, answer);
+    }
+
     private static async Task<string> CodeAsync(AuthApp app, Secret secret, string subject = Subject)
     {
-        var callback = await app.RoundTripAsync(app.Client(), secret.Start, subject);
-        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
-        var code = CodeIn(callback);
-        Assert.True(code is not null, callback.Headers.Location!.OriginalString);
+        var browser = app.Client();
+        var confirmed = await ConfirmAsync(browser, await app.RoundTripAsync(browser, secret.Start, subject));
+        Assert.Equal(HttpStatusCode.SeeOther, confirmed.StatusCode);
+        var code = CodeIn(confirmed);
+        Assert.True(code is not null, confirmed.Headers.Location!.OriginalString);
         return code!;
     }
 
@@ -102,19 +129,176 @@ public class AppSignInTests
         var browser = app.Client();
 
         var callback = await app.RoundTripAsync(browser, secret.Start, Subject);
+        var confirmed = await ConfirmAsync(browser, callback);
 
-        Assert.Matches("^[A-Za-z0-9_-]{43}$", CodeIn(callback));
+        Assert.Matches("^[A-Za-z0-9_-]{43}$", CodeIn(confirmed));
         Assert.Null(CookieFrom(callback));
+        Assert.Null(CookieFrom(confirmed));
         Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/auth/me")).StatusCode);
 
         var phone = app.Client();
-        var swapped = await Swap(phone, CodeIn(callback), secret.Verifier);
+        var swapped = await Swap(phone, CodeIn(confirmed), secret.Verifier);
 
         Assert.Equal(HttpStatusCode.NoContent, swapped.StatusCode);
         Assert.Equal("phone.person", (await phone.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.Username);
         var session = Assert.Single(await SessionsOfAsync(app, personId));
         Assert.Equal(session.Id, SessionIdOf(app, CookieFrom(swapped)!));
         Assert.Single(app.Logs.Lines, l => l.EndsWith($"Signed in to the app {personId} ", StringComparison.Ordinal));
+    }
+
+    // ---- The confirm page (owner, 21 December 2026) ----
+
+    [Fact]
+    public async Task The_server_asks_before_the_code_goes_to_the_app_and_names_the_person()
+    {
+        var (app, _, _) = await PhoneAppAsync();
+        await using var _ = app;
+        var browser = app.Client();
+
+        var callback = await app.RoundTripAsync(browser, Secret.New().Start, Subject);
+        var (page, html, value) = await PageAsync(browser);
+
+        // Nothing reaches the app's address yet, and the code is in neither the address nor the page.
+        Assert.Equal(ConfirmPath, callback.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("Sign in to the Dosh app on this phone as phone.person?", html, StringComparison.Ordinal);
+        Assert.Contains(">Continue<", html, StringComparison.Ordinal);
+        Assert.Contains(">Cancel<", html, StringComparison.Ordinal);
+        Assert.NotNull(value);
+        Assert.DoesNotContain(Address, html, StringComparison.Ordinal);
+        Assert.Equal("no-store", page.Headers.CacheControl?.ToString());
+        var policy = string.Join(", ", page.Headers.GetValues("Content-Security-Policy"));
+        Assert.Contains("form-action 'self' io.github.pitslug.dosh:", policy, StringComparison.Ordinal);
+        Assert.Contains("frame-ancestors 'none'", policy, StringComparison.Ordinal);
+        // The browser's own value is a cookie only this page's path gets, kept from scripts and other sites' posts.
+        var cookie = Assert.Single(callback.Headers.GetValues("Set-Cookie"), c => c.StartsWith("app_sign_in=", StringComparison.Ordinal));
+        Assert.Contains("path=/app-sign-in", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
+
+        var confirmed = await Answer(browser, value, "continue");
+
+        Assert.Equal(HttpStatusCode.SeeOther, confirmed.StatusCode);
+        Assert.NotNull(CodeIn(confirmed));
+    }
+
+    [Fact]
+    public async Task A_second_press_of_Continue_gets_the_same_answer_and_Cancel_after_it_spends_nothing()
+    {
+        var (app, _, personId) = await PhoneAppAsync();
+        await using var _ = app;
+        var secret = Secret.New();
+        var browser = app.Client();
+        await app.RoundTripAsync(browser, secret.Start, Subject);
+        var (_, _, value) = await PageAsync(browser);
+
+        // A double tap: the browser may drop the first navigation, so the second must carry the code too.
+        var first = await Answer(browser, value, "continue");
+        var second = await Answer(browser, value, "continue");
+        var cancel = await Answer(browser, value, "cancel");
+
+        Assert.Equal(HttpStatusCode.SeeOther, second.StatusCode);
+        Assert.Equal(first.Headers.Location, second.Headers.Location);
+        Assert.Equal((HttpStatusCode.BadRequest, (Uri?)null), (cancel.StatusCode, cancel.Headers.Location));
+        Assert.Single(await SessionIdsOfAsync(app, personId));
+        Assert.Equal(HttpStatusCode.NoContent, (await Swap(app, CodeIn(second), secret.Verifier)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_persons_name_is_written_as_text_on_the_page()
+    {
+        var (app, _, personId) = await PhoneAppAsync();
+        await using var _ = app;
+        await app.Db(async db =>
+        {
+            (await db.Set<User>().SingleAsync(u => u.Id == personId)).DisplayName = "<b>Pat & \"Co\"</b>";
+            await db.SaveChangesAsync();
+        });
+        var browser = app.Client();
+        await app.RoundTripAsync(browser, Secret.New().Start, Subject);
+
+        var (_, html, _) = await PageAsync(browser);
+
+        Assert.Contains("as &lt;b&gt;Pat &amp; &quot;Co&quot;&lt;/b&gt;?", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<b>Pat", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Cancel_ends_the_attempt_spends_the_code_and_ends_the_session_it_started()
+    {
+        var (app, _, personId) = await PhoneAppAsync();
+        await using var _ = app;
+        var browser = app.Client();
+        await app.RoundTripAsync(browser, Secret.New().Start, Subject);
+        var (_, _, value) = await PageAsync(browser);
+        Assert.Single(await SessionIdsOfAsync(app, personId));
+
+        var cancelled = await Answer(browser, value, "cancel");
+
+        Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+        Assert.Null(cancelled.Headers.Location);
+        Assert.Contains("cancelled", await cancelled.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(0, app.Service<AppSignInCodes>().Count);
+        Assert.Empty(await SessionIdsOfAsync(app, personId));
+        // Continue after Cancel releases nothing.
+        var late = await Answer(browser, value, "continue");
+        Assert.Equal(HttpStatusCode.BadRequest, late.StatusCode);
+        Assert.Null(late.Headers.Location);
+    }
+
+    [Fact]
+    public async Task Another_browser_with_the_pages_value_but_not_its_cookie_releases_nothing()
+    {
+        var (app, _, _) = await PhoneAppAsync();
+        await using var _ = app;
+        var browser = app.Client();
+        await app.RoundTripAsync(browser, Secret.New().Start, Subject);
+        var (_, _, value) = await PageAsync(browser);
+
+        var other = await Answer(app.Client(), value, "continue");
+        var wrong = await Answer(browser, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "continue");
+
+        Assert.Equal((HttpStatusCode.BadRequest, (Uri?)null), (other.StatusCode, other.Headers.Location));
+        Assert.Equal((HttpStatusCode.BadRequest, (Uri?)null), (wrong.StatusCode, wrong.Headers.Location));
+        // Neither spent it: the browser that was asked can still say yes.
+        var confirmed = await Answer(browser, value, "continue");
+        Assert.NotNull(CodeIn(confirmed));
+    }
+
+    [Fact]
+    public async Task A_page_left_unanswered_for_two_minutes_releases_nothing()
+    {
+        var clock = new ManualClock();
+        var (app, _, _) = await PhoneAppAsync(clock);
+        await using var _ = app;
+        var browser = app.Client();
+        await app.RoundTripAsync(browser, Secret.New().Start, Subject);
+        var (_, _, value) = await PageAsync(browser);
+
+        clock.Now += AppSignInCodes.Lifetime;
+        var (_, html, after) = await PageAsync(browser);
+        var late = await Answer(browser, value, "continue");
+
+        Assert.Null(after);
+        Assert.Contains("expired", html, StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.BadRequest, (Uri?)null), (late.StatusCode, late.Headers.Location));
+    }
+
+    [Fact]
+    public async Task The_page_with_no_sign_in_waiting_offers_nothing()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+
+        var (page, html, value) = await PageAsync(app.Client());
+        var head = await app.Client().SendAsync(new HttpRequestMessage(HttpMethod.Head, ConfirmPath));
+        var put = await app.Client().PutAsync(ConfirmPath, new StringContent("x"));
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Null(value);
+        Assert.Contains("expired", html, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, put.StatusCode);
     }
 
     [Fact]
@@ -149,7 +333,7 @@ public class AppSignInTests
         Assert.Null(CookieFrom(callback));
         Assert.False(ClearsCookie(callback));
         Assert.Equal(AdminUsername, (await admin.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.Username);
-        Assert.Equal(HttpStatusCode.NoContent, (await Swap(app, CodeIn(callback), secret.Verifier)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Swap(app, CodeIn(await ConfirmAsync(admin, callback)), secret.Verifier)).StatusCode);
     }
 
     [Fact]
@@ -158,11 +342,13 @@ public class AppSignInTests
         var (app, _, _) = await PhoneAppAsync();
         await using var _ = app;
 
-        var callback = await app.RoundTripAsync(app.Client(),
+        var browser = app.Client();
+        var callback = await app.RoundTripAsync(browser,
             Secret.New().Start + "&returnUrl=/budget&redirect_uri=https://evil.example.test&scheme=evil", Subject);
+        var confirmed = await ConfirmAsync(browser, callback);
 
-        Assert.NotNull(CodeIn(callback));
-        Assert.Equal(Address.Length + "?code=".Length + 43, callback.Headers.Location!.OriginalString.Length);
+        Assert.NotNull(CodeIn(confirmed));
+        Assert.Equal(Address.Length + "?code=".Length + 43, confirmed.Headers.Location!.OriginalString.Length);
     }
 
     // ---- The start's refusals ----
@@ -244,7 +430,8 @@ public class AppSignInTests
         await using var _ = app;
         app.Stub.ClaimChanges["auth_time"] = null;
 
-        Assert.NotNull(CodeIn(await app.RoundTripAsync(app.Client(), Secret.New().Start, Subject)));
+        var browser = app.Client();
+        Assert.NotNull(CodeIn(await ConfirmAsync(browser, await app.RoundTripAsync(browser, Secret.New().Start, Subject))));
     }
 
     [Fact]

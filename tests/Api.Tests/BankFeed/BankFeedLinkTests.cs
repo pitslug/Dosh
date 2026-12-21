@@ -108,6 +108,22 @@ public class BankFeedLinkTests
     }
 
     [Fact]
+    public async Task More_history_than_one_read_can_bring_asks_for_a_later_start_date_and_saves_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-long-1");
+        for (var i = 0; i <= OpenfeedClient.MaxPages; i++) app.Openfeed.TransactionPages.Add([]);
+
+        var response = await PutLink(app, app.Client(), account, connection, "acct-long-1");
+
+        Assert.Equal((HttpStatusCode.Conflict, BankLinking.TooMuchHistoryCode, BankLinking.TooMuchHistoryText),
+            (response.StatusCode, await BankFeedApp.Code(response), await BankFeedApp.Detail(response)));
+        Assert.Empty(await LinksAsync(app, account));
+    }
+
+    [Fact]
     public async Task Unlinking_keeps_the_rows_and_linking_again_writes_no_second_starting_balance()
     {
         await using var app = BankFeedApp.Start();

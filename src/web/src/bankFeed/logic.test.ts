@@ -8,6 +8,7 @@ describe('bank feed words and return addresses', () => {
     expect(errorWords('issuer_mismatch')).toBe('The reply did not come from openfeed and was ignored. Connect again.');
     expect(errorWords('exchange_failed')).toBe('openfeed did not finish the connection. Try again in a few minutes.');
     expect(errorWords('not_admin')).toBe('Only an administrator can connect a bank.');
+    expect(errorWords('reconnect_needed')).toBe('openfeed no longer accepts this connection attempt. Connect the bank again.');
     expect(errorWords('something_else')).toBeNull();
     expect(errorWords('constructor')).toBeNull();
     expect(errorWords(null)).toBeNull();

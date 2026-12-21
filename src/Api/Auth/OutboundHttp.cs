@@ -70,6 +70,27 @@ public static class OutboundHttp
     }
 
     /// <summary>
+    /// The stricter rule for a service on the internet (openfeed, docs/SPEC.md 4.18): an address <see cref="IsAllowedAddress"/>
+    /// takes that is also not loopback, private (10/8, 172.16/12, 192.168/16), shared (100.64/10, carrier-grade NAT) or an IPv6
+    /// unique local address (fc00::/7). An IPv4 address carried inside an IPv6 one is judged by the IPv4 rules.
+    /// </summary>
+    public static bool IsPublicAddress(IPAddress address)
+    {
+        if (!IsAllowedAddress(address) || IPAddress.IsLoopback(address)) return false;
+        var b = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (EmbeddedIPv4(address, b) is { } embedded) return IsPublicAddress(embedded);
+            return (b[0] & 0xfe) != 0xfc;                                 // unique local fc00::/7
+        }
+        if (b[0] is 10 or 127) return false;                              // private, loopback
+        if (b[0] == 172 && (b[1] & 0xf0) == 16) return false;            // private 172.16/12
+        if (b[0] == 192 && b[1] == 168) return false;                     // private 192.168/16
+        if (b[0] == 100 && (b[1] & 0xc0) == 64) return false;            // shared 100.64/10
+        return true;
+    }
+
+    /// <summary>
     /// The IPv4 address inside an IPv4-mapped (<c>::ffff:a.b.c.d</c>), IPv4-compatible (<c>::a.b.c.d</c>),
     /// NAT64 (<c>64:ff9b::/96</c>) or 6to4 (<c>2002:aabb:ccdd::/48</c>) address, or null if there is none.
     /// </summary>
@@ -96,12 +117,23 @@ public static class OutboundHttp
         ConnectCallback = ConnectAsync,
     };
 
-    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
+    /// <summary>
+    /// The connect callback of a handler that may reach only public addresses (<see cref="IsPublicAddress"/>), the openfeed
+    /// handler's (<c>BankFeedHttpHandlerFactory</c>): the same checks as the identity provider's, on a stricter rule, so plain
+    /// http (loopback only) never connects at all.
+    /// </summary>
+    public static ValueTask<Stream> PublicOnlyConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct) =>
+        ConnectAsync(context, IsPublicAddress, ct);
+
+    private static ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct) =>
+        ConnectAsync(context, IsAllowedAddress, ct);
+
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, Func<IPAddress, bool> allowed, CancellationToken ct)
     {
         var host = context.DnsEndPoint.Host;
         var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await Dns.GetHostAddressesAsync(host, ct);
         var plainHttp = context.InitialRequestMessage.RequestUri?.Scheme == Uri.UriSchemeHttp;
-        var candidates = addresses.Where(a => IsAllowedAddress(a) && (!plainHttp || IPAddress.IsLoopback(a))).ToList();
+        var candidates = addresses.Where(a => allowed(a) && (!plainHttp || IPAddress.IsLoopback(a))).ToList();
         if (candidates.Count == 0) throw new OutboundRequestRefusedException();
 
         SocketException? lastError = null;
@@ -112,7 +144,7 @@ public static class OutboundHttp
             {
                 await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), ct);
                 // Check what we are really connected to, not only what we asked for.
-                if (socket.RemoteEndPoint is not IPEndPoint connected || !IsAllowedAddress(connected.Address)
+                if (socket.RemoteEndPoint is not IPEndPoint connected || !allowed(connected.Address)
                     || (plainHttp && !IPAddress.IsLoopback(connected.Address)))
                 {
                     socket.Dispose();

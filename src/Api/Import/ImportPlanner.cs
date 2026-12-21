@@ -1878,7 +1878,7 @@ public static class ImportPlanner
         private static string Shorten(string value, int max)
         {
             var trimmed = value.Trim();
-            return trimmed.Length <= max ? trimmed : trimmed[..max].TrimEnd() + "…";
+            return trimmed.Length <= max ? trimmed : TextCut.Within(trimmed, max) + "…";
         }
 
         private void Item(string code, string text, string? sourceId) => _plan.Items.Add(new ReportItem(code, text, sourceId));
@@ -1888,9 +1888,9 @@ public static class ImportPlanner
             var trimmed = value.Trim();
             if (trimmed.Length <= max) return trimmed;
             Item(what == "memo" ? "memo-cut" : "name-cut",
-                $"{(what == "memo" ? "A memo" : "The " + what + " " + trimmed[..Math.Min(40, trimmed.Length)] + "…")} was longer than {max} characters and was cut short.",
+                $"{(what == "memo" ? "A memo" : "The " + what + " " + TextCut.Within(trimmed, 40) + "…")} was longer than {max} characters and was cut short.",
                 sourceId);
-            return trimmed[..max].TrimEnd();
+            return TextCut.Within(trimmed, max);
         }
 
         // ---------------------------------------------------------------- the budget with the plan applied, in memory

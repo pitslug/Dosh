@@ -223,7 +223,16 @@ public sealed class StubOpenfeed : HttpMessageHandler
 
 internal sealed class StubOpenfeedFactory(StubOpenfeed stub) : BankFeedHttpHandlerFactory
 {
-    public override HttpMessageHandler Create() => stub;
+    private int _created;
+
+    /// <summary>How many handlers were made: the client is meant to make one and keep it.</summary>
+    public int Created => Volatile.Read(ref _created);
+
+    public override HttpMessageHandler Create()
+    {
+        Interlocked.Increment(ref _created);
+        return stub;
+    }
 }
 
 /// <summary>The test host's default: any request to openfeed fails the test loudly, so none can reach the network.</summary>

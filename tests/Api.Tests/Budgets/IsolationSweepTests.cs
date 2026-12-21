@@ -45,12 +45,12 @@ public class IsolationSweepTests
         ["GET /bank-feed/consent-return/{handle}"] = new(Shape.Neither, Why: "Finds its connection through the budget filter by the handle, not an id; an unknown handle is declined (BankFeedConsentReturnTests)."),
         ["GET /bank-feed/connections"] = new(Shape.List, "/bank-feed/connections"),
         ["DELETE /bank-feed/connections/{id:guid}"] = new(Shape.IdInPath, "/bank-feed/connections/{id}", w => w.Connection),
-        ["GET /bank-feed/bank-accounts"] = new(Shape.List, "/bank-feed/bank-accounts"),
+        ["POST /bank-feed/bank-accounts"] = new(Shape.List, "/bank-feed/bank-accounts"),
         ["PUT /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash,
             new { connectionId = Guid.Parse("00000000-0000-0000-0000-00000000abcf"), bankAccountId = "acct-sweep", startDate = "2026-11-01" }),
         ["PATCH /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash, new { startDate = "2026-10-01" }),
         ["DELETE /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash),
-        ["GET /accounts/{id:guid}/bank-link/loan"] = new(Shape.IdInPath, "/accounts/{id}/bank-link/loan", w => w.Cash),
+        ["POST /accounts/{id:guid}/bank-link/loan"] = new(Shape.IdInPath, "/accounts/{id}/bank-link/loan", w => w.Cash),
         ["GET /accounts/{id:guid}/loan-simulator/start"] = new(Shape.IdInPath, "/accounts/{id}/loan-simulator/start", w => w.Loan),
         ["POST /loan-simulator/run"] = new(Shape.Neither, Why: "Works out a projection from the body and reads no data."),
         ["GET /loan-scenarios"] = new(Shape.List, "/loan-scenarios"),
@@ -184,7 +184,7 @@ public class IsolationSweepTests
                 case Shape.List:
                 {
                     // Built directly: a case path is always under the budget prefix, and bank-feed is also an instance root.
-                    var listed = await a.Client.GetAsync($"/api/budgets/{bId}" + c.Path!.Replace("{month}", Month));
+                    var listed = await a.Client.SendAsync(new HttpRequestMessage(method, $"/api/budgets/{bId}" + c.Path!.Replace("{month}", Month)));
                     var text = await listed.Content.ReadAsStringAsync();
                     Assert.True(listed.StatusCode == HttpStatusCode.OK, $"{key}: {(int)listed.StatusCode} {text}");
                     Assert.DoesNotContain("Alpha", text);
