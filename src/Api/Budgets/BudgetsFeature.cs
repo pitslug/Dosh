@@ -122,19 +122,11 @@ public sealed class BudgetsFeature : IFeature
     private const string NameIndex = "IX_Budgets_NormalisedName";
 
     /// <summary>
-    /// True when the budget-name index refused the save: another budget took the name between the check and the save. Postgres
-    /// names the index (SQLSTATE 23505); sqlite names the columns in its message. The whole chain of inner exceptions is searched.
+    /// True when the budget-name index refused the save: another budget took the name between the check and the save.
     /// </summary>
-    private static bool IsNameClash(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505" } postgres && postgres.ConstraintName == NameIndex) return true;
-            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite && sqlite.Message.Contains("Budgets.NormalisedName", StringComparison.Ordinal))
-                return true;
-        }
-        return false;
-    }
+    private static bool IsNameClash(Exception? e) => UniqueClash.On(e, BudgetName);
+
+    private static readonly UniqueIndex BudgetName = UniqueIndex.Named(NameIndex, "Budgets.NormalisedName");
 
     /// <summary>The refusal of a source that names no budget (docs/SPEC.md 4.43), in words with no id.</summary>
     public const string SourceGone = "That budget no longer exists.";

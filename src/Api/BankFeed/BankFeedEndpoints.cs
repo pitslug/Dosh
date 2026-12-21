@@ -1,7 +1,7 @@
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.BankFeed;
@@ -178,18 +178,11 @@ public static class BankFeedEndpoints
     }
 
     /// <summary>
-    /// True when the unique index on <see cref="Setting.Key"/> refused the save. Postgres names the index (SQLSTATE 23505);
-    /// sqlite names the columns in its message. The whole chain of inner exceptions is searched.
+    /// True when the unique index on <see cref="Setting.Key"/> refused the save.
     /// </summary>
-    private static bool IsSettingKeyClash(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "IX_Settings_Key" }) return true;
-            if (e is SqliteException { SqliteExtendedErrorCode: 2067 } sqlite && sqlite.Message.Contains("Settings.Key", StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
+    private static bool IsSettingKeyClash(Exception? e) => UniqueClash.On(e, SettingKey);
+
+    private static readonly UniqueIndex SettingKey = UniqueIndex.Named("IX_Settings_Key", "Settings.Key");
 
     private static BankFeedView View(HttpContext http, List<Setting> rows, BankFeedKeys keys, KeyStorageStatus storage)
     {

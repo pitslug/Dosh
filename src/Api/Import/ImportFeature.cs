@@ -51,23 +51,13 @@ public sealed class ImportFeature : IFeature
     /// plan was read (the writer never looks a planned name up again). Never widen it to an index a fresh preview would
     /// not get past.
     /// </summary>
-    public static readonly IReadOnlyList<(string Index, string Columns)> RacedIndexes =
-        [("IX_PayeeNames_BudgetId_NormalisedName", "PayeeNames.BudgetId, PayeeNames.NormalisedName")];
+    public static readonly IReadOnlyList<UniqueIndex> RacedIndexes =
+        [UniqueIndex.Named("IX_PayeeNames_BudgetId_NormalisedName", "PayeeNames.BudgetId, PayeeNames.NormalisedName")];
 
     /// <summary>
-    /// True when one of <see cref="RacedIndexes"/> refused the save. Postgres names the index (SQLSTATE 23505); sqlite names
-    /// the columns in its message. The whole chain of inner exceptions is searched, since EF Core and the provider each wrap it.
+    /// True when one of <see cref="RacedIndexes"/> refused the save (<see cref="UniqueClash"/>).
     /// </summary>
-    public static bool IsRacedUnique(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505" } postgres && RacedIndexes.Any(i => i.Index == postgres.ConstraintName)) return true;
-            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
-                && RacedIndexes.Any(i => sqlite.Message.Contains(i.Columns, StringComparison.Ordinal))) return true;
-        }
-        return false;
-    }
+    public static bool IsRacedUnique(Exception? e) => UniqueClash.On(e, RacedIndexes);
 
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {

@@ -11,38 +11,12 @@ namespace Budgeting.Api.About;
 public static class UpdateFile
 {
     public const string FileName = "update.json";
-    public const int MaxBytes = 1024;
+    public const int MaxBytes = SmallJsonFile.MaxBytes;
 
-    private static ReadOnlySpan<byte> Bom => [0xEF, 0xBB, 0xBF];
-
-    public static string? Read(string dataDir)
+    public static string? Read(string dataDir) => SmallJsonFile.Read(dataDir, FileName, root =>
     {
-        try
-        {
-            using var stream = new FileStream(Path.Combine(dataDir, FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var buffer = new byte[MaxBytes + 1];
-            var read = 0;
-            while (read < buffer.Length)
-            {
-                var n = stream.Read(buffer, read, buffer.Length - read);
-                if (n == 0) break;
-                read += n;
-            }
-            if (read > MaxBytes) return null;
-
-            var body = buffer.AsMemory(0, read);
-            if (body.Span.StartsWith(Bom)) body = body[3..];
-            using var document = JsonDocument.Parse(body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
-            if (!document.RootElement.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.String) return null;
-            var text = version.GetString();
-            return text is not null && (ReleaseVersions.IsRelease(text) || ReleaseVersions.IsTest(text)) ? text : null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
-            or ArgumentException or NotSupportedException or System.Security.SecurityException)
-        {
-            // GetString throws InvalidOperationException, not JsonException, on a lone surrogate escape (AGENTS.md).
-            return null;
-        }
-    }
+        if (!root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.String) return null;
+        var text = version.GetString();
+        return text is not null && (ReleaseVersions.IsRelease(text) || ReleaseVersions.IsTest(text)) ? text : null;
+    });
 }

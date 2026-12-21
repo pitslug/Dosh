@@ -1,4 +1,3 @@
-using System.Data;
 using System.Data.Common;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
@@ -451,25 +450,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// writing over an allocation changed since its staleness check). A clash the
     /// database detects is a 409 asking to try again; nothing was saved.
     /// </summary>
-    private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        try
-        {
-            var result = await work();
-            await transaction.CommitAsync();
-            return result;
-        }
-        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-        {
-            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-            throw ApiProblem.DatabaseBusy();
-        }
-        catch (Exception e) when (IsSerialisationClash(e))
-        {
-            throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
-        }
-    }
+    private Task<T> SerialisableAsync<T>(Func<Task<T>> work) => Infrastructure.Serialisable.RunAsync(db, work);
 
     /// <summary>
     /// True when the database refused the transaction because it could not be serialised (SQLSTATE 40001). The failure
