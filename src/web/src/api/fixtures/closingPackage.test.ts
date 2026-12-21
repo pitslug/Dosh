@@ -69,13 +69,13 @@ describe('the closing package in the fixtures', () => {
     await api.createAccount({ name: 'Groceries', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
   });
 
-  it('reads the budget at the month or the week only, and fund a period answers at the month', async () => {
+  it('reads the budget at the month only, and fund a period answers at the month', async () => {
     const api = home();
-    for (const scale of ['fortnight', 'year'] as const) {
-      expect(await refusal(api.getBudget(FIXTURE_MONTH, scale, 'now'))).toEqual({ status: 400, message: 'scale must be month or week.' });
-      expect(await refusal(api.setAllocation(FIXTURE_MONTH, 'groceries', 100, scale, 'now'))).toEqual({ status: 400, message: 'scale must be month or week.' });
+    for (const scale of ['week', 'fortnight', 'year'] as const) {
+      expect(await refusal(api.getBudget(FIXTURE_MONTH, scale, 'now'))).toEqual({ status: 400, message: 'scale must be month.' });
+      expect(await refusal(api.setAllocation(FIXTURE_MONTH, 'groceries', 100, scale, 'now'))).toEqual({ status: 400, message: 'scale must be month.' });
     }
-    expect((await api.getBudget(FIXTURE_MONTH, 'week', 'plan')).scale).toBe('week');
+    expect((await api.getBudget(FIXTURE_MONTH, 'month', 'plan')).scale).toBe('month');
     expect(await refusal(api.fundPeriod(FIXTURE_MONTH, { categoryId: 'groceries', scale: 'year', to: 'needed' })))
       .toEqual({ status: 400, message: 'scale must be week, fortnight or month.' });
     expect((await api.fundPeriod(FIXTURE_MONTH, { categoryId: 'groceries', scale: 'fortnight', to: 'needed' })).month.scale).toBe('month');

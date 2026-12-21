@@ -108,6 +108,9 @@ public sealed class TrayCore : IDisposable
     /// <summary>Draws the menu, then starts the server and the first update check.</summary>
     public void Start()
     {
+        // A folder chosen in an earlier run whose copy never ran: asked for again, kept until a copy starts.
+        var settings = Settings();
+        copyAsked = Backups.FolderHasNoCopyYet(settings.BackupFolder, settings.LastBackupFolder);
         RefreshMenu();
         Post(() => Fire(StartAndFollowAsync));
         Post(CheckForUpdates);
@@ -796,7 +799,7 @@ public sealed class TrayCore : IDisposable
         {
             var saved = await backups.CopyAsync(folder, id);
             var now = Now;
-            UpdateSettings(s => saved ? s with { LastBackupAt = now, LastBackupFailed = false } : s with { LastBackupFailed = true });
+            UpdateSettings(s => saved ? s with { LastBackupAt = now, LastBackupFailed = false, LastBackupFolder = folder } : s with { LastBackupFailed = true });
             if (!saved && Backups.AnnouncesFailure(asked, lastFailureNotice, now))
             {
                 lastFailureNotice = now;

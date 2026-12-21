@@ -195,9 +195,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// The one save of a hand write: the undo step it records lands with it or not at all (docs/SPEC.md 4.14), and old steps
     /// are pruned only after it has committed.
     /// </summary>
-    private async Task SaveRecordedAsync()
+    private async Task SaveRecordedAsync(BulkAction? bulk = null)
     {
-        await journal.RecordAsync(UndoKind.Register);
+        await journal.RecordAsync(UndoKind.Register, whenTooLarge: TooLargeToUndo(bulk));
         await db.SaveChangesAsync();
         await journal.PruneAsync();
     }
@@ -210,7 +210,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// <see cref="BudgetService.MoveWithCategoryChangeAsync"/>, and the rows, the allocations and the moves list land in one save
     /// with one register step holding both. A change that moves nothing saves exactly as without. Prunes after the commit.
     /// </summary>
-    private async Task<T> SaveMovingAllocationsAsync<T>(Func<Task<T>> apply, Func<Task>? save = null)
+    private async Task<T> SaveMovingAllocationsAsync<T>(Func<Task<T>> apply, Func<Task>? save = null, BulkAction? bulk = null)
     {
         var result = await budget.InAllocationTransactionAsync(async () =>
         {
@@ -220,7 +220,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             await budget.MoveWithCategoryChangeAsync(pending.Plan.Shifts);
             // What this write applied, from the plan it used: the answer says it, never the preview or the choice.
             AllocationMoves = await follow.DescribeAsync(pending.Plan, pending.Refused, RefusedForm.Answer);
-            await journal.RecordAsync(UndoKind.Register, withAllocations: true);
+            await journal.RecordAsync(UndoKind.Register, withAllocations: true, whenTooLarge: TooLargeToUndo(bulk));
             if (save is null) await db.SaveChangesAsync();
             else await save();
             return applied;
@@ -497,13 +497,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         {
             if (input.Action != BulkAction.SetCategory) throw ApiProblem.BadInput(MoveAllocationsNeedsSetCategory);
             BulkApplied? moved = null;
-            await SaveMovingAllocationsAsync(async () => moved = await ApplyBulkAsync(input), () => SaveBulkAsync(moved!));
+            await SaveMovingAllocationsAsync(async () => moved = await ApplyBulkAsync(input), () => SaveBulkAsync(moved!), input.Action);
             return moved!.Result(journal.LastStepId) with { AllocationMoves = AllocationMoves };
         }
         var applied = await ApplyBulkAsync(input);
         var stayed = input.Action is BulkAction.Clear or BulkAction.Unclear && await follow.WouldMoveAsync();
         var declined = input.MoveAllocations == false && input.Action == BulkAction.SetCategory ? await AppliedNothingAsync() : null;
-        await SaveBulkAsync(applied, async () => await SaveRecordedAsync());
+        await SaveBulkAsync(applied, async () => await SaveRecordedAsync(input.Action));
         return applied.Result(journal.LastStepId) with { AllocationsStayed = stayed, AllocationMoves = declined };
     }
 
@@ -615,6 +615,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // What TransactionShape.Check reads for the clear rule, and the accounts and legs a loan payment's category is given
         // from, for every wanted row at once (a query per row is slow).
         var facts = action is BulkAction.Clear or BulkAction.Unclear ? await BulkShapeFactsAsync(rows) : null;
+        // What a delete reads for every wanted row and its other leg, in a fixed number of queries (a query per row made a
+        // delete of 2,501 transfers take over half a minute).
+        var deleting = action == BulkAction.Delete ? await BulkDeleteFactsAsync(rows, linesByParent) : null;
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0, skippedNoIncome = 0;
         var removed = new HashSet<Guid>();
         var deletedIds = new List<Guid>();
@@ -686,18 +689,18 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     break;
 
                 case BulkAction.Delete:
-                    var (pair, _) = await HandLegsAsync(row);
+                    var pair = OtherLegIn(row, deleting!);
                     if (pair is not null && pair.State == TransactionState.Reconciled)
                     {
                         skippedReconciled++;
                         continue;
                     }
-                    await RemoveAsync(row);
+                    Remove(row, deleting!.Lines[row.Id], deleting.Tombstoned(row), deleting.Matches[row.Id]);
                     removed.Add(row.Id);
                     deletedIds.Add(row.Id);
                     if (pair is not null)
                     {
-                        await RemoveAsync(pair);
+                        Remove(pair, deleting.Lines[pair.Id], deleting.Tombstoned(pair), deleting.Matches[pair.Id]);
                         removed.Add(pair.Id);
                     }
                     changed++;
@@ -734,6 +737,19 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     public const string BulkFilterActionCode = "bulk_filter_action";
     public const string BulkTooManyCode = "bulk_too_many";
     public const string BulkCountChangedCode = "bulk_count_changed";
+    public const string BulkTooLargeCode = "bulk_too_large";
+    public const string BulkTooLargeToDeleteWords = "That is too many to delete at once. Delete fewer at a time.";
+    public const string BulkTooLargeToChangeWords = "That is too many to change at once. Change fewer at a time.";
+
+    /// <summary>
+    /// A bulk action whose undo step would hold more rows than the largest step (<see cref="UndoJournal.MaxRows"/>, counted as the
+    /// journal counts them: the rows named, their split lines, transfers' other legs, tombstones and bank match records) is refused before its save
+    /// (security review, 21 December 2026; docs/SPEC.md 4.4), rather than made with no way to undo it. Ids are capped at the
+    /// largest step, but a delete or a clear of transfers or splits touches more rows than it names. A single write is never
+    /// refused for its size (<paramref name="bulk"/> null).
+    /// </summary>
+    private static Func<Exception>? TooLargeToUndo(BulkAction? bulk) => bulk is not BulkAction action ? null
+        : () => ApiProblem.BadInput(action == BulkAction.Delete ? BulkTooLargeToDeleteWords : BulkTooLargeToChangeWords, BulkTooLargeCode);
     private const string FingerprintRequired = "fingerprint is required with filter: the fingerprint of the list shown.";
 
     /// <summary>
@@ -1091,6 +1107,61 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     }
 
     /// <summary>
+    /// What a bulk delete reads, for every wanted row and every row sharing their pair ids, tracked: those rows by pair id, their
+    /// split lines by parent (in the order entered), the (account, import id) pairs already holding a tombstone, and the bank
+    /// match records by transaction.
+    /// </summary>
+    private sealed record BulkDeleteFacts(ILookup<Guid, Transaction> Sharing, ILookup<Guid, Transaction> Lines,
+        HashSet<(Guid AccountId, string ImportId)> StoredTombstones, ILookup<Guid, BankMatch> Matches)
+    {
+        /// <summary>Whether the row's import id already has its tombstone stored (as <see cref="RemoveAsync"/> asks the database).</summary>
+        public bool Tombstoned(Transaction row) => row.ImportId is string importId && StoredTombstones.Contains((row.AccountId, importId));
+    }
+
+    /// <summary>
+    /// The facts for every wanted row of a bulk delete and its other leg, in at most four queries whatever the number of rows.
+    /// <paramref name="wantedLines"/> are the wanted rows' split lines, already read.
+    /// </summary>
+    private async Task<BulkDeleteFacts> BulkDeleteFactsAsync(IReadOnlyList<Transaction> rows, ILookup<Guid, Transaction> wantedLines)
+    {
+        var pairIds = rows.Where(r => r.TransferPairId is not null).Select(r => r.TransferPairId!.Value).Distinct().ToList();
+        var sharing = pairIds.Count == 0 ? []
+            : await db.Set<Transaction>().Where(t => t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync();
+        var wantedIds = rows.Select(r => r.Id).ToHashSet();
+        var others = sharing.Where(t => t.SplitParentId is null && !wantedIds.Contains(t.Id)).Select(t => t.Id).Distinct().ToList();
+        var otherLines = others.Count == 0 ? []
+            : await db.Set<Transaction>().Where(t => t.SplitParentId != null && others.Contains(t.SplitParentId.Value)).ToListAsync();
+        // Sorted in memory, since sqlite cannot sort DateTimeOffset in SQL.
+        var lines = rows.SelectMany(r => wantedLines[r.Id]).Concat(otherLines).OrderBy(t => t.CreatedAt).ToLookup(t => t.SplitParentId!.Value);
+
+        var candidates = rows.Concat(sharing.Where(t => t.SplitParentId is null)).DistinctBy(t => t.Id).ToList();
+        var imported = candidates.Where(t => t.ImportId is not null).ToList();
+        var importIds = imported.Select(t => t.ImportId!).Distinct().ToList();
+        var accountIds = imported.Select(t => t.AccountId).Distinct().ToList();
+        var stored = importIds.Count == 0 ? []
+            : await db.Set<ImportTombstone>().AsNoTracking().Where(t => importIds.Contains(t.ImportId) && accountIds.Contains(t.AccountId))
+                .Select(t => new { t.AccountId, t.ImportId }).ToListAsync();
+        // Only a bank feed row can be a match (docs/SPEC.md 4.19).
+        var bankIds = candidates.Where(BankMatching.IsBankRow).Select(t => t.Id).ToList();
+        var matches = bankIds.Count == 0 ? [] : await db.Set<BankMatch>().Where(m => bankIds.Contains(m.TransactionId)).ToListAsync();
+        return new BulkDeleteFacts(sharing.ToLookup(t => t.TransferPairId!.Value), lines,
+            stored.Select(t => (t.AccountId, t.ImportId)).ToHashSet(), matches.ToLookup(m => m.TransactionId));
+    }
+
+    /// <summary>
+    /// The other leg a bulk delete removes with a row, by the rule <see cref="HandLegsAsync"/> keeps, among the delete facts'
+    /// tracked rows as the unit of work now stands (a row already removed by this delete is not one): a transfer leg's
+    /// partner (<see cref="TransferLegs.PartnerOf"/>; none for a lone leg), and for a row that is not a transfer leg the row
+    /// sharing its pair id, as <see cref="OtherLegAsync"/> gives it.
+    /// </summary>
+    private Transaction? OtherLegIn(Transaction row, BulkDeleteFacts facts)
+    {
+        if (row.TransferPairId is not Guid pairId) return null;
+        var sharing = facts.Sharing[pairId].Where(t => !ReferenceEquals(t, row) && db.Entry(t).State != EntityState.Deleted).ToList();
+        return row.TransferAccountId is null ? sharing.FirstOrDefault() : TransferLegs.PartnerOf(row, sharing);
+    }
+
+    /// <summary>
     /// The other leg of a transfer row among the bulk facts' tracked legs (<see cref="TransferLegs.PartnerOf"/>), or null for a
     /// row that is not a transfer or is a lone leg. Bulk clear holds it at the revision read when it clears the row.
     /// </summary>
@@ -1337,14 +1408,27 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// <summary>Removes a row and its split lines; an imported row leaves a tombstone so it is never imported again.</summary>
     private async Task RemoveAsync(Transaction row)
     {
-        foreach (var line in await SplitLinesOfAsync(row.Id)) db.Remove(line);
-        if (row.ImportId is string importId
-            && !await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == row.AccountId && t.ImportId == importId))
+        var lines = await SplitLinesOfAsync(row.Id);
+        var tombstoned = row.ImportId is string importId
+            && await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == row.AccountId && t.ImportId == importId);
+        var matches = BankMatching.IsBankRow(row) ? await db.Set<BankMatch>().Where(m => m.TransactionId == row.Id).ToListAsync() : [];
+        Remove(row, lines, tombstoned, matches);
+    }
+
+    /// <summary>
+    /// Removes a row and its split lines, from what was read for it (by <see cref="RemoveAsync"/> for one row, or once for a whole
+    /// bulk delete): an imported row leaves a tombstone unless <paramref name="tombstoned"/> (one is stored already), so it is never
+    /// imported again. Changes the unit of work only.
+    /// </summary>
+    private void Remove(Transaction row, IEnumerable<Transaction> lines, bool tombstoned, IEnumerable<BankMatch> matches)
+    {
+        foreach (var line in lines) db.Remove(line);
+        if (row.ImportId is string importId && !tombstoned)
             db.Add(new ImportTombstone { AccountId = row.AccountId, ImportId = importId });
         // A matched row's record goes with it in this save, so the undo step holds it and undoing the delete puts it back
         // (docs/SPEC.md 4.19). Only a bank feed row can be a match.
         if (BankMatching.IsBankRow(row))
-            foreach (var match in await db.Set<BankMatch>().Where(m => m.TransactionId == row.Id).ToListAsync()) db.Remove(match);
+            foreach (var match in matches) db.Remove(match);
         db.Remove(row);
     }
 

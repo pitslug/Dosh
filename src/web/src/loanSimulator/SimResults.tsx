@@ -3,6 +3,7 @@ import type { SimPoint, SimulationInputs, SimulationResult } from '../api/types'
 import { formatMoney } from '../money';
 import { InfoTip } from '../ui/InfoTip';
 import type { SimForm } from './form';
+import { balanceTip } from './balanceTip';
 import { pointAt } from './pointAt';
 import { SimChart } from './SimChart';
 import { dateText, durationText, growthText, isZero, monthText, pctOne, PERIOD, signedWholeMoney, wholeMoney } from './words';
@@ -66,15 +67,7 @@ function BalanceChart({ result: { series, tiles } }: Shown) {
           { points: series.strategy, value: bal, color: C.you, end: true },
           { points: series.strategy, value: (p) => p.netOwingCents, color: C.you, dash: true },
         ]}
-        tip={(iso) => {
-          // The strategy's point while it runs, minimum only's after it ends; the other line is read on that point's date.
-          const last = series.strategy.at(-1);
-          const s0 = last && last.date >= iso ? pointAt(series.strategy, iso) : pointAt(series.minimum, iso);
-          if (!s0) return null;
-          const b = pointAt(series.minimum, s0.date), s = pointAt(series.strategy, s0.date);
-          return { date: s0.date, rows: [['Minimum only', wholeMoney(b?.balanceCents ?? 0)], ['Your strategy', wholeMoney(s?.balanceCents ?? 0)], ['Offset', wholeMoney(s?.offsetCents ?? 0)],
-            ['Net owing', wholeMoney(s?.netOwingCents ?? 0)], ['Interest so far', wholeMoney(s?.interestToDateCents ?? 0)]] };
-        }} />
+        tip={(iso) => balanceTip({ series, tiles }, iso)} />
     </section>
   );
 }

@@ -32,7 +32,7 @@ public class TwoBudgetsTests
     /// <summary>Everything one budget shows about itself, with ids removed so two budgets can be compared.</summary>
     private static async Task<string> ViewAsync(TestApi api, Household h) => BudgetKit.WithoutIds(string.Join("\n",
         (await api.Get("/api/budget/2026-11")).GetRawText(),
-        (await api.Get("/api/budget/2026-12?scale=week")).GetRawText(),
+        (await api.Get("/api/budget/2026-12?mode=plan")).GetRawText(),
         (await api.Get("/api/budget/2026-11/runway")).GetRawText(),
         (await api.Get("/api/accounts")).GetRawText(),
         (await api.Get($"/api/accounts/{h.Everyday}/transactions")).GetRawText(),

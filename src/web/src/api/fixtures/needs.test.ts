@@ -101,7 +101,7 @@ describe('the fixture need read and write', () => {
   it('refuses a faulty body with need_invalid and the server’s words', async () => {
     const h = fresh().forBudget(FIXTURE_BUDGET_ID);
     await expect(h.previewNeed('rego', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-01-15', everyMonths: 0 } }))
-      .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'Every how many months must be from 1 to 120.' });
+      .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'Months apart must be from 1 to 120.' });
     await expect(h.setNeed('rego', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-01-15', everyMonths: 1, dayOfMonth: 14 } }))
       .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'The day must be the day of the date chosen (15), or leave it out.' });
     await expect(h.setNeed('rego', { kind: 'byDate', mode: 'topUp', byDate: { repeat: 'months', nextDue: '2027-01-15', everyMonths: 1 } }))

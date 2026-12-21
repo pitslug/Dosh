@@ -45,6 +45,9 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// <summary>The step the last <see cref="RecordAsync"/> in this request added, or null if it recorded none.</summary>
     public Guid? LastStepId { get; private set; }
 
+    /// <summary>Set by <see cref="TooLarge"/> while one <see cref="RecordAsync"/> runs.</summary>
+    private bool tooLarge;
+
     /// <summary>The signed-in person, or null when the request has none.</summary>
     public Guid? UserId() => http.HttpContext?.User is { } user ? AuthPrincipal.UserId(user) : null;
 
@@ -55,16 +58,20 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// with a category change, owner 5 December 2026): a register step that also holds the allocations and moves-list rows the
     /// save changes, so the rows and the allocations are one step, undone and redone together. Any other budget-data change is a
     /// programming error and throws, whoever is signed in. Records nothing when the save changes nothing of the step's kind,
-    /// when the step would hold more than <see cref="MaxRows"/> rows, or when there is no signed-in person.
+    /// when the step would hold more than <see cref="MaxRows"/> rows, or when there is no signed-in person. A bulk action passes
+    /// <paramref name="whenTooLarge"/>: then a step that would hold more than <see cref="MaxRows"/> rows throws it, before the save,
+    /// rather than let a change be made that cannot be undone (docs/SPEC.md 4.4); any other write still saves with no step.
     /// </summary>
-    public async Task RecordAsync(UndoKind kind, bool withAllocations = false)
+    public async Task RecordAsync(UndoKind kind, bool withAllocations = false, Func<Exception>? whenTooLarge = null)
     {
         LastStepId = null;
+        tooLarge = false;
         if (withAllocations && kind != UndoKind.Register) throw new ArgumentException("Only a register step holds allocations beside its rows.", nameof(withAllocations));
         db.ChangeTracker.DetectChanges();
         RequireOnlyChangesOfKind(kind, withAllocations);
         if (kind == UndoKind.Register) await RequireOpenForBalanceAsync();
         var rows = kind == UndoKind.Register ? await RegisterRowsAsync() : AllocationRows();
+        if (tooLarge && whenTooLarge is not null) throw whenTooLarge();
         if (rows is not null && withAllocations) rows.Allocations = PendingAllocations();
         if (rows is null || UserId() is not Guid userId) return;
 
@@ -244,6 +251,12 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
         public IEnumerable<TransactionImage> Images => new[] { Before, After }.OfType<TransactionImage>();
     }
 
+    private StepRows? TooLarge()
+    {
+        tooLarge = true;
+        return null;
+    }
+
     private async Task<StepRows?> RegisterRowsAsync()
     {
         var tracked = db.ChangeTracker.Entries<Transaction>().ToDictionary(e => e.Entity.Id);
@@ -309,7 +322,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             if (!wanted) break;
             foreach (var (id, entry) in tracked)
                 if (!step.ContainsKey(id) && Belongs(Images(entry), parents, pairs, ids)) step[id] = FromTracker(entry);
-            if (step.Count > MaxRows) return null;
+            if (step.Count > MaxRows) return TooLarge();
             var stored = await db.Set<Transaction>().AsNoTracking()
                 .Where(t => ids.Contains(t.Id)
                     || (t.SplitParentId != null && parents.Contains(t.SplitParentId.Value))
@@ -320,11 +333,11 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 var image = TransactionImage.From(row);
                 step[row.Id] = new Imaged(image, row.Revision, image, row.Revision);
             }
-            if (step.Count > MaxRows) return null;
+            if (step.Count > MaxRows) return TooLarge();
         }
 
         var count = step.Count + tombstones.Count + reconciliations.Count + payeeRules.Count + bankMatches.Count;
-        if (count > MaxRows) return null;
+        if (count > MaxRows) return TooLarge();
 
         var context = ContextRows(step);
         return new StepRows

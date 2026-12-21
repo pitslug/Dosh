@@ -51,8 +51,8 @@ public class FundPeriodTests
         var (app, food) = await WeeklyAsync("2026-12-02");
         using var _ = app;
 
-        // The read is at the month or the week (owner, 3 December 2026); the fortnight is only fund a period's.
-        if (scale != "fortnight")
+        // The read is at the month only (owner, 3 and 21 December 2026); the week and the fortnight are only fund a period's.
+        if (scale == "month")
         {
             var funding = Funding(await app.Month("2026-12", $"?scale={scale}"), food);
             Assert.Equal(expected, funding.Cents("periodAddCents"));
@@ -87,9 +87,15 @@ public class FundPeriodTests
         await app.MonthlyBill("Netflix", netflix, 2_800, 15, "2026-11-15");
         await app.Allocate("2026-12", netflix, 1_400);
 
-        var funding = Funding(await app.Month("2026-12", "?scale=week"), netflix);
-        Assert.Equal((1_400L, 1_400L), (funding.Cents("periodAddCents"), funding.Cents("planAddCents")));
-        Assert.Equal(funding.GetProperty("periodParts").GetRawText(), funding.GetProperty("planParts").GetRawText());
+        // The week is not a read scale (owner, 21 December 2026): the writes say what they add. Fund to Plan is Fund to Needed
+        // for a need by a date: from the same starting state each adds 14.00 in the same parts. Undone between the two, so the
+        // second starts where the first did.
+        var plan = await app.Api.Ok(FundPlan(app.Api, "2026-12", netflix, "week"));
+        await app.Api.Ok(app.Api.Post($"/api/undo-steps/{plan.Str("undoStepId")}/undo", null));
+        var needed = await app.Api.Ok(FundPeriod(app.Api, "2026-12", netflix, "week"));
+        Assert.Equal((1_400L, 1_400L), (needed.Cents("allocatedCents"), plan.Cents("allocatedCents")));
+        Assert.Equal(new[] { ("2026-12", 1_400L) }, Parts(needed.GetProperty("parts")));
+        Assert.Equal(needed.GetProperty("parts").GetRawText(), plan.GetProperty("parts").GetRawText());
     }
 
     [Fact]
@@ -104,7 +110,7 @@ public class FundPeriodTests
         await app.Api.CreateCategory(group, "Power", utilities);
         var plain = await app.Category("Gifts");
 
-        var month = await app.Month("2026-12", "?scale=week");
+        var month = await app.Month("2026-12");
 
         Assert.Equal(JsonValueKind.Null, Funding(month, utilities).ValueKind);
         foreach (var id in new[] { plain, cardPayment })
@@ -133,9 +139,9 @@ public class FundPeriodTests
         Assert.Equal("month", month.Str("scale"));
         Assert.Equal(5_000, month.Figures(food).Cents("allocatedCents"));
         Assert.Equal(5_000, Funding(month, food).Cents("periodAddCents"));
-        var week = await app.Month("2026-12", "?scale=week");
-        Assert.Equal(0, Funding(week, food).Cents("periodAddCents"));
-        Assert.Equal(0, Funding(week, food).GetProperty("periodParts").GetArrayLength());
+        var week = await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "week"));
+        Assert.Equal(0, week.Cents("allocatedCents"));
+        Assert.Equal(0, week.GetProperty("parts").GetArrayLength());
     }
 
     [Fact]
@@ -157,7 +163,7 @@ public class FundPeriodTests
         Assert.Equal(10_000, (await app.Month("2026-12")).Figures(food).Cents("allocatedCents"));
         Assert.Equal(5_000, (await app.Month("2027-01")).Figures(food).Cents("allocatedCents"));
         Assert.Equal(0, (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "fortnight"))).Cents("allocatedCents"));
-        Assert.Equal(0, Funding(await app.Month("2026-12", "?scale=week"), food).Cents("periodAddCents"));
+        Assert.Equal(0, (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "week"))).Cents("allocatedCents"));
     }
 
     [Fact]
@@ -168,7 +174,6 @@ public class FundPeriodTests
         var (app, food) = await WeeklyAsync("2026-12-02", mode: "setAside");
         using var _ = app;
 
-        Assert.Equal(new[] { ("2027-01", 2_500L) }, Parts(Funding(await app.Month("2027-01", "?scale=week"), food).GetProperty("periodParts")));
         var answer = await app.Api.Ok(FundPeriod(app.Api, "2027-01", food, "week"));
 
         Assert.Equal(new[] { ("2027-01", 2_500L) }, Parts(answer.GetProperty("parts")));
@@ -279,16 +284,10 @@ public class FundPeriodTests
         using var _ = app;
         if (today == "2026-12-28") await app.Allocate("2026-12", food, 5_000);
 
-        // The fortnight is no longer a read scale (owner, 3 December 2026): its figure is what the write adds.
-        if (scale == "week")
-        {
-            var before = await app.Month("2026-12", "?scale=week");
-            Assert.Equal(expected, before.Figures(food).Cents("neededCents"));
-            Assert.Equal(expected, Funding(before, food).Cents("periodAddCents"));
-        }
-
+        // Neither the week (owner, 21 December 2026) nor the fortnight (3 December 2026) is a read scale: the figure is what
+        // the write adds, and the week adds nothing after it.
         Assert.Equal(expected, (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, scale))).Cents("allocatedCents"));
-        Assert.Equal(0, (await app.Month("2026-12", "?scale=week")).Figures(food).Cents("neededCents"));
+        Assert.Equal(0, (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "week"))).Cents("allocatedCents"));
     }
 
     // ---- Fund to Plan ----
@@ -302,8 +301,8 @@ public class FundPeriodTests
         var (app, food) = await WeeklyAsync("2026-12-02");
         using var _ = app;
 
-        // The read is at the month or the week (owner, 3 December 2026); the fortnight is only fund a period's.
-        if (scale != "fortnight")
+        // The read is at the month only (owner, 3 and 21 December 2026); the week and the fortnight are only fund a period's.
+        if (scale == "month")
         {
             var funding = Funding(await app.Month("2026-12", $"?scale={scale}"), food);
             Assert.Equal(expected, funding.Cents("planAddCents"));
@@ -383,8 +382,10 @@ public class FundPeriodTests
         Assert.Equal((11_300L, 11_300L, 10_834L), (month.Figures(food).Cents("neededCents"), Funding(month, food).Cents("periodAddCents"), Funding(month, food).Cents("planAddCents")));
         // The Plan shown is unchanged.
         Assert.Equal(10_833, (await app.Month("2027-01", "?mode=plan")).Figures(food).Cents("planCents"));
-        var week = await app.Month("2027-01", "?scale=week");
-        Assert.Equal((2_260L, 2_260L, 2_167L), (week.Figures(food).Cents("neededCents"), Funding(week, food).Cents("periodAddCents"), Funding(week, food).Cents("planAddCents")));
+        // The week is not a read scale (owner, 21 December 2026): Fund to Plan's week adds a fifth of the Plan (rounded up),
+        // and the week to Needed then adds the rest of a fifth of Needed.
+        Assert.Equal(2_167, (await app.Api.Ok(FundPlan(app.Api, "2027-01", food, "week"))).Cents("allocatedCents"));
+        Assert.Equal(2_260 - 2_167, (await app.Api.Ok(FundPeriod(app.Api, "2027-01", food, "week"))).Cents("allocatedCents"));
     }
 
     // ---- Undo and redo ----

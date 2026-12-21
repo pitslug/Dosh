@@ -50,8 +50,9 @@ public static class LoanRepaymentBill
             return;
         }
         // The owner gave the category a weekly, fortnightly or monthly need: it wins over any need by a date left beside it
-        // (OneNeed.ShownByCategory), so nothing is created or followed, and the terms hold the date.
-        if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId))
+        // (OneNeed.ShownByCategory), so nothing is created or followed, and the terms hold the date. A Need row the app cannot
+        // read is as if absent there, so it is here too.
+        if (await OneNeed.HasReadableNeedRowAsync(db, categoryId))
         {
             now.RepaymentNeedMade = true;
             HoldOnTerms(now, nextDue);

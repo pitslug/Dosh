@@ -47,7 +47,7 @@ export const dueText = (c: BudgetCategory): string => (c.bill?.dueDate ? `Due ${
 
 /**
  * The explain panel's sentence for a need by a date, built only from the server's fields (SPEC 4.15): "$280.00 of $420.00
- * assigned towards 19 January; 2 months left, this one included." No arithmetic here.
+ * counted towards 19 January; 2 months left, this one included." No arithmetic here.
  */
 export function assignedText(bill: BudgetBill, month: IsoMonth): string {
   if (!bill.nextDue) return 'Not active.';
@@ -56,7 +56,7 @@ export function assignedText(bill: BudgetBill, month: IsoMonth): string {
   }
   const towards = bill.dueCount > 1 ? `${bill.dueCount} dates in ${monthName(bill.dueDate.slice(0, 7))}` : dayMonth(bill.dueDate);
   const left = bill.monthsLeft === 1 ? '1 month' : `${bill.monthsLeft} months`;
-  return `${formatMoney(bill.assignedCents)} of ${formatMoney(bill.targetCents)} assigned towards ${towards}; ${left} left, this one included.`;
+  return `${formatMoney(bill.assignedCents)} of ${formatMoney(bill.targetCents)} counted towards ${towards}; ${left} left, this one included.`;
 }
 
 function rateText(bps: number): string {

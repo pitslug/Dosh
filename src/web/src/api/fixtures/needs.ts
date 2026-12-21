@@ -303,8 +303,8 @@ export function needEndpoints(store: NeedStore) {
         if (saveFrom > (b.nextDue ?? '').slice(0, 7)) throw invalid(SAVE_FROM_AFTER_DATE);
         wanted = { repeat: 'once', nextDue: b.nextDue ?? '', everyMonths: 0, day: null, isActive, sent, saveFrom };
       } else if (b.repeat !== 'keep') {
-        if (b.everyMonths === undefined || b.everyMonths === null) throw invalid('Choose every how many months it repeats.');
-        if (!Number.isInteger(b.everyMonths) || b.everyMonths < 1 || b.everyMonths > MAX_MONTHS) throw invalid('Every how many months must be from 1 to 120.');
+        if (b.everyMonths === undefined || b.everyMonths === null) throw invalid('Choose how many months apart it repeats.');
+        if (!Number.isInteger(b.everyMonths) || b.everyMonths < 1 || b.everyMonths > MAX_MONTHS) throw invalid('Months apart must be from 1 to 120.');
         // Left out, the day means as stored (the echo) or, for a rebuild, the date's own day.
         const day = b.dayOfMonth ?? null;
         if (day !== null && (!Number.isInteger(day) || day < 1 || day > 31)) throw invalid('The day of the month must be from 1 to 31.');

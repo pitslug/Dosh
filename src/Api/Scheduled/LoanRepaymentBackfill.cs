@@ -55,15 +55,15 @@ public static class LoanRepaymentBackfill
 
     /// <summary>
     /// One holder at a time (docs/SPEC.md 4.8): takes the date off every loan's terms whose payment category shows a readable
-    /// need by a date (<see cref="StoredShapes.IsReadable"/>, <see cref="OneNeed.ShownByCategory"/>: a <c>Need</c> row wins),
-    /// through <see cref="OneNeed.KeepOneLoanDate"/>. A date beside a need that cannot be read, a <c>Need</c> row or no need is
+    /// need by a date (<see cref="StoredShapes.IsReadable"/>, <see cref="OneNeed.ShownByCategory"/>: a readable <c>Need</c> row wins),
+    /// through <see cref="OneNeed.KeepOneLoanDate"/>. A date beside a need that cannot be read, a readable <c>Need</c> row or no need is
     /// kept. The migration <c>LoanScheduleHeldOnce</c> leaves every date in place, so this does what SQL could not judge.
     /// Changes the given rows only and answers how many it cleared; idempotent.
     /// </summary>
     public static int HandDatesToNeeds(IEnumerable<LoanTerms> terms, IEnumerable<Account> accounts, IReadOnlyCollection<ScheduledItem> bills,
-        IEnumerable<Guid> categoriesWithNeedRow, DateOnly today)
+        IEnumerable<Need> needRows, DateOnly today)
     {
-        var shown = OneNeed.ShownByCategory(bills.Where(StoredShapes.IsReadable), categoriesWithNeedRow);
+        var shown = OneNeed.ShownByCategory(bills.Where(StoredShapes.IsReadable), needRows);
         var loans = accounts.Where(a => a.Group == AccountGroup.Loan && a.PaymentCategoryId is not null).ToDictionary(a => a.Id);
         var cleared = 0;
         foreach (var t in terms)
@@ -92,7 +92,7 @@ public static class LoanRepaymentBackfill
             var categoryIds = datedAccounts.Where(a => a.PaymentCategoryId is not null).Select(a => a.PaymentCategoryId!.Value).ToList();
             var bills = await db.Set<ScheduledItem>().AsNoTracking()
                 .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && categoryIds.Contains(s.CategoryId.Value)).ToListAsync(cancellationToken);
-            var needRows = await db.Set<Need>().AsNoTracking().Where(n => categoryIds.Contains(n.CategoryId)).Select(n => n.CategoryId).ToListAsync(cancellationToken);
+            var needRows = await db.Set<Need>().AsNoTracking().Where(n => categoryIds.Contains(n.CategoryId)).ToListAsync(cancellationToken);
             handed = HandDatesToNeeds(dated, datedAccounts, bills, needRows, today);
         }
 

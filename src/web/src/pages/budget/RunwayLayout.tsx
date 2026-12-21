@@ -1,19 +1,16 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../../api';
 import type { BudgetCategory, BudgetGroup, BudgetMonth, Runway, Scale } from '../../api/types';
 import { payFlag, periodHolding, runwayCellClass } from '../../budget/layouts';
-import { findCategory, type EmptyReason } from '../../budget/logic';
+import type { EmptyReason } from '../../budget/logic';
 import { dayText, toIso } from '../../dates';
 import { L, RUNWAY_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
-import { keys, useRunway } from '../../queries';
+import { useRunway } from '../../queries';
 import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { HiddenList } from './HiddenList';
 import { availableClass } from '../../budget/logic';
-import type { BudgetView } from './useBudgetView';
 
 /** The Runway's own columns: it always shows weeks (owner, 3 December 2026), whatever the budget table shows. */
 const RUNWAY_SCALE: Scale = 'week';
@@ -21,10 +18,7 @@ const RUNWAY_SCALE: Scale = 'week';
 type RunwayRow = Runway['rows'][number];
 
 interface Shared {
-  view: BudgetView;
   runway: Runway;
-  /** Plan mode only: the month at the column scale, whose `planCents` fill every column. */
-  planMonth: BudgetMonth | undefined;
   rowsById: Map<string, RunwayRow>;
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -35,13 +29,8 @@ interface Shared {
 
 const BLANK = ' ';
 
-function Cells({ c, view, runway, planMonth, rowsById }: Pick<Shared, 'view' | 'runway' | 'planMonth' | 'rowsById'> & { c: BudgetCategory }) {
+function Cells({ c, runway, rowsById }: Pick<Shared, 'runway' | 'rowsById'> & { c: BudgetCategory }) {
   const periods = runway.periods;
-  if (view.mode === 'plan') {
-    // The server's averaged figure for a week; a parent's is the server's sum of its line items.
-    const plan = planMonth ? findCategory(planMonth.groups, c.id)?.figures.planCents : undefined;
-    return <>{periods.map((p) => <td key={p.start} className="cell full"><i>{plan === undefined ? BLANK : formatMoney(plan, true)}</i></td>)}</>;
-  }
   const row = rowsById.get(c.id);
   // The runway has rows for leaves with a need and for categories whose line items have one (the server's sums);
   // anything else has nothing to show over time.
@@ -86,38 +75,30 @@ function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: bool
 const swatch = (style: CSSProperties) => <i style={style} />;
 
 /**
- * The Runway layout: time across the page, a column per period from the server's runway (brief 9.2). In Now each
- * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
- * server's averaged figure. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out (the server gives those no runway row either).
+ * The Runway layout: time across the page, a column per period from the server's runway (brief 9.2). Each cell is what
+ * falls due then and whether the category's money already covers it. It always shows Now: Plan belongs to the List alone
+ * (owner, 21 December 2026), because an averaged figure is the same in every week. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out (the server gives those no runway row either).
  */
-export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu, allGroups, groupName }: GroupFolding & {
-  data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
+export function RunwayLayout({ data, empty, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu, allGroups, groupName }: GroupFolding & {
+  data: BudgetMonth; empty: EmptyReason | null; today: Date; selectedId: string | null; onSelect: (id: string) => void;
   collapsed: Set<string>; onToggle: (id: string) => void; rowMenu: RowMenuHooks;
   /** The budget as the server sent it: Hidden ({n}) under the last row lists its hidden categories (owner, 4 December 2026). */
   allGroups: BudgetGroup[];
   /** A group's name on its heading: the group panel's button (owner, 4 December 2026). */
   groupName?: (g: BudgetGroup) => ReactNode;
 }) {
-  // Its own reads at its own scale, under keys of their own: the table's month read is never its placeholder.
+  // Its own read at its own scale, under a key of its own: the table's month read is never its placeholder.
   const runwayQuery = useRunway(data.budgetId, data.month, RUNWAY_SCALE);
-  const plan = useQuery({
-    queryKey: keys.budget(data.budgetId, data.month, RUNWAY_SCALE, 'plan'),
-    queryFn: () => api.forBudget(data.budgetId).getBudget(data.month, RUNWAY_SCALE, 'plan'),
-    enabled: view.mode === 'plan',
-  });
   const runway = runwayQuery.data;
-  // A failed Plan request would otherwise leave every column blank with no reason given.
-  const error = runwayQuery.error ?? (view.mode === 'plan' ? plan.error : null);
+  const error = runwayQuery.error;
   if (error) return <section className="pane runway" aria-label="Runway"><p className="emptynote" role="alert">{error.message}</p></section>;
   if (!runway) return <section className="pane runway" aria-busy="true" aria-label="Runway" />;
 
-  const now = view.mode === 'now';
   const periods = runway.periods;
   const cur = periodHolding(periods, toIso(today));
   const edge = periodHolding(periods, runway.fundedUntil);
-  const planMonth = now ? undefined : plan.data;
   const shared: Shared = {
-    view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle, rowMenu,
+    runway, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle, rowMenu,
   };
   // Every group `visibleGroups` keeps: one with a shown category, or one with no categories at all (owner, 4 December 2026).
   const groups = data.groups;
@@ -132,8 +113,8 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
             <th>{L.category}</th>
             <th className="num">{L.available}</th>
             {periods.map((p, i) => (
-              <th key={p.start} className={'per' + (i === cur ? ' cur' : '') + (now && i === edge ? ' edge' : '')}>
-                {p.label}{now && p.pays.length > 0 && <span className="payflag">{payFlag(p)}</span>}
+              <th key={p.start} className={'per' + (i === cur ? ' cur' : '') + (i === edge ? ' edge' : '')}>
+                {p.label}{p.pays.length > 0 && <span className="payflag">{payFlag(p)}</span>}
               </th>
             ))}
           </tr>
@@ -142,10 +123,7 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
           <tr className="payrow">
             <td>{RUNWAY_TEXT.payRow}</td>
             <td />
-            {periods.map((p) => {
-              const amount = now ? p.payCents : planMonth?.planPayCents ?? 0;
-              return <td key={p.start} className="cell">{amount ? formatMoney(amount, true) : ''}</td>;
-            })}
+            {periods.map((p) => <td key={p.start} className="cell">{p.payCents ? formatMoney(p.payCents, true) : ''}</td>)}
           </tr>
           {groups.map((g) => (
             <GroupRows key={g.id} id={g.id} name={g.name} label={groupName?.(allGroups.find((x) => x.id === g.id) ?? g)} span={periods.length + 2} categories={g.categories} shared={shared}
@@ -156,17 +134,11 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
       <HiddenList groups={allGroups} budgetId={data.budgetId} />
       {empty && <EmptyCategories reason={empty} />}
       <div className="legend">
-        {now ? (
-          <>
-            <span>{swatch({ background: 'var(--now-bg)' })}{RUNWAY_TEXT.moneyThere}</span>
-            <span>{swatch({ background: 'repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)' })}{RUNWAY_TEXT.notFunded}</span>
-            <span>{swatch({ outline: '2px solid var(--ink)', outlineOffset: -2 })}{RUNWAY_TEXT.billFalls}</span>
-            <span>{swatch({ outline: '2px solid var(--over)', outlineOffset: -2 })}{RUNWAY_TEXT.billNotCovered}</span>
-            <span>{swatch({ width: 3, background: 'var(--over)' })}{RUNWAY_TEXT.fundedLine}, {dayText(runway.fundedUntil)}</span>
-          </>
-        ) : (
-          <span>{swatch({ background: 'var(--plan-bg)' })}{RUNWAY_TEXT.planNote}</span>
-        )}
+        <span>{swatch({ background: 'var(--now-bg)' })}{RUNWAY_TEXT.moneyThere}</span>
+        <span>{swatch({ background: 'repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)' })}{RUNWAY_TEXT.notFunded}</span>
+        <span>{swatch({ outline: '2px solid var(--ink)', outlineOffset: -2 })}{RUNWAY_TEXT.billFalls}</span>
+        <span>{swatch({ outline: '2px solid var(--over)', outlineOffset: -2 })}{RUNWAY_TEXT.billNotCovered}</span>
+        <span>{swatch({ width: 3, background: 'var(--over)' })}{RUNWAY_TEXT.fundedLine}, {dayText(runway.fundedUntil)}</span>
       </div>
     </section>
   );

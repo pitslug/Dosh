@@ -58,6 +58,18 @@ public static partial class Backups
     /// </summary>
     public static bool CopiesNow(bool asked, DateTimeOffset? last, DateTimeOffset now) => asked || IsDue(last, now);
 
+    /// <summary>
+    /// Whether the folder set has had no copy yet (docs/SPEC.md 4.34): the last successful copy went to another folder. The
+    /// start then asks for a copy, as choosing the folder did, so a folder chosen and then quit before its copy runs is not
+    /// left to the 24-hour rule. A file that names no last folder (written before it was kept) reads as the folder set:
+    /// copies were going there, and an extra copy at every start would be wrong. Folders are compared as Windows does,
+    /// case ignored and a trailing separator ignored.
+    /// </summary>
+    public static bool FolderHasNoCopyYet(string? folder, string? lastFolder) =>
+        folder is not null && lastFolder is not null
+        && !string.Equals(Path.TrimEndingDirectorySeparator(folder), Path.TrimEndingDirectorySeparator(lastFolder),
+            StringComparison.OrdinalIgnoreCase);
+
     /// <summary>How often a failing daily copy is announced.</summary>
     public static readonly TimeSpan FailureNoticeInterval = TimeSpan.FromHours(24);
 

@@ -15,6 +15,10 @@
      &refused=items | money | name | hidden  Categories showing a refusal (see refusedState below)
      &ask=add | move | refused               Categories asking for a name for what is there (see askState below)
      &payee=<payee id>                       Payees with that payee chosen (p1 to p8)
+     &menu=<category or group id>            Categories with that row's menu open (under its ⋯)
+     &kids                                   Categories with a second category holding line items (Later: Kids), to drag
+                                             a line item from one category to another
+     &dragrefused                            the next drop answers 409 order_changed
    Every refusal's words are the invented server's; the client does not judge them first. Invented data only. */
 (() => {
   const W = { open: null, wide: false, back: null };
@@ -36,7 +40,23 @@
      mergeAsk: the merge's question in the row, { id, into, preview } (the invented server's counts). gconfirm: the empty group whose
      Delete is asking. */
   const C = { rename: null, draft: '', confirm: null, addingTo: null, err: null, adds: {}, found: null, move: null, ask: null, hide: null,
-    merge: null, mergeAsk: null, gconfirm: null };
+    merge: null, mergeAsk: null, gconfirm: null, menu: null, busy: false, refuseNext: false };
+  /* The row menu and drag to reorder (owner, 21 December 2026). A row shows its grip, its name (a press renames it), ↑, ↓ and
+     ⋯ (a hidden row also Show); everything else is in the row menu, opened by ⋯, a right-click on the row, or the Menu key or
+     Shift+F10 on any of its controls. menu: { id, kind: 'cat' | 'grp', x, y, at } (x null: under ⋯). busy: an order is on its
+     way (SPEC 4.32): every ↑, ↓ and grip is aria-disabled until the categories are read again. refuseNext: the next drop
+     answers 409 order_changed (the mock-up's &dragrefused). */
+  const MENU = id => `[data-w="menu"][data-id="${id}"]`;
+  const GRIPSEL = id => `.grip[data-id="${id}"]`;
+  /* After a choice, the focus goes where the row's control for it still is: Show on a hidden row, otherwise ⋯. */
+  const rowFocus = id => { const it = find(id); return it && it.hidden ? `[data-w="cat-hide"][data-id="${id}"]` : MENU(id); };
+  const GRIP = '<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></g></svg>';
+  /* The grip is mouse and touch only (owner, 21 December 2026): no control at all, so it never takes the focus and screen
+     readers skip it; the keyboard's way is ↑, ↓ and Move to… in the row menu. */
+  const gripHtml = (id, kind) => `<span class="grip" role="presentation" aria-hidden="true" data-drag="${kind}" data-id="${id}"${C.busy ? ' aria-disabled="true"' : ''}>${GRIP}</span>`;
+  const arrowsHtml = (w, it, i, n, label) => `<button type="button" class="btn ghost sm" aria-label="Move ${label} up" data-w="${w}-up" data-id="${it.id}" ${i === 0 || C.busy ? 'aria-disabled="true"' : ''}>↑</button>
+         <button type="button" class="btn ghost sm" aria-label="Move ${label} down" data-w="${w}-down" data-id="${it.id}" ${i === n - 1 || C.busy ? 'aria-disabled="true"' : ''}>↓</button>`;
+  const moreHtml = (id, name, kind) => `<button type="button" class="btn ghost sm more" aria-label="More for ${esc(name)}" title="More" aria-haspopup="menu" aria-expanded="${C.menu?.id === id}" data-w="menu" data-kind="${kind}" data-id="${id}">⋯</button>`;
   const groupOf = id => GROUPS.find(g => g.items.some(c => c.id === id || (c.children || []).some(k => k.id === id)));
   const parentOf = id => { for (const g of GROUPS) for (const c of g.items) if ((c.children || []).some(k => k.id === id)) return c; return null; };
   function place(id) {
@@ -53,22 +73,17 @@
   }
   function catLine(it, list, i, child) {
     const payment = it.kind === 'system';
-    const name = C.rename === it.id ? nameBox(it, `New name for ${it.name}`) : `<span class="mname">${esc(it.name)}</span>`;
+    const name = C.rename === it.id ? nameBox(it, `New name for ${it.name}`)
+      : `<button type="button" class="mname" data-w="rename" data-id="${it.id}" aria-label="Rename ${esc(it.name)}" title="Rename">${esc(it.name)}</button>`;
     const acts = C.confirm === it.id
       ? `<span role="alert">Delete ${esc(it.name)}?</span><button type="button" class="btn sm" data-w="cat-delete" data-id="${it.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="cat-keep" data-id="${it.id}">Cancel</button>`
       : C.mergeAsk && C.mergeAsk.id === it.id
       ? `<span role="alert">${mergeWords(it, find(C.mergeAsk.into), C.mergeAsk.preview)}</span><button type="button" class="btn sm" data-w="cat-merge" data-id="${it.id}">Yes, merge</button><button type="button" class="btn ghost sm" data-w="cat-mergekeep" data-id="${it.id}">Cancel</button>`
       : C.hide && C.hide.id === it.id
       ? `<span role="alert">${C.hide.cents ? `${esc(it.name)} holds ${fmt(C.hide.cents)}.` : `${esc(it.name)} holds nothing this month.`}${C.hide.later ? ` Later months' ${fmt(C.hide.later)} goes back to Unallocated too.` : ''}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return to Unallocated, then hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
-      : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-w="cat-up" data-id="${it.id}" ${i === 0 ? 'aria-disabled="true"' : ''}>↑</button>
-         <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} down" data-w="cat-down" data-id="${it.id}" ${i === list.length - 1 ? 'aria-disabled="true"' : ''}>↓</button>
-         <button type="button" class="btn ghost sm" aria-label="Rename ${esc(it.name)}" data-w="rename" data-id="${it.id}">Rename</button>
-         <button type="button" class="btn ghost sm" aria-label="${it.hidden ? 'Show' : 'Hide'} ${esc(it.name)}" data-w="cat-hide" data-id="${it.id}">${it.hidden ? 'Show' : 'Hide'}</button>
-         ${!child && !payment ? `<button type="button" class="btn ghost sm" aria-label="Add a line item to ${esc(it.name)}" data-w="cat-additem" data-id="${it.id}">+ Line item</button>` : ''}
-         <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} to another group or category" aria-haspopup="dialog" aria-expanded="${C.move?.id === it.id}" data-w="moveto" data-id="${it.id}">Move to…</button>
-         ${!payment && !(it.children && it.children.length) ? `<button type="button" class="btn ghost sm" aria-label="Merge ${esc(it.name)} into another category" aria-haspopup="dialog" aria-expanded="${C.merge?.id === it.id}" data-w="mergeinto" data-id="${it.id}">Merge into…</button>` : ''}
-         <button type="button" class="btn ghost sm" aria-label="Delete ${esc(it.name)}" data-w="cat-ask" data-id="${it.id}">Delete</button>`;
-    return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}${C.found === it.id ? ' found' : ''}" id="cw-row-${it.id}" tabindex="-1">${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span>${C.ask && C.ask.at === it.id ? askLine() : errHtml(it.id)}</li>`;
+      : `${it.hidden ? `<button type="button" class="btn ghost sm" aria-label="Show ${esc(it.name)}" data-w="cat-hide" data-id="${it.id}">Show</button>` : ''}
+         ${arrowsHtml('cat', it, i, list.length, esc(it.name))}${moreHtml(it.id, it.name, 'cat')}`;
+    return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}${C.found === it.id ? ' found' : ''}" id="cw-row-${it.id}" data-row="${it.id}" data-kind="cat" tabindex="-1">${gripHtml(it.id, child ? 'item' : 'cat')}${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span>${C.ask && C.ask.at === it.id ? askLine() : errHtml(it.id)}</li>`;
   }
   /* Name what is there (owner, 2 December 2026): the server refused a line item under a category with history, with the
      code category_has_history, so the window asks for a name for a line item to hold it, in the refusal's place, and sends
@@ -85,24 +100,67 @@
   }
   function catBody() {
     const groups = GROUPS.map((g, gi) => `<div class="mgroup" role="group" aria-label="Group ${esc(g.name)}" id="cw-grp-${g.id}">
-      <div class="mrow head">${C.rename === g.id ? nameBox(g, `New name for ${g.name}`) : `<span class="mname">${esc(g.name)}</span>`}
-        <span class="acts"><button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} up" data-w="grp-up" data-id="${g.id}" ${gi === 0 ? 'aria-disabled="true"' : ''}>↑</button>
-          <button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} down" data-w="grp-down" data-id="${g.id}" ${gi === GROUPS.length - 1 ? 'aria-disabled="true"' : ''}>↓</button>
-          <button type="button" class="btn ghost sm" aria-label="Rename group ${esc(g.name)}" data-w="rename" data-id="${g.id}">Rename</button>${groupDeleteHtml(g)}</span>${errHtml(g.id)}</div>
-      <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
+      <div class="mrow head" data-row="${g.id}" data-kind="grp">${gripHtml(g.id, 'grp')}${C.rename === g.id ? nameBox(g, `New name for ${g.name}`)
+        : `<button type="button" class="mname" data-w="rename" data-id="${g.id}" aria-label="Rename group ${esc(g.name)}" title="Rename">${esc(g.name)}</button>`}
+        <span class="acts">${C.gconfirm === g.id ? groupDeleteHtml(g) : `${arrowsHtml('grp', g, gi, GROUPS.length, `group ${esc(g.name)}`)}${moreHtml(g.id, `group ${g.name}`, 'grp')}`}</span>${errHtml(g.id)}</div>
+      <ul>${g.items.map((c, ci) => `<li class="mcat" data-id="${c.id}"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
         ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
-      ${addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
-    return `<p class="note">Money goes to a category, or to its line items if it has any.${infoTip('hiding', 'About hiding categories', ['Hidden categories leave the budget page and its totals.', 'Show brings one back, as does Hidden under the budget table.'])}</p>
+      ${g.system ? '' : addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
+    return `<p class="note">Money goes to a category, or to its line items if it has any.${infoTip('hiding', 'About hiding categories', ['Hidden categories leave the budget page and its totals.', 'Show brings one back, as does Hidden under the budget table.'])}${infoTip('order', 'About the order', ['Drag a row by its grip, or use ↑ and ↓.', 'A drop in another group puts it last there.', 'To make a category a line item, or a line item a category, use Move to… in ⋯.'])}</p>
       ${groups}${addLine('grp-add', 'New group, such as Bills or Living', 'grp-add')}`;
   }
 
   /* Delete on a group (owner, 4 December 2026): offered only while it holds no category at all, hidden ones included, and never
      on the card and loan payment group; it asks first, as a category's Delete does. */
   function groupDeleteHtml(g) {
-    if (g.items.length || g.system) return '';
-    return C.gconfirm === g.id
-      ? `<span role="alert">Delete ${esc(g.name)}?</span><button type="button" class="btn sm" data-w="grp-delete" data-id="${g.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="grp-keep" data-id="${g.id}">Cancel</button>`
-      : `<button type="button" class="btn ghost sm" aria-label="Delete group ${esc(g.name)}" data-w="grp-ask" data-id="${g.id}">Delete</button>`;
+    return `<span role="alert">Delete ${esc(g.name)}?</span><button type="button" class="btn sm" data-w="grp-delete" data-id="${g.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="grp-keep" data-id="${g.id}">Cancel</button>`;
+  }
+  const groupMayDelete = g => !g.items.length && !g.system;
+
+  /* ---------- The row menu: the budget page's and the register's .ctx, in look and keys ----------
+     Up and Down move round it, Home and End go to either end, Enter or Space chooses, a choice's letter chooses it, Escape or
+     Tab closes it with the focus back on ⋯. A click elsewhere or a scroll closes it. Delete… asks in the row, as before. */
+  function menuItems(m) {
+    if (m.kind === 'grp') {
+      const g = GROUPS.find(x => x.id === m.id);
+      return [{ w: 'rename', label: 'Rename', key: 'R' }, ...(groupMayDelete(g) ? [{ sep: true }, { w: 'grp-ask', label: 'Delete…', key: 'D', danger: true }] : [])];
+    }
+    const it = find(m.id), payment = it.kind === 'system', child = !!parentOf(m.id);
+    return [
+      { w: 'rename', label: 'Rename', key: 'R' },
+      ...(!child && !payment && !groupOf(m.id).system ? [{ w: 'cat-additem', label: 'Add a line item', key: 'L' }] : []),
+      { w: 'cat-hide', label: it.hidden ? 'Show' : 'Hide', key: it.hidden ? 'S' : 'H' },
+      { w: 'moveto', label: 'Move to…', key: 'M' },
+      ...(!payment && !(it.children && it.children.length) ? [{ w: 'mergeinto', label: 'Merge into…', key: 'I' }] : []),
+      { sep: true },
+      { w: 'cat-ask', label: 'Delete…', key: 'D', danger: true },
+    ];
+  }
+  function menuHtml() {
+    if (!C.menu) return '';
+    const g = C.menu.kind === 'grp' && GROUPS.find(x => x.id === C.menu.id), name = g ? `group ${g.name}` : find(C.menu.id).name;
+    return `<div class="ctx" id="cw-menu" role="menu" aria-label="Actions for ${esc(name)}" style="visibility:hidden">${menuItems(C.menu).map(x => x.sep ? '<div class="ctxsep" role="separator"></div>'
+      : `<button type="button" role="menuitem" tabindex="-1" data-cm="${x.w}" aria-keyshortcuts="${x.key}"${x.danger ? ' class="danger"' : ''}><span>${x.label}</span><span class="ctxkey" aria-hidden="true">${x.key}</span></button>`).join('')}</div>`;
+  }
+  /* At the pointer for a right-click; under ⋯, its right edges lined up, from ⋯ or the keyboard. */
+  function placeMenu(m) {
+    const box = $('#cw-menu', m); if (!box) return;
+    const w = box.offsetWidth, h = box.offsetHeight;
+    let x = C.menu.x, y = C.menu.y;
+    if (x == null) { const b = $(MENU(C.menu.id), m); if (!b) { C.menu = null; box.remove(); return; } const r = b.getBoundingClientRect(); x = r.right - w; y = r.bottom + 4; if (y + h > innerHeight - 8) y = r.top - 4 - h; }
+    else if (y + h > innerHeight - 8) y -= h;
+    box.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+    box.style.top = Math.max(8, y) + 'px';
+    box.style.visibility = '';
+  }
+  let menuByKey = 0;
+  function openMenu(id, kind, x, y) {
+    C.move = null; C.merge = null; C.menu = { id, kind, x: x ?? null, y: y ?? null, at: Date.now() };
+    return '#cw-menu [role="menuitem"]';
+  }
+  function menuGo(w) {
+    const id = C.menu.id; C.menu = null;
+    act({ dataset: { w, id } });
   }
 
   /* Merge into… (owner, 4 December 2026): every category that takes money (a category with no line items, or a line item) by its
@@ -130,7 +188,7 @@
   }
   function placeMergeTo(m) {
     const box = $('.mergeto', m); if (!box) return;
-    const b = $(`[data-w="mergeinto"][data-id="${C.merge.id}"]`, m); if (!b) { C.merge = null; box.remove(); return; }
+    const b = $(MENU(C.merge.id), m); if (!b) { C.merge = null; box.remove(); return; }
     const r = b.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
     box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
     box.style.top = (r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + 'px';
@@ -163,7 +221,7 @@
     const it = find(C.merge.id), x = mergeChoices(it.id)[i]; if (!x) return '#mg-q';
     C.merge = null;
     const p = mergePreview(it, x.c);
-    if (p.refused) { C.err = { at: it.id, text: p.refused }; return `[data-w="mergeinto"][data-id="${it.id}"]`; }
+    if (p.refused) { C.err = { at: it.id, text: p.refused }; return MENU(it.id); }
     C.err = null; C.mergeAsk = { id: it.id, into: x.c.id, preview: p };
     return `[data-w="cat-merge"][data-id="${it.id}"]`;
   }
@@ -176,12 +234,16 @@
     return `#cw-row-${into.id}`;
   }
 
-  /* Move to: every group, then each of its categories as "Group: Category", in the budget's order. The category itself and
-     its own line items are left out; the place it is in now is shown, marked "here now", and cannot be chosen. Nothing
-     else is left out, because what may hold line items is the server's to say. */
+  /* Payment groups keep only payment categories (owner, 21 December 2026; the server's payment_group_payments_only and
+     payment_category_stays): an ordinary category never enters the payment group, and a payment category never leaves it.
+     Judged only on a change of group, so the group it is in now is always open to it. */
+  const mayEnter = (it, g) => (it.kind === 'system' ? !!g.system : !g.system);
+  /* Move to: every group it may enter, then each of its categories as "Group: Category", in the budget's order. The category
+     itself and its own line items are left out; the place it is in now is shown, marked "here now", and cannot be chosen.
+     Nothing else is left out, because what may hold line items is the server's to say. */
   function moveChoices(id) {
     const it = find(id), g0 = groupOf(id), p0 = parentOf(id), out = [];
-    for (const g of GROUPS) {
+    for (const g of GROUPS.filter(g => g === g0 || mayEnter(it, g))) {
       out.push({ kind: 'group', g, label: g.name, here: g === g0 && !p0 });
       for (const c of g.items) if (c.id !== id && !(it.children || []).includes(c)) out.push({ kind: 'cat', g, c, label: `${g.name}: ${c.name}`, here: c === p0 });
     }
@@ -200,7 +262,7 @@
   }
   function placeMoveTo(m) {
     const box = $('.moveto:not(.mergeto)', m); if (!box) return;
-    const b = $(`[data-w="moveto"][data-id="${C.move.id}"]`, m); if (!b) { C.move = null; box.remove(); return; }
+    const b = $(MENU(C.move.id), m); if (!b) { C.move = null; box.remove(); return; }
     const r = b.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
     box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
     box.style.top = (r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + 'px';
@@ -211,6 +273,7 @@
      CategoryRules.RequireCanHoldItemsAsync). */
   const hasMoney = c => !!(c.allocated || c.spent || c.available);
   function moveRefusal(it, x) {
+    if (x.g !== groupOf(it.id) && !mayEnter(it, x.g)) return it.kind === 'system' ? 'Card and loan payments stay in their own group.' : 'Only card and loan payments go in that group.';
     if (x.kind !== 'cat') return '';
     const d = x.c;
     if (it.kind === 'system') return `${it.name} is a payment category, so it cannot be a line item.`;
@@ -230,7 +293,7 @@
     if (why && x.kind === 'cat' && hasHistory(x.c) && it.kind !== 'system' && !(it.children && it.children.length)) {
       C.err = null; C.ask = { at: id, parent: x.c, draft: '', item: it }; return '#cw-hold';
     }
-    if (why) { C.err = { at: id, text: why }; return `[data-w="moveto"][data-id="${id}"]`; }
+    if (why) { C.err = { at: id, text: why }; return MENU(id); }
     C.err = null;
     const from = place(id), oldParent = parentOf(id);
     from.list.splice(from.i, 1);
@@ -239,7 +302,7 @@
     C.found = id;
     toast(x.kind === 'group' ? `${it.name} is now a category in ${x.g.name}` : `${it.name} is now a line item under ${x.label}`);
     pageRefresh();
-    return `[data-w="moveto"][data-id="${id}"]`;
+    return MENU(id);
   }
 
   /* One name, one category or line item, wherever it sits, case ignored (groups are not counted). */
@@ -296,20 +359,20 @@
       toast(`${arriving} added to ${parent.name}`);
     }
     C.ask = null; C.err = null; pageRefresh();
-    return a.item ? `[data-w="moveto"][data-id="${a.item.id}"]` : `[data-w="cat-additem"][data-id="${parent.id}"]`;
+    return a.item ? MENU(a.item.id) : MENU(parent.id);
   }
   /* Escape or Cancel: the add box comes back with what was typed, or the focus goes back to the row's Move to. */
   function cancelAsk() {
     const a = C.ask; C.ask = null; C.err = null;
-    return a.item ? `[data-w="moveto"][data-id="${a.item.id}"]` : `[data-cw-add="${a.at}"]`;
+    return a.item ? MENU(a.item.id) : `[data-cw-add="${a.at}"]`;
   }
   function catAct(what, id) {
     C.err = null; C.found = null;
     if (what === 'grp-up' || what === 'grp-down' || what === 'cat-up' || what === 'cat-down') {
       const p = what.startsWith('grp') ? { list: GROUPS, i: GROUPS.findIndex(g => g.id === id) } : place(id), j = p.i + (what.endsWith('up') ? -1 : 1);
       /* An end is aria-disabled, never disabled, so the focus stays on the button; the app also holds every up and down while an order is on its way (SPEC 4.32). */
-      if (j < 0 || j >= p.list.length) return;
-      [p.list[p.i], p.list[j]] = [p.list[j], p.list[p.i]]; toast(`${p.list[j].name} moved`); pageRefresh();
+      if (j < 0 || j >= p.list.length || C.busy) return;
+      [p.list[p.i], p.list[j]] = [p.list[j], p.list[p.i]]; toast(`${p.list[j].name} moved`); orderSent(); pageRefresh();
     } else if (what === 'cat-hide' || what === 'cat-return') {
       const it = find(id);
       if (!it.hidden && it.kind === 'system') { C.err = { at: id, text: `${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.` }; return; }
@@ -346,6 +409,117 @@
     }
   }
 
+  /* An order write is on its way (SPEC 4.32): every ↑, ↓ and grip waits until the categories are read again. */
+  function orderSent() {
+    C.busy = true;
+    setTimeout(() => { C.busy = false; if (W.open === 'categories' && !D) draw(); }, 700);
+  }
+
+  /* ---------- Drag to reorder (owner, 21 December 2026) ----------
+     A row is dragged by its grip, shown on hover (always where there is no hover). It keeps its level: a group
+     among groups, a category among the categories of any group, a line item among the line items of any category that has
+     some. Within its own list it can go anywhere, and the drop is ONE order write (PUT /category-groups/order or
+     /categories/order, with from). Into another list it is the existing move (PATCH /categories/{id} with groupId, or
+     parentId), which puts it last there (4.9), so the line snaps to that list's end and says so. Making a category a line item,
+     or the other way, stays with Move to… in the row menu. While dragging, nothing on the page moves: the row is dimmed where it
+     is and a line shows where it will land. Escape puts it back.
+     Mouse and touch only (owner, 21 December 2026): press the grip and move (4 px starts it). The list scrolls near the window's
+     top and bottom edges. The keyboard keeps ↑, ↓ and Move to…; the grip is no keyboard stop. */
+  let D = null;
+  const levelOf = (kind, id) => kind === 'grp' ? 'grp' : parentOf(id) ? 'item' : 'cat';
+  function dragName(d) { return d.level === 'grp' ? `Group ${GROUPS.find(g => g.id === d.id).name}` : find(d.id).name; }
+  /* Every place the row could land, worked out from the rows as drawn now (so after any scroll). */
+  function dragSpots(d) {
+    const win = $('#win'), out = [], rect = el => el.getBoundingClientRect();
+    if (d.level === 'grp') {
+      const els = GROUPS.map(g => $('#cw-grp-' + g.id, win)), i = GROUPS.findIndex(g => g.id === d.id);
+      for (let k = 0; k <= GROUPS.length; k++) {
+        const r = rect(els[Math.min(k, els.length - 1)]);
+        out.push({ key: 'groups', k, mine: true, y: k < els.length ? r.top - 6 : r.bottom + 6, x1: r.left, x2: r.right, here: k === i || k === i + 1, label: k === 0 ? 'First' : `After ${GROUPS[k - 1].name}` });
+      }
+      return out;
+    }
+    const own = d.level === 'cat' ? groupOf(d.id) : parentOf(d.id);
+    const dragged = find(d.id), home = groupOf(d.id), open = GROUPS.filter(g => g === home || mayEnter(dragged, g));
+    const lists = d.level === 'cat'
+      ? open.map(g => ({ owner: g, key: 'g:' + g.id, items: g.items, els: [...win.querySelectorAll(`#cw-grp-${g.id} > ul > li.mcat`)], box: $('#cw-grp-' + g.id, win), head: $(`#cw-grp-${g.id} > .mrow.head`, win), where: `in ${g.name}`, inset: 0 }))
+      : open.flatMap(g => g.items.filter(c => c.children && c.children.length).map(c => ({ owner: c, key: 'p:' + c.id, items: c.children, els: [...win.querySelectorAll(`li.mcat[data-id="${c.id}"] > ul > li.mrow.child`)], box: $(`li.mcat[data-id="${c.id}"]`, win), head: $('#cw-row-' + c.id, win), where: `under ${c.name}`, inset: 24 })));
+    for (const L of lists) {
+      const mine = L.owner === own, i = L.items.findIndex(x => x.id === d.id), n = L.els.length;
+      const span = rect(n ? L.els[0] : L.head), end = n ? rect(L.els[n - 1]).bottom : rect(L.head).bottom;
+      for (const k of mine ? [...Array(n + 1).keys()] : [n]) {
+        out.push({ key: L.key, owner: L.owner, box: L.box, mine, k, y: k < n ? rect(L.els[k]).top : end, x1: span.left + L.inset, x2: span.right, here: mine && (k === i || k === i + 1),
+          label: !mine ? `Last ${L.where}` : k === 0 ? `First ${L.where}` : `After ${L.items[k - 1].name}` });
+      }
+    }
+    return out;
+  }
+  /* The pointer chooses: over a list's box, its nearest place (another list has only its end); elsewhere the nearest of all. */
+  function spotAt(spots, x, y) {
+    const near = list => list.reduce((b, s) => !b || Math.abs(s.y - y) < Math.abs(b.y - y) ? s : b, null);
+    const over = spots.find(s => s.box && (r => y >= r.top && y <= r.bottom)(s.box.getBoundingClientRect()));
+    return near(over ? spots.filter(s => s.key === over.key) : spots);
+  }
+  function liveSay(text) {
+    let el = $('#cw-live');
+    if (!el) { el = document.createElement('div'); el.id = 'cw-live'; el.className = 'sr-only'; el.setAttribute('aria-live', 'assertive'); document.body.appendChild(el); }
+    el.textContent = ''; setTimeout(() => { el.textContent = text; }, 30);
+  }
+  function showSpot(s) {
+    const line = D.line;
+    if (!s || s.here) { line.hidden = true; return; }
+    line.hidden = false;
+    line.style.left = s.x1 + 'px'; line.style.top = (s.y - 1) + 'px'; line.style.width = Math.max(40, s.x2 - s.x1) + 'px';
+    const words = s.mine ? '' : s.label;
+    line.querySelector('span').textContent = words; line.querySelector('span').hidden = !words;
+  }
+  function beginDrag(d) {
+    D = d; d.started = true;
+    document.body.classList.add('cw-dragging');
+    $('#cw-row-' + d.id)?.classList.add('dragsrc'); $('#cw-grp-' + d.id)?.classList.add('dragsrc');
+    $(GRIPSEL(d.id))?.classList.add('held');
+    const veil = $('#win .winveil');
+    d.line = Object.assign(document.createElement('div'), { className: 'cw-dropline', hidden: true, innerHTML: '<span></span>' });
+    d.line.setAttribute('aria-hidden', 'true'); veil.appendChild(d.line);
+    d.ghost = Object.assign(document.createElement('div'), { className: 'cw-dragghost', textContent: dragName(d) });
+    d.ghost.setAttribute('aria-hidden', 'true'); veil.appendChild(d.ghost);
+    d.scroller = setInterval(() => { const b = $('#win .winbody'), r = b.getBoundingClientRect(); const v = d.py < r.top + 40 ? -12 : d.py > r.bottom - 40 ? 12 : 0; if (v) { b.scrollTop += v; pointerMove(d.px, d.py); } }, 30);
+  }
+  function pointerMove(x, y) {
+    const d = D; d.px = x; d.py = y;
+    d.ghost.style.left = (x + 14) + 'px'; d.ghost.style.top = (y + 10) + 'px';
+    d.spot = spotAt(dragSpots(d), x, y); showSpot(d.spot);
+  }
+  function endDrag() {
+    const d = D; if (!d) return null; D = null;
+    clearInterval(d.scroller); d.line?.remove(); d.ghost?.remove();
+    document.body.classList.remove('cw-dragging');
+    for (const el of document.querySelectorAll('#win .dragsrc')) el.classList.remove('dragsrc');
+    $(GRIPSEL(d.id))?.classList.remove('held');
+    return d;
+  }
+  function cancelDrag() { const d = endDrag(); if (d && d.started) liveSay(`${dragName(d)} put back.`); if (d) draw(); }
+  /* The drop: one write. The invented server answers 409 order_changed when the list changed meanwhile (&dragrefused). */
+  function dropDrag() {
+    const d = endDrag(), s = d.spot, name = dragName(d);
+    if (!s || s.here) { liveSay(`${name} put back.`); return draw(); }
+    if (C.refuseNext) { C.refuseNext = false; C.err = { at: d.id, text: 'Something changed while this order was saving. Try again.' }; return draw(); }
+    C.err = null; C.found = null;
+    if (d.level === 'grp') {
+      const i = GROUPS.findIndex(g => g.id === d.id), [g] = GROUPS.splice(i, 1);
+      GROUPS.splice(s.k > i ? s.k - 1 : s.k, 0, g); toast(`${g.name} moved`);
+    } else {
+      const from = place(d.id), oldParent = parentOf(d.id), [it] = from.list.splice(from.i, 1);
+      if (s.mine) { from.list.splice(s.k > from.i ? s.k - 1 : s.k, 0, it); toast(`${it.name} moved`); }
+      else {
+        if (oldParent && !oldParent.children.length) delete oldParent.children;
+        (d.level === 'cat' ? s.owner.items : s.owner.children).push(it);
+        C.found = it.id; toast(`${it.name} moved to ${s.owner.name}`);
+      }
+    }
+    orderSent(); pageRefresh(); draw();
+    (d.level === 'grp' ? $('#cw-grp-' + d.id) : $('#cw-row-' + d.id))?.scrollIntoView({ block: 'nearest' });
+  }
   /* ================= Income ================= */
   /* edit: the index of the pay open for editing, or 'new' for the add form (which keeps its Add pay button: a new pay
      needs all of its fields before it exists). err: { field, text }. */
@@ -564,7 +738,7 @@
         <button type="button" class="winx" data-w="close" aria-label="Close ${t}" title="Close (Esc)">${XICON}</button></header>
       <div class="winbody${W.open === 'payees' ? ' split' : ''}">${body}</div>
       <footer class="winfoot"><p class="note">Every change is saved as you make it.</p><button type="button" class="btn blue" data-w="close">Done</button></footer>
-      ${W.open === 'categories' ? moveToHtml() + mergeToHtml() : ''}</div></div>`;
+      ${W.open === 'categories' ? moveToHtml() + mergeToHtml() + menuHtml() : ''}</div></div>`;
   }
   /* What has the focus, as a selector that finds the same control after a redraw. */
   function focusKey(el) {
@@ -584,6 +758,7 @@
     ['.winbody', '#py-listwrap', '#py-panel'].forEach((q, i) => { const e = $(q, m); if (e) e.scrollTop = scrolls[i]; });
     placeMoveTo(m);
     if (C.merge) placeMergeTo(m);
+    if (C.menu) placeMenu(m);
     const auto = $('[data-autofocus]', m);
     const el = (keep && $(keep, m)) || auto;
     if (el) {
@@ -595,7 +770,7 @@
   function openWin(name, opts = {}) {
     if (viewOnly()) return;   /* Accounts, Categories, Income and Payees change the budget: not there for a person who only views */
     W.open = name; W.back = opts.back || document.activeElement;
-    if (name === 'categories') { Object.assign(C, { rename: null, confirm: null, addingTo: null, err: null, move: null, ask: null, hide: null, merge: null, mergeAsk: null, gconfirm: null, found: opts.at || null }); }
+    if (name === 'categories') { Object.assign(C, { menu: null, rename: null, confirm: null, addingTo: null, err: null, move: null, ask: null, hide: null, merge: null, mergeAsk: null, gconfirm: null, found: opts.at || null }); }
     draw(opts.at ? `#cw-row-${opts.at}` : '#win-title');
     if (opts.at) { const r = $(`#cw-row-${opts.at}`); if (r) r.scrollIntoView({ block: 'center' }); }
   }
@@ -607,7 +782,8 @@
   }
   function closeWin() {
     if (W.open === 'categories' && C.rename) saveRename();
-    W.open = null; draw();
+    if (D) endDrag();
+    C.menu = null; W.open = null; draw();
     /* Back where it was opened from (a selector when the page behind may have been redrawn meanwhile); failing that, home. */
     const back = typeof W.back === 'string' ? $(W.back) : W.back;
     if (back && back.isConnected) back.focus(); else focusHome();
@@ -626,24 +802,25 @@
       case 'ac-edit': t.focus(); openAcctForm(id, t); return;
       case 'ac-add': t.focus(); openAcctAdd(t); return;
       /* categories */
+      case 'menu': focus = openMenu(id, d.kind); break;
       case 'rename': if (C.rename) saveRename(); C.rename = id; C.draft = (GROUPS.find(g => g.id === id) || find(id)).name; C.err = null; C.confirm = null; draw.select = true; focus = '#cw-rename'; break;
       case 'cat-ask': C.confirm = id; C.err = null; focus = `[data-w="cat-keep"][data-id="${id}"]`; break;
-      case 'cat-keep': C.confirm = null; focus = `[data-w="cat-ask"][data-id="${id}"]`; break;
+      case 'cat-keep': C.confirm = null; focus = MENU(id); break;
       case 'cat-additem': C.addingTo = id; C.err = null; focus = `[data-cw-add="additem:${id}"]`; break;
-      case 'additem-cancel': { const was = C.addingTo; C.addingTo = null; C.err = null; focus = `[data-w="cat-additem"][data-id="${was}"]`; break; }
+      case 'additem-cancel': { const was = C.addingTo; C.addingTo = null; C.err = null; focus = MENU(was); break; }
       case 'ask-cancel': focus = cancelAsk(); break;
-      case 'moveto': C.move = C.move?.id === id ? null : { id, q: '', active: 0 }; if (C.move) C.move.active = firstFree(); C.err = null; focus = C.move ? '#mt-q' : `[data-w="moveto"][data-id="${id}"]`; break;
-      case 'cat-hidekeep': C.hide = null; focus = `[data-w="cat-hide"][data-id="${id}"]`; break;
-      case 'mergeinto': C.merge = C.merge?.id === id ? null : { id, q: '', active: 0 }; C.move = null; C.mergeAsk = null; C.err = null; focus = C.merge ? '#mg-q' : `[data-w="mergeinto"][data-id="${id}"]`; break;
-      case 'cat-mergekeep': C.mergeAsk = null; focus = `[data-w="mergeinto"][data-id="${id}"]`; break;
+      case 'moveto': C.move = C.move?.id === id ? null : { id, q: '', active: 0 }; if (C.move) C.move.active = firstFree(); C.err = null; focus = C.move ? '#mt-q' : MENU(id); break;
+      case 'cat-hidekeep': C.hide = null; focus = rowFocus(id); break;
+      case 'mergeinto': C.merge = C.merge?.id === id ? null : { id, q: '', active: 0 }; C.move = null; C.mergeAsk = null; C.err = null; focus = C.merge ? '#mg-q' : MENU(id); break;
+      case 'cat-mergekeep': C.mergeAsk = null; focus = MENU(id); break;
       case 'cat-merge': focus = doMerge(id); break;
       case 'grp-ask': C.gconfirm = id; C.err = null; focus = `[data-w="grp-keep"][data-id="${id}"]`; break;
-      case 'grp-keep': C.gconfirm = null; focus = `[data-w="grp-ask"][data-id="${id}"]`; break;
+      case 'grp-keep': C.gconfirm = null; focus = MENU(id); break;
       case 'grp-delete': { const g = GROUPS.find(x => x.id === id); C.gconfirm = null; GROUPS.splice(GROUPS.indexOf(g), 1); toast(`${g.name} deleted`); pageRefresh(); focus = '#win-title'; break; }
       case 'grp-up': case 'grp-down': case 'cat-up': case 'cat-down': case 'cat-hide': case 'cat-return': case 'cat-delete':
         catAct(d.w, id); if (d.w === 'cat-delete' && !find(id)) focus = '#win-title';
         else if (d.w === 'cat-hide' && C.hide) focus = `[data-w="cat-return"][data-id="${id}"]`;
-        else if (d.w === 'cat-hide' || d.w === 'cat-return') focus = `[data-w="cat-hide"][data-id="${id}"]`;
+        else if (d.w === 'cat-hide' || d.w === 'cat-return') focus = rowFocus(id);
         break;
       /* income */
       case 'pay-new': P.edit = 'new'; P.draft = {}; P.err = null; P.confirm = null; focus = '#pf-name'; break;
@@ -680,6 +857,38 @@
     ['click', 'mousedown', 'focusin', 'contextmenu'].forEach(type => m.addEventListener(type, e => e.stopPropagation()));
     /* A click on the dimmed page does nothing, not even take the focus out of the window. */
     m.addEventListener('mousedown', e => { if (!e.target.closest('.win')) e.preventDefault(); });
+    /* Escape during a pointer drag puts the row back and leaves the window open. */
+    document.addEventListener('keydown', e => {
+      if (!D || !D.started) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.key === 'Escape') { const id = D.id; endDrag(); liveSay('Put back.'); draw(); }
+    }, true);
+    /* A right-click on a row opens its menu at the pointer; in a box, or just after the Menu key opened one, the browser's own. */
+    m.addEventListener('contextmenu', e => {
+      if (e.target.closest('#cw-menu') || Date.now() - menuByKey < 800) return e.preventDefault();
+      const r = e.target.closest('.mrow[data-row]');
+      if (!r || D || e.target.closest('input')) return;
+      e.preventDefault();
+      draw(openMenu(r.dataset.row, r.dataset.kind, e.clientX, e.clientY));
+    });
+    /* A grip pressed with the mouse or a finger: moving 4 px starts the drag. */
+    m.addEventListener('pointerdown', e => {
+      const g = e.target.closest('.grip'); if (!g || e.button !== 0 || D) return;
+      e.preventDefault();
+      if (C.busy || g.getAttribute('aria-disabled')) return;
+      if (C.menu || C.move || C.merge) { C.menu = C.move = C.merge = null; return draw(); }
+      try { g.setPointerCapture(e.pointerId); } catch (x) { /* a pointer the browser no longer tracks */ }
+      D = { id: g.dataset.id, level: levelOf(g.dataset.drag, g.dataset.id), sx: e.clientX, sy: e.clientY, started: false };
+    });
+    m.addEventListener('pointermove', e => {
+      if (!D) return;
+      if (!D.started) { if (Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return; beginDrag(D); }
+      pointerMove(e.clientX, e.clientY);
+    });
+    m.addEventListener('pointerup', e => { if (!D) return; if (D.started) dropDrag(); else D = null; });
+    m.addEventListener('pointercancel', () => { if (D) cancelDrag(); });
+    /* A scroll inside the window closes the row menu (not the scroll the redraw that opened it makes). */
+    m.addEventListener('scroll', () => { if (C.menu && Date.now() - C.menu.at > 300) { const id = C.menu.id; C.menu = null; draw(document.activeElement?.closest('#cw-menu') ? MENU(id) : undefined); } }, true);
     /* Should the focus be outside anyway, Escape still closes the window and no key reaches the page behind. */
     document.addEventListener('keydown', e => {
       if (!W.open || m.contains(e.target) || (e.target.closest && e.target.closest('#modal'))) return;
@@ -687,6 +896,15 @@
       if (e.key === 'Escape') closeWin(); else $('#win-title', m)?.focus();
     }, true);
     m.addEventListener('click', e => {
+      const cm = e.target.closest('[data-cm]'); if (cm) return menuGo(cm.dataset.cm);
+      if (C.menu && !e.target.closest('#cw-menu')) {
+        /* A click elsewhere closes the menu; on the same ⋯ it stays closed, with the focus there. */
+        const t = e.target.closest('[data-w]'), id = C.menu.id, same = t && t.dataset.w === 'menu' && t.dataset.id === id;
+        C.menu = null;
+        if (same) return draw(MENU(id));
+        if (!t) return draw();
+      }
+      if (e.target.closest('.grip')) return;   /* a grip only drags */
       const o = e.target.closest('[data-mt]'); if (o) { const f = doMove(Number(o.dataset.mt)); return draw(f); }
       const mo = e.target.closest('[data-mg]'); if (mo) { const f = doMergeChoice(Number(mo.dataset.mg)); return draw(f); }
       /* A click anywhere else in the window closes Move to or Merge into; a click outside the window does nothing at all. */
@@ -698,28 +916,43 @@
     m.addEventListener('keydown', e => {
       e.stopPropagation();
       const t = e.target;
+      if (t.closest('#cw-menu')) {
+        const items = [...m.querySelectorAll('#cw-menu [role=menuitem]')], at = items.indexOf(t), n = items.length;
+        e.preventDefault();
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[(at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+        else if (e.key === 'Home' || e.key === 'End') items[e.key === 'Home' ? 0 : n - 1].focus();
+        else if (e.key === 'Enter' || e.key === ' ') { if (!e.repeat) menuGo(t.dataset.cm); }
+        else if (e.key === 'Escape' || e.key === 'Tab') { const id = C.menu.id; C.menu = null; draw(MENU(id)); }
+        else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && !e.repeat) { const b = items.find(x => x.getAttribute('aria-keyshortcuts') === e.key.toUpperCase()); if (b) menuGo(b.dataset.cm); }
+        return;
+      }
+      /* The Menu key or Shift+F10 on any control of a row opens its menu under ⋯ (not in a box being typed in). */
+      if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && t.closest('.mrow[data-row]') && !t.closest('input')) {
+        e.preventDefault(); menuByKey = Date.now();
+        const r = t.closest('.mrow[data-row]'); return draw(openMenu(r.dataset.row, r.dataset.kind));
+      }
       if (t.id === 'mt-q') {
         const n = moveChoices(C.move.id).length;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); C.move.active = Math.max(0, Math.min(n - 1, C.move.active + (e.key === 'ArrowDown' ? 1 : -1))); return draw('#mt-q'); }
         if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; return draw(doMove(C.move.active)); }
-        if (e.key === 'Escape') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(`[data-w="moveto"][data-id="${id}"]`); }
-        if (e.key === 'Tab') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(`[data-w="moveto"][data-id="${id}"]`); }
+        if (e.key === 'Escape') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(MENU(id)); }
+        if (e.key === 'Tab') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(MENU(id)); }
       }
       if (t.id === 'mg-q') {
         const n = mergeChoices(C.merge.id).length;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); C.merge.active = Math.max(0, Math.min(n - 1, C.merge.active + (e.key === 'ArrowDown' ? 1 : -1))); return draw('#mg-q'); }
         if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; return draw(doMergeChoice(C.merge.active)); }
-        if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); const id = C.merge.id; C.merge = null; return draw(`[data-w="mergeinto"][data-id="${id}"]`); }
+        if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); const id = C.merge.id; C.merge = null; return draw(MENU(id)); }
       }
       /* Escape on the merge's question puts the row back, focus on Merge into…; a held Enter on Merge sends nothing. */
       if (C.mergeAsk && (t.dataset.w === 'cat-merge' || t.dataset.w === 'cat-mergekeep')) {
-        if (e.key === 'Escape') { e.preventDefault(); const id = C.mergeAsk.id; C.mergeAsk = null; return draw(`[data-w="mergeinto"][data-id="${id}"]`); }
+        if (e.key === 'Escape') { e.preventDefault(); const id = C.mergeAsk.id; C.mergeAsk = null; return draw(MENU(id)); }
         if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
       }
       /* Escape on Hide's question puts the row back as it was, focus on Hide; the next Escape closes the window. A held
          Enter on Return and hide sends nothing. */
       if (C.hide && t.closest('.mrow') && (t.dataset.w === 'cat-return' || t.dataset.w === 'cat-hidekeep')) {
-        if (e.key === 'Escape') { e.preventDefault(); const id = C.hide.id; C.hide = null; return draw(`[data-w="cat-hide"][data-id="${id}"]`); }
+        if (e.key === 'Escape') { e.preventDefault(); const id = C.hide.id; C.hide = null; return draw(rowFocus(id)); }
         if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
       }
       if (t.id === 'cw-hold' && e.key === 'Escape') { e.preventDefault(); return draw(cancelAsk()); }
@@ -730,7 +963,7 @@
       }
       if (t.dataset.cwAdd && e.key === 'Escape' && (t.value || C.addingTo)) {
         e.preventDefault(); C.adds[t.dataset.cwAdd] = ''; C.err = null;
-        if (t.dataset.cwAdd.startsWith('additem:')) { const id = C.addingTo; C.addingTo = null; return draw(`[data-w="cat-additem"][data-id="${id}"]`); }
+        if (t.dataset.cwAdd.startsWith('additem:')) { const id = C.addingTo; C.addingTo = null; return draw(MENU(id)); }
         return draw();
       }
       if (t.id === 'py-name') {
@@ -742,7 +975,7 @@
         e.preventDefault(); const li = t.closest('li'), next = e.key === 'ArrowDown' ? li.nextElementSibling : li.previousElementSibling;
         next?.querySelector('button')?.focus(); return;
       }
-      if (e.key === 'Escape') { e.preventDefault(); if (C.move) { const id = C.move.id; C.move = null; return draw(`[data-w="moveto"][data-id="${id}"]`); } return closeWin(); }
+      if (e.key === 'Escape') { e.preventDefault(); if (C.move) { const id = C.move.id; C.move = null; return draw(MENU(id)); } return closeWin(); }
       if (e.key === 'Tab') {   /* the focus stays inside the window */
         const stops = [...m.querySelectorAll('.win button:not([disabled]), .win input, .win select, .win [tabindex="0"]')].filter(x => x.offsetParent !== null);
         const at = stops.indexOf(t);
@@ -775,6 +1008,7 @@
     m.addEventListener('focusout', e => {
       if (draw.busy) return;   /* a redraw removing the box is not the person leaving it */
       const t = e.target;
+      if (C.menu && t.closest('#cw-menu') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#cw-menu'))) { setTimeout(() => { if (C.menu && !document.activeElement?.closest('#cw-menu')) { C.menu = null; draw(); } }); }
       const later = f => setTimeout(() => { if (W.open) { f(); draw(); } });
       if (t.id === 'cw-rename' && C.rename) { const id = C.rename; later(() => { if (C.rename === id) saveRename(); }); }
       else if (t.id === 'py-name' && Y.draft !== null) { const id = Y.sel; later(() => { if (Y.sel === id) pyAct('rename'); }); }
@@ -785,7 +1019,7 @@
       const f = e.target;
       if (f.dataset.cwForm === 'ask') return draw(submitAsk());
       if (f.dataset.pyRule) { pyAct('rule-add'); return draw('#py-rule-text'); }
-      if (f.dataset.cwForm) { const key = f.querySelector('input').dataset.cwAdd; submitAdd(f); return draw(C.ask ? '#cw-hold' : f.dataset.cwForm === 'cat-additem' && !C.addingTo ? `[data-w="cat-additem"][data-id="${f.dataset.id}"]` : `[data-cw-add="${key}"]`); }
+      if (f.dataset.cwForm) { const key = f.querySelector('input').dataset.cwAdd; submitAdd(f); return draw(C.ask ? '#cw-hold' : f.dataset.cwForm === 'cat-additem' && !C.addingTo ? MENU(f.dataset.id) : `[data-cw-add="${key}"]`); }
       if (f.dataset.pwForm === 'add') {
         const who = (P.draft.who || '').trim(), cents = applyEntry(P.draft.amount || '', 0), rule = P.draft.rule || HOW_OFTEN[0][0];
         if (!who) { P.err = { field: 'who', text: 'Enter a name, such as an employer.' }; return draw('#pf-name'); }
@@ -834,16 +1068,21 @@
     const at = q.get('at');
     openWin(name, { at });
     if (name !== 'categories') return;
+    if (q.has('kids')) find('holiday') && GROUPS.find(g => g.id === 'later').items.push({ ...blank('kids', 'Kids'), children: [blank('school', 'School'), blank('sport', 'Sport'), blank('music', 'Music lessons')] });
+    C.refuseNext = q.has('dragrefused');
+    const mn = q.get('menu');
+    if (mn && (find(mn) || GROUPS.some(g => g.id === mn))) { draw(); $(`#cw-row-${mn}, #cw-grp-${mn}`)?.scrollIntoView({ block: 'center' }); draw(openMenu(mn, find(mn) ? 'cat' : 'grp')); return; }
+    if (q.has('kids')) draw();
     if (q.has('emptygroup')) GROUPS.push({ id: 'gifts', name: 'Gifts', items: [] });
     const mg = q.get('merge'), into = q.get('into');
     if (mg && find(mg)) {
       if (into && find(into)) { const p = mergePreview(find(mg), find(into)); if (p.refused) C.err = { at: mg, text: p.refused }; else C.mergeAsk = { id: mg, into, preview: p }; }
       else C.merge = { id: mg, q: '', active: 0 };
-      draw(C.merge ? '#mg-q' : C.mergeAsk ? `[data-w="cat-merge"][data-id="${mg}"]` : `[data-w="mergeinto"][data-id="${mg}"]`);
+      draw(C.merge ? '#mg-q' : C.mergeAsk ? `[data-w="cat-merge"][data-id="${mg}"]` : MENU(mg));
       $(`#cw-row-${mg}`)?.scrollIntoView({ block: 'center' }); if (C.merge) placeMergeTo($('#win'));
       return;
     }
-    if (q.has('emptygroup')) { draw('[data-w="grp-ask"][data-id="gifts"]'); $('#cw-grp-gifts')?.scrollIntoView({ block: 'center' }); return; }
+    if (q.has('emptygroup')) { draw(openMenu('gifts', 'grp')); $('#cw-grp-gifts')?.scrollIntoView({ block: 'center' }); return; }
     const focus = refusedState(q.get('refused')) || askState(q.get('ask')), mv = q.get('move');
     if (mv && find(mv)) { C.move = { id: mv, q: '', active: 0 }; C.move.active = firstFree(); C.found = null; }
     if (focus || mv) {

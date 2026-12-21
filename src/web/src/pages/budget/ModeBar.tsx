@@ -4,8 +4,8 @@ import { InfoTip } from '../../ui/InfoTip';
 import type { BudgetView } from './useBudgetView';
 
 /**
- * The mode band (SPEC 4.30): in Plan, and only in Plan, under the header's second row on every layout, so averaged figures
- * are never taken for actual ones (brief 7). Now has no band: its weeks counted sit beside the month. The table is the
+ * The mode band (SPEC 4.30): in Plan, and only in Plan, under the header's second row, so averaged figures are never taken
+ * for actual ones (brief 7). Plan belongs to the List alone (owner, 21 December 2026), so `view` here is the mode shown. Now has no band: its weeks counted sit beside the month. The table is the
  * month only (owner, 3 December 2026).
  */
 export function ModeBar({ data, view }: { data: BudgetMonth; view: BudgetView }) {

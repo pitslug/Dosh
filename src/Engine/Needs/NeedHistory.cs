@@ -17,6 +17,7 @@ public sealed class NeedHistory
     private readonly Money[] _allocations = [];
     private readonly Money[]? _availables;
     private readonly Added? _added;
+    private readonly Func<DateOnly, Money>? _activityBefore;
     // When set, the arrays hold one figure per block of months (an engine run's stretch of months with no data shares one),
     // and this is the place of each block's first month; otherwise one figure per month.
     private readonly int[]? _blockStarts;
@@ -34,7 +35,8 @@ public sealed class NeedHistory
 
     /// <summary>Creates the history with the category's Available in each month, which <see cref="WithAllocationAdded"/> needs.</summary>
     /// <param name="availables">The Available in each month, one per month from <paramref name="from"/>, or null when unknown.</param>
-    public NeedHistory(YearMonth? firstDataMonth, YearMonth from, IReadOnlyList<Money> carries, IReadOnlyList<Money> allocations, IReadOnlyList<Money>? availables)
+    /// <param name="activityBefore">The category's activity in a day's month before the day (<see cref="DatedActivityOf"/>), or null for none.</param>
+    public NeedHistory(YearMonth? firstDataMonth, YearMonth from, IReadOnlyList<Money> carries, IReadOnlyList<Money> allocations, IReadOnlyList<Money>? availables, Func<DateOnly, Money>? activityBefore = null)
     {
         ArgumentNullException.ThrowIfNull(carries);
         ArgumentNullException.ThrowIfNull(allocations);
@@ -47,6 +49,7 @@ public sealed class NeedHistory
         _carries = carries.ToArray();
         _allocations = allocations.ToArray();
         _availables = availables?.ToArray();
+        _activityBefore = activityBefore;
         _count = _carries.Length;
     }
 
@@ -55,8 +58,10 @@ public sealed class NeedHistory
     /// of the <paramref name="count"/> months, each block starting at its place in <paramref name="blockStarts"/>, or one per
     /// month when that is null.
     /// </summary>
-    private NeedHistory(YearMonth? firstDataMonth, YearMonth from, Money[] carries, Money[] allocations, Money[] availables, int[]? blockStarts, int count)
+    private NeedHistory(YearMonth? firstDataMonth, YearMonth from, Money[] carries, Money[] allocations, Money[] availables, int[]? blockStarts, int count,
+        Func<DateOnly, Money>? activityBefore)
     {
+        _activityBefore = activityBefore;
         _firstDataMonth = firstDataMonth;
         _from = from;
         _carries = carries;
@@ -200,7 +205,7 @@ public sealed class NeedHistory
             }
         var from = result.Months[0].Month;
         var count = result.Months.Count;
-        return columns.ToDictionary(c => c.Key, c => new NeedHistory(firstDataMonth, from, c.Value.Carries, c.Value.Allocations, c.Value.Availables, starts, count));
+        return columns.ToDictionary(c => c.Key, c => new NeedHistory(firstDataMonth, from, c.Value.Carries, c.Value.Allocations, c.Value.Availables, starts, count, DatedActivityOf(result, c.Key)));
     }
 
     /// <summary>The history of a category from an engine run. A month in which the run has no row for it reads zero.</summary>
@@ -218,7 +223,8 @@ public sealed class NeedHistory
             rows.Select(r => r?.Allocated ?? Money.Zero).ToArray(),
             rows.Select(r => r?.Available ?? Money.Zero).ToArray(),
             starts,
-            result.Months.Count);
+            result.Months.Count,
+            DatedActivityOf(result, categoryId));
     }
 
     /// <summary>
@@ -245,6 +251,30 @@ public sealed class NeedHistory
     /// <summary>The allocation in the month.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
     public Money AllocatedIn(YearMonth month) => IndexOf(month) is { } i ? AllocationAt(i) : Money.Zero;
+
+    /// <summary>
+    /// The category's activity (cash, credit and payment, 2.4) from entries dated in <paramref name="day"/>'s month before that
+    /// day: the one dated figure a history holds, read only for a need by a date's half-way date (SPEC 2.2). It comes from the
+    /// preparation the run was made from; a month with no data holds none, a history made by hand has none (zero), and one
+    /// with an allocation added reads its base's (an allocation changes no activity).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
+    public Money ActivityBefore(DateOnly day)
+    {
+        if (IndexOf(YearMonth.From(day)) is null) return Money.Zero;
+        Reads++;
+        return _added is { } a ? a.Base.ActivityBefore(day) : _activityBefore?.Invoke(day) ?? Money.Zero;
+    }
+
+    /// <summary>
+    /// A category's dated activity from an engine run (<see cref="ActivityBefore"/>), for a history made from the run's own
+    /// figures; null when the run was not made by the calculator.
+    /// </summary>
+    public static Func<DateOnly, Money>? DatedActivityOf(BudgetResult result, Guid categoryId)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.Prepared is { } prepared ? day => prepared.ActivityBefore(categoryId, day) : null;
+    }
 
     /// <summary>The allocations from <paramref name="first"/> to <paramref name="last"/>, both included; zero when last is before first.</summary>
     public Money AllocatedFrom(YearMonth first, YearMonth last)

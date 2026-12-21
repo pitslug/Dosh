@@ -32,6 +32,7 @@ internal static class HistoryReference
             }
             first = first is { } known && known <= a.Month ? known : a.Month;
         }
-        return new NeedHistory(first, result.Months[0].Month, carries, allocations, availables);
+        // The line's dated activity does not depend on allocations, so it is the run's own.
+        return new NeedHistory(first, result.Months[0].Month, carries, allocations, availables, NeedHistory.DatedActivityOf(result, id));
     }
 }

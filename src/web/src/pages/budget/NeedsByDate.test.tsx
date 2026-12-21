@@ -75,7 +75,7 @@ describe('the explain panel for a need by a date', () => {
     open();
     const about = await explain('Electricity');
     expect(about.getByText(/Due 19 January/)).toBeTruthy();
-    expect(about.getByText('$280.00 of $420.00 assigned towards 19 January; 2 months left, this one included.')).toBeTruthy();
+    expect(about.getByText('$280.00 of $420.00 counted towards 19 January; 2 months left, this one included.')).toBeTruthy();
     expect(about.queryByText(/Paid up to/)).toBeNull();
     expect(about.queryByText(/Next due/)).toBeNull();
   });
@@ -85,7 +85,7 @@ describe('the explain panel for a need by a date', () => {
     open('2027-01');
     const about = await explain('Electricity');
     expect(about.getByText(/Due 19 January/)).toBeTruthy();
-    expect(about.getByText('$420.00 of $420.00 assigned towards 19 January; 1 month left, this one included.')).toBeTruthy();
+    expect(about.getByText('$420.00 of $420.00 counted towards 19 January; 1 month left, this one included.')).toBeTruthy();
     expect(about.queryByText(/15 December/)).toBeNull();
   });
 
@@ -93,7 +93,7 @@ describe('the explain panel for a need by a date', () => {
     serveBill('power', { assignedCents: 12345, targetCents: 99900, monthsLeft: 7, dueCount: 3, dueDate: '2026-12-04' });
     open();
     const about = await explain('Electricity');
-    expect(about.getByText('$123.45 of $999.00 assigned towards 3 dates in December; 7 months left, this one included.')).toBeTruthy();
+    expect(about.getByText('$123.45 of $999.00 counted towards 3 dates in December; 7 months left, this one included.')).toBeTruthy();
   });
 });
 
@@ -112,7 +112,40 @@ describe('the need window', () => {
     expect(dialog.queryByText(/Usually paid from/)).toBeNull();
     expect(dialog.queryByText(/bill/i)).toBeNull();
     expect(dialog.getByRole<HTMLInputElement>('radio', { name: /Top up to this amount/ }).checked).toBe(true);
-    expect(dialog.getByText('Left-over money counts towards it when a new cycle starts.')).toBeTruthy();
+    expect(dialog.getByText("Money on this line counts towards it. If it leaves early on, it's asked for again.")).toBeTruthy();
+    expect(dialog.getByText('Left-over money is kept; every cycle asks for the full amount.')).toBeTruthy();
+  });
+
+  it('says what top up counts for the repeat chosen, and warns only for a repeat longer than a month', async () => {
+    // docs/SPEC.md 4.15 "The half-way date": a repeat longer than a month turns half-way between its dates; a one-off counts
+    // the money on its line; a monthly repeat counts what is left over. Set aside's words never change and never warn.
+    const LONG = "Money on this line counts towards it. If it leaves early on, it's asked for again.";
+    const WARNING = "Top up works when it's paid regularly, close to its date. If it isn't, choose Set aside or set the date to when you pay it.";
+    open();
+    const about = await explain('Electricity');
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
+    const repeats = dialog.getByLabelText<HTMLSelectElement>('Repeats');
+    const topUpHint = () => dialog.getByRole('radio', { name: /Top up to this amount/ }).getAttribute('aria-describedby') ?? '';
+    const hintText = () => document.getElementById(topUpHint())?.textContent;
+    const warned = () => dialog.queryByText(WARNING) !== null;
+    for (const [repeat, words, warns] of [
+      ['m3', LONG, true], ['m6', LONG, true], ['m12', LONG, true], ['custom', LONG, true],
+      ['m1', 'Left-over money counts towards it.', false], ['once', 'Money on this line counts towards it.', false],
+    ] as const) {
+      fireEvent.change(repeats, { target: { value: repeat } });
+      expect(hintText(), repeat).toBe(words);
+      expect(warned(), repeat).toBe(warns);
+    }
+    fireEvent.change(repeats, { target: { value: 'custom' } });
+    fireEvent.change(dialog.getByLabelText('Months apart'), { target: { value: '1' } });
+    expect(hintText()).toBe('Left-over money counts towards it.');
+    expect(warned()).toBe(false);
+    fireEvent.change(dialog.getByLabelText('Months apart'), { target: { value: '4' } });
+    expect(warned()).toBe(true);
+    fireEvent.click(dialog.getByRole('radio', { name: /Set aside this much every time/ }));
+    expect(warned()).toBe(false);
     expect(dialog.getByText('Left-over money is kept; every cycle asks for the full amount.')).toBeTruthy();
   });
 

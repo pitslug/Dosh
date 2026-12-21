@@ -187,6 +187,7 @@ public sealed class CategoryService(AppDbContext db)
     {
         var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
         await RequireGroupAsync(groupId);
+        await RequirePaymentGroupRuleAsync(CategoryKind.Normal, groupId);
         var name = RequireName(input.Name);
         await RequireNameFreeAsync(name, null);
         if (input.HoldExistingAs is not null && input.ParentId is null) throw HoldNeedsParent();
@@ -227,6 +228,17 @@ public sealed class CategoryService(AppDbContext db)
         var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Has("groupId") || patch.Value.HoldExistingAs is not null;
         return serialisable ? await SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : await UpdateInTransactionAsync(id, patch);
     }
+
+    /// <summary>
+    /// Payment groups keep only payment categories (owner, 21 December 2026; docs/SPEC.md 4.9, "Moving a category"): an ordinary
+    /// category is never added or moved into a group with a <see cref="CategoryGroup.SystemKind"/> (409 with this code)...
+    /// </summary>
+    public const string PaymentGroupOnlyCode = "payment_group_payments_only";
+    public const string PaymentGroupOnlyWords = "Only card and loan payments go in that group.";
+
+    /// <summary>...and a card's or loan's payment category never moves to any group but its own payment group (409 with this code).</summary>
+    public const string PaymentCategoryStaysCode = "payment_category_stays";
+    public const string PaymentCategoryStaysWords = "Card and loan payments stay in their own group.";
 
     /// <summary>The refusal of a patch that sends <c>isHidden: true</c> (owner, 21 December 2026).</summary>
     public const string HideThroughHideWords = "A category is hidden with Hide, which gives back the money it holds first. Use Hide on the budget page.";
@@ -310,7 +322,8 @@ public sealed class CategoryService(AppDbContext db)
         if (!category.IsMonthlyBuffer)
         {
             var parent = category.ParentId is Guid parentId ? await db.Set<Category>().FindAsync(parentId) : null;
-            var hasNeedRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == category.Id);
+            // As the reads show it: a Need row the app cannot read is as if absent (OneNeed.ShownByCategory).
+            var hasNeedRow = await OneNeed.HasReadableNeedRowAsync(db, category.Id);
             var hasBill = await ScheduledRules.HasBillAsync(db, category.Id);
             var why = MonthlyBufferRule.Why(category, parent is { IsHidden: true }, await CategoryRules.HasItemsAsync(db, category.Id), hasNeedRow || hasBill);
             if (why is not null)
@@ -355,6 +368,7 @@ public sealed class CategoryService(AppDbContext db)
         }
 
         await RequireGroupAsync(groupId);
+        if (groupId != category.GroupId) await RequirePaymentGroupRuleAsync(category.Kind, groupId);
         // The parent it leaves loses a line item: its version rises too, so a change racing this on that parent fails.
         if (category.ParentId is Guid leaving && leaving != parentId && await db.Set<Category>().FindAsync(leaving) is { } former)
             CategoryRules.RaiseItemsVersion(former);
@@ -464,6 +478,25 @@ public sealed class CategoryService(AppDbContext db)
             throw ApiProblem.BadInput($"There is no category group with id {groupId}.");
     }
 
+    /// <summary>
+    /// A category of <paramref name="kind"/> arriving in <paramref name="groupId"/> (added there, or moved there from another
+    /// group): an ordinary one never enters a payment group, and a payment category goes only to the payment group of its own
+    /// kind. Judged only when the group changes, so a category stored in a payment group before this rule still reads, is
+    /// renamed or reordered where it is, and may move out. The importer and <c>PaymentCategories.CreateForAsync</c> do not come here.
+    /// </summary>
+    private async Task RequirePaymentGroupRuleAsync(CategoryKind kind, Guid groupId)
+    {
+        var systemKind = await db.Set<CategoryGroup>().Where(g => g.Id == groupId).Select(g => g.SystemKind).SingleAsync();
+        var own = kind switch
+        {
+            CategoryKind.CardPayment => PaymentGroupKind.CardPayments,
+            CategoryKind.LoanPayment => PaymentGroupKind.LoanPayments,
+            _ => (PaymentGroupKind?)null,
+        };
+        if (own is null && systemKind is not null) throw ApiProblem.Conflict(PaymentGroupOnlyWords, PaymentGroupOnlyCode);
+        if (own is not null && systemKind != own) throw ApiProblem.Conflict(PaymentCategoryStaysWords, PaymentCategoryStaysCode);
+    }
+
     private async Task<CategoryView> ViewAsync(Category c)
     {
         var need = (await NeedsAsync(c.Id)).GetValueOrDefault(c.Id);
@@ -474,13 +507,14 @@ public sealed class CategoryService(AppDbContext db)
     private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
     {
         // A row holding a word the app does not know is left out, as the budget read leaves it out (StoredShapes).
-        var needs = (await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId).ToListAsync())
-            .Where(StoredShapes.IsReadable).ToDictionary(n => n.CategoryId, NeedView.From);
+        var rows = (await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId).ToListAsync())
+            .Where(StoredShapes.IsReadable).ToList();
+        var needs = rows.ToDictionary(n => n.CategoryId, NeedView.From);
         var bills = (await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
             .ToListAsync()).Where(StoredShapes.IsReadable).ToList();
         // One need per category: the need by a date the reads show (OneNeed.ShownByCategory), never beside a Need row.
-        foreach (var (id, bill) in OneNeed.ShownByCategory(bills, needs.Keys))
+        foreach (var (id, bill) in OneNeed.ShownByCategory(bills, rows))
             needs.Add(id, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
         return needs;
     }

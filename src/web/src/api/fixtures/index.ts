@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategoryKind, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, CopiedCounts, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck, AssistantChecked, AssistantCheckedRequest, AssistantMark, IsoDate,
@@ -12,7 +12,7 @@ import type {
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
 import { fixtureAssistant, type FixtureAssistantSeed } from './assistant';
-import { fixtureLoanSimulator, type FixtureScenarioSeed } from './loanSimulator';
+import { fixtureLoanSimulator, owingToday, type FixtureScenarioSeed } from './loanSimulator';
 import { fixtureReports } from './reports';
 import { fixtureValuations } from './valuations';
 import { fixtureFileImport, type FixtureFileImportSeed } from './fileImport';
@@ -236,6 +236,11 @@ export interface FixtureOptions {
    */
   loneLegs?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; state?: TransactionState }[];
   /**
+   * Tests only: ordinary categories stored in a payment group before payment groups kept only payment categories (owner,
+   * 21 December 2026). No write makes one now, so a test seeds it here, last in its group.
+   */
+  oldCategoriesInPaymentGroups?: { budgetId: string; groupId: string; id: string; name: string }[];
+  /**
    * Tests only: rows the bank feed brought in (docs/SPEC.md 4.18), as `IngestService.AddFedAsync` stores them: uncleared and
    * waiting for approval, with the payee's last category. A payee such a row makes is provisional (SPEC 4.12). `paymentAccountId`: its payee
    * is already set to pay that card or loan, so money out of a cash account comes in as that payment (SPEC 4.24).
@@ -403,6 +408,10 @@ const UPDATE_NOT_READY = 'No update is ready to install.';
 const FIXTURE_RESTART_READS = 2;
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 export const FIXTURE_BUDGET_ID = 'b-home';
+
+/** AccountService.TrackingKindFixedCode and its words (SPEC 4.29), pinned to the server's source by accountKind.test.ts. */
+export const TRACKING_KIND_FIXED = 'tracking_kind_fixed';
+export const TRACKING_KIND_FIXED_TEXT = 'A tracking account cannot change kind. Close it and add a new account.';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
 
 /** The server's words (BudgetAccessFilter.ViewOnlyDetail, BudgetGrants.JudgeAsync), pinned by viewOnly.test.ts. */
@@ -921,13 +930,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** One more than the highest number beside `self` in a list (CategoryService.LastOrderAsync), 0 in an empty one. */
     const nextOrder = (list: readonly { id: string }[], self?: string) => Math.max(-1, ...list.filter((x) => x.id !== self).map((x) => orderOf(x.id))) + 1;
-    const debtGroup = (): SeedGroup => {
-      const found = groups.find((g) => g.id === seed.debtGroupId);
+    /** As PaymentCategories.CreateForAsync: the payment group of a kind, found by its system kind, made when there is none. */
+    const paymentGroup = (kind: 'cardPayments' | 'loanPayments'): SeedGroup => {
+      const found = groups.find((g) => g.systemKind === kind);
       if (found) return found;
-      const g: SeedGroup = { id: newId('g'), name: 'Loans and cards', categories: [] };
+      const g: SeedGroup = { id: newId('g'), name: kind === 'cardPayments' ? 'Credit card payments' : 'Loan repayments', categories: [], systemKind: kind };
       orders.set(g.id, nextOrder(groups));
       groups.push(g);
-      seed.debtGroupId = g.id;
       return g;
     };
 
@@ -1022,6 +1031,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           offsetAccountId: a.loan.offsetAccountId, nextDue: loanNextDue(a.paymentCategoryId, a.loan) },
         // As AccountService: the feed view for an admin, and whether it is stopped for everyone.
         bankFeed: me().isAdmin ? feeds.viewFor(id) : null, bankFeedStopped: feeds.viewFor(id)?.stopped ?? false,
+        // As AccountBalances.OwingTodayAsync, the loan simulator's start balance; null on any other kind.
+        owingTodayCents: a.group === 'loan' ? owingToday(rows, FIXTURE_TODAY) : null,
       };
     };
     const txView = (stored: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => {
@@ -1935,7 +1946,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       toCoverShortfallCents: m.allocatedCents + Math.max(m.underfundedCents, Math.max(0, -m.availableCents)),
       };
     };
-    /** What the invented server says was assigned towards a need by a date this cycle: its money, payments left out. */
+    /** What the invented server says counts towards a need by a date this cycle (SPEC 2.2): roughly the money on its line. */
     const assignedOf = (l: SeedLeaf): number => Math.max(0, l.available + l.spent);
     /**
      * A need by a date's fields for the viewed month (SPEC 4.9), invented the simple way from the seed's next due date:
@@ -2078,10 +2089,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /**
      * As the server's BudgetQuery.ReadScale: the budget read, and the month the allocation writes answer with, is at the
-     * month or the week (the Runway's Plan read) only (owner, 3 December 2026).
+     * month only (owner, 3 December 2026; the week went with the Runway's Plan read, 21 December 2026).
      */
     const readScale = (scale: Scale): Scale => {
-      if (scale !== 'month' && scale !== 'week') throw new ApiError(400, 'scale must be month or week.');
+      if (scale !== 'month') throw new ApiError(400, 'scale must be month.');
       return scale;
     };
     /** As the server's GroupHide.Cleared: the shown leaves of a group that are not payment categories, in display order. */
@@ -2430,6 +2441,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As CategoryService.MoveAsync: checks a move of `f` to the group and parent in `body`, in the server's order and
      * words, and returns the change to make. A category left with no line items is a category that takes money again.
      */
+    /**
+     * As CategoryService.RequirePaymentGroupRuleAsync (owner, 21 December 2026): a category of `kind` arriving in group `g`
+     * from another group. An ordinary one never enters a payment group; a payment category goes only to its own kind's.
+     */
+    const refusePaymentGroup = (kind: CategoryKind, g: SeedGroup) => {
+      const own = kind === 'cardPayment' ? 'cardPayments' : kind === 'loanPayment' ? 'loanPayments' : null;
+      if (own === null && g.systemKind) throw new ApiError(409, 'Only card and loan payments go in that group.', null, 'payment_group_payments_only');
+      if (own !== null && g.systemKind !== own) throw new ApiError(409, 'Card and loan payments stay in their own group.', null, 'payment_category_stays');
+    };
     const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null; holdExistingAs?: string }) => {
       const id = f.c.id;
       const parentId = 'parentId' in body ? body.parentId ?? null : f.parent?.id ?? null;
@@ -2452,6 +2472,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const g = groups.find((x) => x.id === groupId);
       if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
+      if (g !== f.g) refusePaymentGroup(f.c.leaf?.kind ?? 'normal', g);
       // As the server: a move that names the place it already has keeps its place and its number (a sortOrder sent sets it);
       // a move to a new place takes one more than the highest number there, unless the PATCH sends its own.
       const samePlace = !held && groupId === f.g.id && (parentId ?? null) === (f.parent?.id ?? null);
@@ -2565,6 +2586,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       id: newId('t'), accountId, date, amountCents, payeeId: null, payeeName: null, categoryId: null, categoryName: null, memo: '', state: 'uncleared',
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
     });
+    // Ordinary categories in a payment group from before the rule (FixtureOptions.oldCategoriesInPaymentGroups).
+    for (const c of options.oldCategoriesInPaymentGroups ?? []) {
+      const g = c.budgetId === budgetId ? groups.find((x) => x.id === c.groupId) : undefined;
+      if (!g) continue;
+      orders.set(c.id, nextOrder(g.categories));
+      g.categories.push({ id: c.id, name: c.name, leaf: blankLeaf(c.id, c.name) });
+    }
+    resort();
     // Transfer legs whose other side is missing (FixtureOptions.loneLegs): one row each.
     for (const t of options.loneLegs ?? []) {
       if (t.budgetId !== budgetId) continue;
@@ -3164,8 +3193,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const addPaymentCategory = (name: string, group: string): string => {
       const id = newId('cat');
-      orders.set(id, nextOrder(debtGroup().categories));
-      debtGroup().categories.push({ id, name, leaf: {
+      const home = paymentGroup(group === 'credit' ? 'cardPayments' : 'loanPayments');
+      orders.set(id, nextOrder(home.categories));
+      home.categories.push({ id, name, leaf: {
         id, name, kind: group === 'credit' ? 'cardPayment' : 'loanPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0,
       } });
       return id;
@@ -3351,6 +3381,39 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
     };
     /** POST /transactions/bulk, the endpoint's own work: the bulk preview (SPEC 4.4) runs it too. */
+    /** UndoJournal.MaxRows: a step holds at most this many rows. */
+    const UNDO_MAX_ROWS = 5000;
+    /**
+     * The rows a register step would hold for a write from `stored` to the rows now, counted as UndoJournal counts them: every
+     * row changed or removed, widened to whole transactions (a split's lines, a transfer's other leg and its lines), and a
+     * tombstone for each removed row that held an import id, and a BankMatch record for each match removed or changed. The
+     * fixtures keep split lines and a row's match inside the row; a refused bulk action also puts back the payees it confirmed.
+     */
+    const undoRowsOf = (stored: SeedTransaction[], removed: ReadonlySet<string>): number => {
+      const now = new Map(txns.map((t) => [t.id, t]));
+      const after = txns;
+      // otherLeg reads txns: judge the other legs on the rows as they were stored.
+      txns = stored;
+      try {
+        const whole = new Map<string, SeedTransaction>();
+        let extra = 0;
+        for (const t of stored) {
+          const changed = now.get(t.id);
+          if (changed && same(t, changed)) continue;
+          whole.set(t.id, t);
+          // A tombstone for a removed row that held an import id, and a BankMatch record removed with its row or changed.
+          if (!changed && removed.has(t.id) && importIdOf(t.id)) extra++;
+          if (t.match && !same(t.match, changed?.match)) extra++;
+          const other = t.transferAccountId ? otherLeg(t) : undefined;
+          if (other) whole.set(other.id, other);
+        }
+        let rows = extra;
+        for (const t of whole.values()) rows += 1 + t.splits.length;
+        return rows;
+      } finally {
+        txns = after;
+      }
+    };
     const bulkNow = (body: BulkRequest): BulkResult => {
         // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
         const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; fingerprint?: string; action: string; categoryId?: string; isIncome?: boolean };
@@ -3369,6 +3432,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0, named.fingerprint ?? '') : (named.ids ?? []);
         const { result, undoStepId } = recordRegister(() => withMoves(named.action === 'setCategory' ? body.moveAllocations : undefined, (): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
+        const stored = txns.map(clone);
+        const provisional = payees.filter((p) => p.provisional);
         const remove = new Set<string>();
         const deletedIds: string[] = [];
         for (const id of ids) {
@@ -3412,6 +3477,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
+        if (undoRowsOf(stored, remove) > UNDO_MAX_ROWS) {
+          txns = stored;
+          for (const p of provisional) p.provisional = true;
+          throw new ApiError(400, body.action === 'delete' ? 'That is too many to delete at once. Delete fewer at a time.'
+            : 'That is too many to change at once. Change fewer at a time.', null, 'bulk_too_large');
+        }
         return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances, skippedNoIncome };
         }));
         return { ...result, undoStepId: result.changed ? undoStepId : null };
@@ -3472,6 +3543,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateAccount: (id, body) => requireSignIn(() => {
         const a = seedAccount(id);
         const group = body.group ?? a.group;
+        // As AccountService, first: a tracking account keeps its kind (SPEC 4.29).
+        if (a.group === 'tracking' && body.group !== undefined && body.group !== 'tracking') throw new ApiError(400, TRACKING_KIND_FIXED_TEXT, null, TRACKING_KIND_FIXED);
         // As AccountService, every refusal before anything changes: the name rule for a card or loan, a change of kind only
         // without transactions and a loan only with its terms, and terms only on a loan.
         const name = body.name ?? a.name;
@@ -3688,6 +3761,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createCategory: (body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === body.groupId);
         if (!g) throw new ApiError(400, `There is no category group with id ${body.groupId}.`);
+        refusePaymentGroup('normal', g);
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         refuseUsedName(body.name);
         const hold = body.holdExistingAs;

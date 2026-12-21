@@ -183,16 +183,14 @@ public class MonthlyBufferTests
         var before = await app.Month("2027-01");
         await app.Allocate("2027-01", s.Buffer, BufferOf(before).Cents("releaseSetToCents"));
 
-        // At both scales the read takes (owner, 3 December 2026: the month, and the week for the Runway).
-        foreach (var scale in new[] { "week", "month" })
+        // At the read's one scale, the month (owner, 3 and 21 December 2026).
         {
-            var month = await app.Month("2027-01", $"?scale={scale}");
+            var month = await app.Month("2027-01");
             var figures = month.Figures(s.Buffer);
             var funding = month.CategoryIn(s.Buffer).GetProperty("funding");
             Assert.Equal((-5667L, 0L, "covered"), (figures.Cents("allocatedCents"), figures.Cents("underfundedCents"), figures.Str("status")));
             Assert.Equal((-5667L, -5667L, 0L, 0L), (funding.Cents("toNeededCents"), funding.Cents("toCoverShortfallCents"), funding.Cents("periodAddCents"), funding.Cents("planAddCents")));
             Assert.Equal(0, BufferOf(month).Cents("releaseCents"));
-            if (scale is "week") Assert.Equal(0, figures.Cents("neededCents"));
         }
 
         // Underfunded totals are the same as before the release.
@@ -414,6 +412,24 @@ public class MonthlyBufferTests
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{dated}", new { isMonthlyBuffer = true }), HttpStatusCode.Conflict, "buffer_not_allowed"));
 
         foreach (var id in new[] { parent, payment, weekly, dated }) Assert.False(await FlagOf(app.Api, id));
+    }
+
+    [Fact]
+    public async Task A_refusal_names_the_need_the_reads_show_beside_a_need_row_that_cannot_be_read()
+    {
+        using var app = new FixedDateApp(Today);
+        var dated = await app.Category("Dated beside odd");
+        await app.MonthlyBill("Streaming", dated, 2800, 15, "2026-12-15");
+        // A Needs row of kind 7, stored before choices had to be words: no read shows it, so the refusal does not name it.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new NeedRow { CategoryId = dated, Kind = NeedKind.Weekly, AmountCents = 9_900, Mode = NeedMode.TopUp });
+            await db.SaveChangesAsync();
+        });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"Needs\" SET \"Kind\" = {0} WHERE \"CategoryId\" = {1}", "7", dated));
+
+        Assert.Equal("Dated beside odd has a need by a date. Move it to another category before making it the monthly buffer.",
+            await UndoApp.Refused(await app.Api.Patch($"/api/categories/{dated}", new { isMonthlyBuffer = true }), HttpStatusCode.Conflict, "buffer_not_allowed"));
     }
 
     [Fact]

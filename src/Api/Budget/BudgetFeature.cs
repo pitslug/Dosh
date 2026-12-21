@@ -34,48 +34,57 @@ public sealed class BudgetFeature : IFeature
         var group = budget.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
 
         group.MapGet("/budget/{month}", (string month, string? scale, string? mode, BudgetService budget) =>
-            budget.MonthAsync(BudgetQuery.Month(month), BudgetQuery.ReadScale(scale), BudgetQuery.Mode(mode)));
+        {
+            var m = BudgetQuery.Month(month);
+            BudgetQuery.ReadScale(scale);
+            return budget.MonthAsync(m, BudgetQuery.Mode(mode));
+        });
 
         group.MapPut("/budget/{month}/categories/{id:guid}", async (string month, Guid id, string? scale, string? mode, AllocationInput input, BudgetService budget,
             UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);
-            var (s, md) = (BudgetQuery.ReadScale(scale), BudgetQuery.Mode(mode));
+            BudgetQuery.ReadScale(scale);
+            var md = BudgetQuery.Mode(mode);
             await budget.SetAllocationAsync(m, id, input);
-            return await budget.MonthAsync(m, s, md) with { UndoStepId = journal.LastStepId };
+            return await budget.MonthAsync(m, md) with { UndoStepId = journal.LastStepId };
         });
 
         group.MapPost("/budget/{month}/moves", async (string month, string? scale, string? mode, MoveInput input, BudgetService budget, UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);
-            var (s, md) = (BudgetQuery.ReadScale(scale), BudgetQuery.Mode(mode));
+            BudgetQuery.ReadScale(scale);
+            var md = BudgetQuery.Mode(mode);
             await budget.MoveAsync(m, input);
-            return await budget.MonthAsync(m, s, md) with { UndoStepId = journal.LastStepId };
+            return await budget.MonthAsync(m, md) with { UndoStepId = journal.LastStepId };
         });
 
         group.MapPost("/budget/{month}/hide", async (string month, string? scale, string? mode, HideInput input, BudgetService budget, UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);
-            var (s, md) = (BudgetQuery.ReadScale(scale), BudgetQuery.Mode(mode));
+            BudgetQuery.ReadScale(scale);
+            var md = BudgetQuery.Mode(mode);
             var (returned, later) = await budget.HideAsync(m, input);
-            return new HideResult(returned, later, await budget.MonthAsync(m, s, md), journal.LastStepId);
+            return new HideResult(returned, later, await budget.MonthAsync(m, md), journal.LastStepId);
         });
 
         group.MapPost("/budget/{month}/hide-group", async (string month, string? scale, string? mode, HideGroupInput input, BudgetService budget, UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);
-            var (s, md) = (BudgetQuery.ReadScale(scale), BudgetQuery.Mode(mode));
+            BudgetQuery.ReadScale(scale);
+            var md = BudgetQuery.Mode(mode);
             var (returned, later, hidden) = await budget.HideGroupAsync(m, input);
-            return new HideGroupResult(returned, later, hidden, await budget.MonthAsync(m, s, md), journal.LastStepId);
+            return new HideGroupResult(returned, later, hidden, await budget.MonthAsync(m, md), journal.LastStepId);
         });
 
         group.MapPost("/budget/{month}/fund-underfunded", async (string month, string? scale, string? mode,
             [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] FundUnderfundedInput? input, BudgetService budget, UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);
-            var (s, md) = (BudgetQuery.ReadScale(scale), BudgetQuery.Mode(mode));
+            BudgetQuery.ReadScale(scale);
+            var md = BudgetQuery.Mode(mode);
             var (total, funded, leftShort, sourceShort) = await budget.FundUnderfundedAsync(m, input);
-            return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, s, md), journal.LastStepId, sourceShort);
+            return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, md), journal.LastStepId, sourceShort);
         });
 
         group.MapPost("/budget/{month}/fund-until-pay", async (string month, string? mode,
@@ -87,7 +96,7 @@ public sealed class BudgetFeature : IFeature
             var parts = plan.FundedParts.Select(p => new FundUntilPayPart(p.CategoryId, p.Month.ToString(), p.AmountCents)).ToList();
             var step = parts.Count == 0 ? null : journal.LastStepId;
             // The month as the table reads it, as fund a period answers (owner, 3 December 2026).
-            return new FundUntilPayResult(plan.TotalCents, through, plan.Funded, plan.LeftShort, parts, await budget.MonthAsync(m, Scale.Month, md), step);
+            return new FundUntilPayResult(plan.TotalCents, through, plan.Funded, plan.LeftShort, parts, await budget.MonthAsync(m, md), step);
         });
 
         group.MapPost("/budget/{month}/fund-period", async (string month, string? mode, FundPeriodInput input, BudgetService budget, UndoJournal journal) =>
@@ -97,7 +106,7 @@ public sealed class BudgetFeature : IFeature
             var (total, parts) = await budget.FundPeriodAsync(m, input);
             var step = parts.Count == 0 ? null : journal.LastStepId;
             // The month as the table reads it, whatever period was funded (owner, 3 December 2026).
-            return new FundPeriodResult(total, parts, await budget.MonthAsync(m, Scale.Month, md), step);
+            return new FundPeriodResult(total, parts, await budget.MonthAsync(m, md), step);
         });
 
         group.MapGet("/budget/{month}/runway", (string month, string? scale, BudgetService budget) =>
@@ -137,15 +146,16 @@ public static class BudgetQuery
         YearMonth.TryParse(text, out var month) ? DateBounds.CheckMonth(month) : throw ApiProblem.BadInput($"'{text}' is not a month written yyyy-MM.");
 
     /// <summary>
-    /// The scale of the budget read and of the month the allocation writes answer with: the month (the table, owner,
-    /// 3 December 2026), or the week, which only the Runway's Plan read uses. Fortnight and year are refused.
+    /// Checks the scale of the budget read and of the month the allocation writes answer with: the month only (the table,
+    /// owner, 3 December 2026; the week went with the Runway's Plan read, 21 December 2026). Anything else is refused.
     /// </summary>
-    public static Scale ReadScale(string? text) => text?.ToLowerInvariant() switch
+    public static void ReadScale(string? text)
     {
-        null or "" or "month" => Engine.Needs.Scale.Month,
-        "week" => Engine.Needs.Scale.Week,
-        _ => throw ApiProblem.BadInput("scale must be month or week."),
-    };
+        if (text?.ToLowerInvariant() is not (null or "" or "month")) throw ApiProblem.BadInput(ReadScaleWords);
+    }
+
+    /// <summary>The refusal of any scale but the month on the budget read and the writes that answer with it.</summary>
+    public const string ReadScaleWords = "scale must be month.";
 
     /// <summary>The Runway's own scale.</summary>
     public static Scale RunwayScale(string? text) => text?.ToLowerInvariant() switch

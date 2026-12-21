@@ -1,5 +1,5 @@
 // Move to, in the Categories window (owner, 2 December 2026; mockups/assets/windows.js, moveChoices).
-import type { CategoryGroup, UpdateCategoryRequest } from '../api/types';
+import type { CategoryGroup, CategoryKind, UpdateCategoryRequest } from '../api/types';
 
 /** A place a category or line item can be moved to: a group (it becomes a category there) or a category (a line item under it). */
 export interface Destination {
@@ -15,17 +15,30 @@ export interface Destination {
 }
 
 /**
+ * Whether a category of `kind` may arrive in group `g` from another group (owner, 21 December 2026; the server's
+ * `payment_group_payments_only` and `payment_category_stays`): an ordinary one never enters a payment group, and a payment
+ * category goes only to its own kind's. Read from the group's `systemKind` as the server sent it.
+ */
+export function mayEnter(kind: CategoryKind, g: CategoryGroup): boolean {
+  const own = kind === 'cardPayment' ? 'cardPayments' : kind === 'loanPayment' ? 'loanPayments' : null;
+  return own === null ? g.systemKind === null : g.systemKind === own;
+}
+
+/**
  * Every group, then each of its categories as "Group: Category", in the budget's order. The category itself and its own
- * line items are left out (only categories, never line items, are destinations); the place it is in now is marked.
- * Nothing else is left out: what may hold line items is the server's to say.
+ * line items are left out (only categories, never line items, are destinations), and so is every other group it may not
+ * enter (`mayEnter`) with its categories; the place it is in now is marked. Nothing else is left out: what may hold line
+ * items is the server's to say.
  */
 export function destinations(groups: CategoryGroup[], id: string): Destination[] {
-  let groupNow: string | null = null, parentNow: string | null = null;
+  // `groupNow`: the group it is a category of (a line item has none); `inGroup`: the group it is in either way.
+  let groupNow: string | null = null, parentNow: string | null = null, inGroup: string | null = null, kind: CategoryKind = 'normal';
   for (const g of groups) for (const c of g.categories) {
-    if (c.id === id) groupNow = g.id;
-    if (c.items.some((i) => i.id === id)) parentNow = c.id;
+    if (c.id === id) { groupNow = inGroup = g.id; kind = c.kind; }
+    const item = c.items.find((i) => i.id === id);
+    if (item) { inGroup = g.id; parentNow = c.id; kind = item.kind; }
   }
-  return groups.flatMap((g) => [
+  return groups.filter((g) => g.id === inGroup || mayEnter(kind, g)).flatMap((g) => [
     { kind: 'group' as const, groupId: g.id, categoryId: null, label: g.name, here: g.id === groupNow, hidden: false },
     ...g.categories.filter((c) => c.id !== id).map((c) => ({
       kind: 'category' as const, groupId: g.id, categoryId: c.id, label: `${g.name}: ${c.name}`, here: c.id === parentNow, hidden: c.isHidden,

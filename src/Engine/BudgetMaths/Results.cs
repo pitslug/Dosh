@@ -81,6 +81,12 @@ public sealed record BudgetMonth(
 /// </summary>
 public sealed record BudgetResult(IReadOnlyList<BudgetMonth> Months)
 {
+    /// <summary>
+    /// The preparation the calculator worked from, when it made this result: the source of a category's dated activity
+    /// (<see cref="Needs.NeedHistory.DatedActivityOf"/>). Null for a result made by hand.
+    /// </summary>
+    internal BudgetCalculator.PreparedBudget? Prepared { get; init; }
+
     /// <summary>The figures for one month.</summary>
     /// <exception cref="KeyNotFoundException">The month was not in the requested range.</exception>
     public BudgetMonth Month(YearMonth month) =>

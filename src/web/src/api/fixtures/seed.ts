@@ -58,8 +58,11 @@ const seedGroups = (): SeedGroup[] => [
     // A fortnightly need, so the monthly buffer counts both kinds (SPEC 2.2): 120.00 a fortnight is 240.00 in December.
     single({ id: 'cleaner', name: 'Cleaner', kind: 'normal', need: { kind: 'fortnightly', perFortnight: 12000 }, monthNeed: 24000, allocated: 24000, spent: 12000, available: 12000, cover: 3 }),
   ] },
-  { id: 'debt', name: 'Loans and cards', systemKind: 'cardPayments', categories: [
+  // A payment group per kind, as the server keeps them (PaymentCategories.CreateForAsync, found by SystemKind).
+  { id: 'debt', name: 'Loans', systemKind: 'loanPayments', categories: [
     single({ id: 'homeloan', name: 'Home loan repayment', kind: 'loanPayment', need: { kind: 'monthly', perMonth: 320000 }, monthNeed: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, dueDate: '2026-12-21' }),
+  ] },
+  { id: 'cards', name: 'Cards', systemKind: 'cardPayments', categories: [
     single({ id: 'cardpay', name: 'Credit card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 123905, cover: 6 }),
   ] },
   { id: 'later', name: 'Later', categories: [
@@ -116,7 +119,7 @@ export function seedScheduledItems(): SeedScheduledItem[] {
  * shows no need by a date (`LoanTerms.OwnNextDue`): one holder at a time, so null while a need by a date is shown.
  */
 export type SeedLoan = Omit<LoanTerms, 'nextDue'> & { ownNextDue: string | null };
-export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'toApproveCents' | 'notClearedCents' | 'hasTransactions' | 'attentionCount' | 'loan' | 'bankFeed' | 'bankFeedStopped'>
+export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'toApproveCents' | 'notClearedCents' | 'hasTransactions' | 'attentionCount' | 'loan' | 'bankFeed' | 'bankFeedStopped' | 'owingTodayCents'>
   & { loan: SeedLoan | null; /** A loan's rates before its current one (SPEC 4.25), oldest first. */ pastRates?: LoanRateRequest[]; opening?: number;
     /** A tracking account's valuations (SPEC 4.29), oldest first: [date, cents]. */ valuations?: [string, number][] };
 
@@ -215,8 +218,6 @@ export interface BudgetSeed {
   unallocated: number;
   priorities: [string, Priority][];
   weekCountWeekday: Weekday;
-  /** The group a new card's or loan's payment category goes into; made when first needed if null. */
-  debtGroupId: string | null;
   /** Other names payees answer to (SPEC 4.12), as [payee's name, other name]. */
   otherPayeeNames?: [string, string][];
   /** Payees no transaction uses, with the category each suggests: something Budget settings can delete. */
@@ -235,7 +236,7 @@ export interface BudgetSeed {
 export function householdSeed(): BudgetSeed {
   return {
     groups: seedGroups(), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
-    unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt', bufferIds: [FIXTURE_BUFFER_ID],
+    unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', bufferIds: [FIXTURE_BUFFER_ID],
     otherPayeeNames: [['Harvest Lane Grocer', 'HARVEST LANE GROCER 0417'], ['Harvest Lane Grocer', 'Harvest Lane Gr Bayside'], ['Southern Mobile', 'STHN MOBILE PTY']],
     unusedPayees: ['Driftwood Picture Framers'],
     priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']],
@@ -292,11 +293,11 @@ export function trialSeed(): BudgetSeed {
       { id: 'tr-spending', name: 'Spending', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null },
       { id: 'tr-card', name: 'Store card', group: 'credit', trackingKind: null, isClosed: false, paymentCategoryId: 'tr-cardpay', lastReconciledAt: null, loan: null },
     ],
-    unallocated: 61000, weekCountWeekday: 'thursday', debtGroupId: 'tr-debt', priorities: [], hiddenIds: ['tr-gym'],
+    unallocated: 61000, weekCountWeekday: 'thursday', priorities: [], hiddenIds: ['tr-gym'],
   };
 }
 
 /** A budget just created: nothing in it. */
 export function emptySeed(): BudgetSeed {
-  return { groups: [], scheduled: [], txns: [], accounts: [], unallocated: 0, priorities: [], weekCountWeekday: 'friday', debtGroupId: null };
+  return { groups: [], scheduled: [], txns: [], accounts: [], unallocated: 0, priorities: [], weekCountWeekday: 'friday' };
 }

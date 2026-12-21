@@ -34,6 +34,7 @@ const { BudgetScope } = await import('../budgets/scope');
 const loanAccount = (loan: LoanTerms): Account => ({
   id: 'loan1', budgetId: 'b1', name: 'Home loan', group: 'loan', trackingKind: null, balanceCents: -100000, clearedBalanceCents: -100000, toApproveCents: 0, notClearedCents: 0,
   isClosed: false, hasTransactions: true, attentionCount: 0, paymentCategoryId: 'cat1', lastReconciledAt: null, loan, bankFeed: null, bankFeedStopped: false,
+  owingTodayCents: 100000,
 });
 const terms = (nextDue: string | null): LoanTerms =>
   ({ rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', nextDue, offsetAccountId: null });
@@ -147,5 +148,47 @@ describe('the account window\'s balance words', () => {
     const close = screen.getByRole('button', { name: 'Close account' }) as HTMLButtonElement;
     expect(close.disabled).toBe(true);
     expect(close.title).toBe('');
+  });
+});
+
+describe('the account window\'s kind for a tracking account (SPEC 4.29)', () => {
+  const tracking = (hasTransactions: boolean): Account => ({
+    ...loanAccount(terms(null)), id: 'super1', name: 'Super, Sam', group: 'tracking', trackingKind: 'super', balanceCents: 1_250_000, loan: null,
+    paymentCategoryId: null, hasTransactions, owingTodayCents: null,
+  });
+  const openDialog = (account: Account) => {
+    served.accounts = [account];
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })}>
+        <MemoryRouter><BudgetScope.Provider value="b1"><AccountDialog target={{ mode: 'edit', id: account.id }} onClose={() => {}} /></BudgetScope.Provider></MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('offers the tracking kinds only and says why, so a save can change the tracking kind but never leave Tracking', () => {
+    openDialog(tracking(false));
+    const kind = screen.getByLabelText('Kind of account') as HTMLSelectElement;
+    expect(kind.disabled).toBe(false);
+    expect(Array.from(kind.options).map((o) => o.value)).toEqual(['property', 'super', 'investment', 'other']);
+    expect(screen.getByText('A tracking account stays a tracking account. To make it another kind, close it and add a new account.')).toBeTruthy();
+    expect(screen.queryByText('The kind cannot change once the account has transactions.')).toBeNull();
+  });
+
+  it('saves a new tracking kind and sends no change of group', async () => {
+    served.sent = [];
+    openDialog(tracking(false));
+    fireEvent.change(screen.getByLabelText('Kind of account'), { target: { value: 'property' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(served.sent).toHaveLength(1));
+    expect(served.sent[0]).toMatchObject({ trackingKind: 'property' });
+    expect(served.sent[0]?.group).toBeUndefined();
+  });
+
+  it('still offers every kind on an account of another kind with no transactions', () => {
+    openDialog({ ...tracking(false), group: 'cash', trackingKind: null, id: 'cash2', name: 'Spare' });
+    const kind = screen.getByLabelText('Kind of account') as HTMLSelectElement;
+    expect(kind.disabled).toBe(false);
+    expect(Array.from(kind.options).map((o) => o.value)).toContain('super');
+    expect(Array.from(kind.options).map((o) => o.value)).toContain('cash');
   });
 });

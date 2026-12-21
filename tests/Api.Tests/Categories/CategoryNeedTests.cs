@@ -1101,8 +1101,8 @@ public class CategoryNeedTests
             (new { kind = "byDate", amountCents = 100, byDate = new { nextDue = "2027-01-07" } }, "Choose how often it repeats."),
             (new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", everyMonths = 1 } }, "Choose the date it is next due."),
             (new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", nextDue = "3000-01-07", everyMonths = 1 } }, "The date must be between 1 January 1900 and 31 December 2999."),
-            (new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", nextDue = "2027-01-07" } }, "Choose every how many months it repeats."),
-            (ByDate("2027-01-07", everyMonths: 121), "Every how many months must be from 1 to 120."),
+            (new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", nextDue = "2027-01-07" } }, "Choose how many months apart it repeats."),
+            (ByDate("2027-01-07", everyMonths: 121), "Months apart must be from 1 to 120."),
             (ByDate("2027-01-07", dayOfMonth: 32), "The day of the month must be from 1 to 31."),
             (ByDate("2027-01-20", dayOfMonth: 18), "The day must be the day of the date chosen (20), or leave it out."),
         };

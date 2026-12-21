@@ -30,6 +30,8 @@ const MARKERS = [
   'A budget keeps at most 50 scenarios.', 'Another scenario was being saved at the same moment.', 'This scenario was changed elsewhere.',
   'There is already a scenario called', 'Only a loan can be simulated.', 'This loan has nothing owing.', 'A scenario starts from a loan in this budget.',
   'The balance owing must be more than', "A scenario's name can be at most 80 characters.",
+  // A tracking account keeps its kind (SPEC 4.29): the server's refusal, which the client only shows from an answer.
+  'A tracking account cannot change kind. Close it',
 'has been reconciled again since, so this cannot be','Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam',
   'Kingfisher Craft Supplies', 'b-trial', 'fake-token-stop', 'Pinecone Lane household',
   'fake-token-busy', 'fake-token-clash', 'fake-token-unreadable', 'fake-token-too-large', 'fake-token-no-answer', 'fake-token-other-account',

@@ -287,29 +287,12 @@ describe('the Runway layout', () => {
     }
   });
 
-  it('shows the server’s Plan figure for a category with line items', async () => {
-    open('runway', { mode: 'plan' });
-    const runway = await screen.findByRole('region', { name: 'Runway' });
-    // The week's Plan figure, which is what each week column shows.
-    const utilities = must((await home().getBudget('2026-12', 'week', 'plan')).groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities'));
-    await waitFor(() => expect(must(within(runway).getByText('Utilities').closest('tr')).querySelector('td.cell')?.textContent).toBe(formatMoney(utilities.figures.planCents, true)));
-  });
-
   it('opens the explain panel when a row is selected', async () => {
     open('runway');
     const runway = await screen.findByRole('region', { name: 'Runway' });
     await waitFor(() => expect(within(runway).getByText('Council rates')).toBeTruthy());
     fireEvent.click(within(runway).getByText('Council rates'));
     expect(await panel('Council rates')).toBeTruthy();
-  });
-
-  it('fills every column with the server’s averaged figure in Plan', async () => {
-    open('runway', { mode: 'plan' });
-    const runway = await screen.findByRole('region', { name: 'Runway' });
-    // $400 a week averages $400 a week; the pays row is a week of the year's pay.
-    await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$400'));
-    expect(within(runway).getByText('Averaged amount a week. Now shows when money is needed.')).toBeTruthy();
-    expect(must(within(runway).getByText('Pay coming in').closest('tr')).querySelector('td.cell')?.textContent).toBe('$3,048');
   });
 
   it('dims the old columns and marks the runway busy while another month loads', async () => {

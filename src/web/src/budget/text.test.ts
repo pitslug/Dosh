@@ -18,7 +18,7 @@ const rates: ScheduledItem = {
 };
 const acct = (over: Partial<Account>): Account => ({
   id: 'a', budgetId: 'b1', name: 'A', group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, toApproveCents: 0, notClearedCents: 0, isClosed: false, hasTransactions: true,
-  attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...over,
+  attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, owingTodayCents: null, ...over,
 });
 const ctx: TextContext = {
   mayEdit: true, month: '2026-12', weeksInMonth: 4, weekCountWeekday: 'friday', scheduled: new Map([[rates.id, rates]]),
@@ -83,18 +83,18 @@ describe('whyText', () => {
     expect(whyText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'setAside', scheduledItemId: null, monthFigureCents: 15000 } }), ctx, 15000))
       .toBe('$150 every month.');
   });
-  it('says what has been assigned towards a need by a date, only from the server fields', () => {
+  it('says what has been counted towards a need by a date, only from the server fields', () => {
     const need = { kind: 'bill' as const, amountCents: 42000, mode: 'topUp' as const, scheduledItemId: 'si-power' };
     // The figures and balance are ignored on purpose: the sentence is the server's assigned and target, never worked out.
     const c = cat({ need, figures: fig({ availableCents: -99999 }), bill: bill({ dueDate: '2027-01-19', targetCents: 42000, assignedCents: 28000, monthsLeft: 2 }) });
-    expect(whyText(c, ctx, 12345)).toBe('$280.00 of $420.00 assigned towards 19 January; 2 months left, this one included.');
+    expect(whyText(c, ctx, 12345)).toBe('$280.00 of $420.00 counted towards 19 January; 2 months left, this one included.');
     const january = cat({ need, bill: bill({ dueDate: '2027-01-19', targetCents: 42000, assignedCents: 42000, monthsLeft: 1 }) });
-    expect(whyText(january, ctx, 0)).toBe('$420.00 of $420.00 assigned towards 19 January; 1 month left, this one included.');
+    expect(whyText(january, ctx, 0)).toBe('$420.00 of $420.00 counted towards 19 January; 1 month left, this one included.');
   });
   it('counts the dates when a need falls due more than once in its month', () => {
     const c = cat({ need: { kind: 'bill', amountCents: 150000, mode: 'topUp', scheduledItemId: 'si-rent' },
       bill: bill({ dueDate: '2026-12-18', dueCount: 2, targetCents: 300000, assignedCents: 300000, monthsLeft: 1 }) });
-    expect(whyText(c, ctx, 300000)).toBe('$3,000.00 of $3,000.00 assigned towards 2 dates in December; 1 month left, this one included.');
+    expect(whyText(c, ctx, 300000)).toBe('$3,000.00 of $3,000.00 counted towards 2 dates in December; 1 month left, this one included.');
   });
   it('says a need by a date is not active, and when a month is before its first cycle', () => {
     const need = { kind: 'bill' as const, amountCents: 6500, mode: 'topUp' as const, scheduledItemId: 'none' };
