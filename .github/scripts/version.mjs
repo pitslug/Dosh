@@ -6,7 +6,8 @@
 // `version` (the APP_VERSION build arg) and `image_tag` (an extra image tag, empty unless this is a release) to
 // GITHUB_OUTPUT, and stops the job with an error for a tag it will not publish.
 //
-// - A push of the tag vX.Y.Z on a commit on main: version X.Y.Z, image tag X.Y.Z.
+// - A push of the tag vX.Y.Z on a commit on main, above every other release tag: version X.Y.Z, image tag X.Y.Z (and
+//   the workflow moves `latest` to it, so a tag below the newest release is refused rather than moving it back).
 // - Any other build: X.Y.(Z+1)-dev.<n>+<short commit>, where vX.Y.Z is the nearest release tag behind it and n the
 //   commits since that tag, so it sorts above the release it follows and below the next one; 0.0.0-dev+<short commit>
 //   when there is no release tag at all (below the first release, which is all a build before it needs). No image tag
@@ -29,16 +30,27 @@ function release(tag) {
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
+/** Whether release `a` (three numbers) is above release `b`, comparing the numbers, never the text. */
+function above(a, b) {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
 /**
  * The version and extra image tag for one build. `ref` is GITHUB_REF, `sha` the full commit, `latest` the nearest
  * release tag behind the commit and the commits since it (`{ tag, since }`, null when there is none), `onMain` whether
- * the commit is on main.
+ * the commit is on main, `tags` every tag in the repository (only those exactly vX.Y.Z count as releases): a release
+ * tag must be above every other release tag, because its image becomes `latest`.
  */
-export function versionFor({ ref, sha, latest, onMain }) {
+export function versionFor({ ref, sha, latest, onMain, tags = [] }) {
   if (!COMMIT.test(sha ?? '')) throw new Error('The commit must be a lowercase hexadecimal hash of at least seven characters.');
   if (ref.startsWith(TAG_REF)) {
-    const version = release(ref.slice(TAG_REF.length)).join('.');
+    const tag = ref.slice(TAG_REF.length), numbers = release(tag), version = numbers.join('.');
     if (!onMain) throw new Error(`The tag v${version} is on a commit that is not on main. Tag the merged commit on main.`);
+    const newer = tags.filter((t) => t !== tag && RELEASE.test(t) && !above(numbers, release(t)));
+    if (newer.length > 0) {
+      throw new Error(`The release tag ${newer.join(', ')} is the same as or newer than v${version}: a release becomes latest, so it must be above every other release. Tag a higher version.`);
+    }
     return { version, imageTag: version };
   }
   const short = sha.slice(0, 7);
@@ -105,6 +117,11 @@ export function nearestReleaseTag(cwd) {
   return { tag: m[1], since: Number(m[2]) };
 }
 
+/** Every tag in `cwd` that is exactly vX.Y.Z, wherever it is in the history (the newest-release check). */
+export function releaseTags(cwd) {
+  return git(cwd, 'tag', '--list', 'v*').split(/\s+/).filter((t) => RELEASE.test(t));
+}
+
 /** Whether HEAD in `cwd` is on `mainRef` (HEAD is the commit at its tip or one behind it). */
 export function isOnMain(cwd, mainRef = 'origin/main') {
   try {
@@ -120,7 +137,7 @@ function main() {
   const ref = process.env.GITHUB_REF ?? '';
   const sha = process.env.GITHUB_SHA ?? git(cwd, 'rev-parse', 'HEAD');
   try {
-    const { version, imageTag } = versionFor({ ref, sha, latest: nearestReleaseTag(cwd), onMain: isOnMain(cwd) });
+    const { version, imageTag } = versionFor({ ref, sha, latest: nearestReleaseTag(cwd), onMain: isOnMain(cwd), tags: releaseTags(cwd) });
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nimage_tag=${imageTag}\n`);
     console.log(`version=${version}`);
     console.log(`image_tag=${imageTag}`);
