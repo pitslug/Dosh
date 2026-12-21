@@ -7,6 +7,7 @@ import { PAYEE_RULE_TEXT } from '../../../web/src/labels';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
 import { createBody, editBody, plainRowTakesNoCategory, type Entry } from '../../../web/src/register/entry';
 import { amountOf, amountShown } from '../amount';
+import { CANT_REACH } from '../refused';
 import { categoryOf, sideName, type Side } from '../budget/sides';
 import { PickSheet, Problem } from '../budget/sheets';
 import { NO_ANSWER_ROWS, useAccounts, useMonth, usePayees, useSigned, useWrite } from '../data';
@@ -79,12 +80,12 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
     if (await send(async () => {
       const r = await b.updateTransaction(opened.id, { ...changes, ...(waits && { approveIfReady: true }) });
       const rule = r.ruleMade ? ` ${PAYEE_RULE_TEXT.made(r.ruleMade.text, r.ruleMade.payeeName)}` : '';
-      return { words: (!r.approvedNow ? 'Saved.' : changed ? 'Saved and approved.' : `${opened.payeeName ?? 'Transaction'} approved`) + rule, stepId: r.undoStepId };
-    })) onClose();
+      return { words: saidOf(waits, changed, !!r.approvedNow, opened.payeeName) + rule, stepId: r.undoStepId };
+    }, [opened.id])) onClose();
   };
   const remove = async () => {
     if (!opened || busy) return;
-    if (await send(async () => ({ words: `${opened.payeeName ?? 'Transaction'} deleted`, stepId: (await api.forBudget(budget.id).deleteTransaction(opened.id)).undoStepId }))) onClose();
+    if (await send(async () => ({ words: `${opened.payeeName ?? 'Transaction'} deleted`, stepId: (await api.forBudget(budget.id).deleteTransaction(opened.id)).undoStepId }), [opened.id])) onClose();
   };
 
   /** The payee's first category fills a box the person has not chosen in; never income on a card, which takes none. */
@@ -94,7 +95,7 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
   };
   const chooseAccount = (a: Account) => back({ accountId: a.id, ...(a.group !== 'cash' && f.side?.id === null && { side: null }) });
 
-  if (page === 'payee') return <PayeeSheet payees={payees} known={!!payeesRead.data} failed={payeesRead.isError ? errorText(payeesRead.error, "Can't reach your server.") : ''} onPick={choosePayee} onClose={() => setPage('form')} />;
+  if (page === 'payee') return <PayeeSheet payees={payees} known={!!payeesRead.data} failed={payeesRead.isError ? errorText(payeesRead.error, CANT_REACH) : ''} onPick={choosePayee} onClose={() => setPage('form')} />;
   if (page === 'date') return <DateSheet value={f.date} onPick={(date) => back({ date })} onClose={() => setPage('form')} />;
   if (page === 'account') {
     return (
@@ -144,7 +145,7 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
         {field('Date', when(f.date), 'date', locked)}
         <View style={s.field}>
           <T color={C.muted} style={s.label}>Note</T>
-          <TextInput value={f.note} onChangeText={(note) => set({ note })} editable={!busy && !locked} accessibilityLabel="Note" underlineColorAndroid="transparent" style={s.note} />
+          <TextInput value={f.note} onChangeText={(note) => set({ note })} editable={!busy && !locked} accessibilityLabel="Note" style={s.note} />
         </View>
         {locked
           ? <T color={C.muted} style={s.foot}>The rest is changed on the website.</T>
@@ -157,6 +158,13 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
   );
 }
 
+/** What a save of a stored row did: a row that waited may have been left waiting by the server, changed or not. */
+function saidOf(waited: boolean, changed: boolean, approvedNow: boolean, payee: string | null): string {
+  if (!waited) return 'Saved.';
+  if (approvedNow) return changed ? 'Saved and approved.' : `${payee ?? 'Transaction'} approved`;
+  return changed ? 'Saved, not approved.' : 'Not approved. Open it again to check it.';
+}
+
 /** `known` is false until the payees have been read: a new one is offered only once it is certain none has the name. */
 function PayeeSheet({ payees, known, failed, onPick, onClose }: { payees: Payee[]; known: boolean; failed: string; onPick: (name: string) => void; onClose: () => void }) {
   const [search, setSearch] = useState('');
@@ -165,7 +173,7 @@ function PayeeSheet({ payees, known, failed, onPick, onClose }: { payees: Payee[
   const fresh = known && typed && !payees.some((p) => p.name.toLocaleLowerCase() === q);
   return (
     <Sheet title="Payee" onClose={onClose} size="tall">
-      <TextInput value={search} onChangeText={setSearch} placeholder="Search or add" placeholderTextColor={C.muted} accessibilityLabel="Search payees" autoCorrect={false} underlineColorAndroid="transparent" autoFocus style={s.search} />
+      <TextInput value={search} onChangeText={setSearch} placeholder="Search or add" placeholderTextColor={C.muted} accessibilityLabel="Search payees" autoCorrect={false} autoFocus style={s.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
         {fresh ? <Row first name={`Add “${typed}”`} right={<Icon name="plus" size={20} color={C.now} />} onPress={() => onPick(typed)} /> : null}
         {hits.map((p, i) => <Row key={p.id} first={i === 0 && !fresh} name={p.name} onPress={() => onPick(p.name)} />)}

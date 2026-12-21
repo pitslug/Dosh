@@ -115,7 +115,7 @@ export function PickSheet({ data, title, not = null, spending = false, suggested
   const held = <T face="bold" color={data.unallocatedCents < 0 ? C.over : C.ink}>{formatMoney(data.unallocatedCents)}</T>;
   return (
     <Sheet title={title} onClose={onClose} size="tall">
-      <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} underlineColorAndroid="transparent" style={s.search} />
+      <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} style={s.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
         {onSplit !== undefined && !q && <Row first name="Split between categories" sub={onSplit ? undefined : 'Enter the amount first'} right={onSplit ? <Icon name="right" size={16} /> : undefined} onPress={onSplit ?? undefined} />}
         {first.length > 0 && (

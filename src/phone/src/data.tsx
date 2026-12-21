@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { focusManager, keepPreviousData, QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type Api } from '../../web/src/api/api';
 import type { Account, Budget, BudgetMonth, Id, IsoMonth, Me } from '../../web/src/api/types';
 import { toIso, toIsoMonth } from '../../web/src/dates';
@@ -86,6 +86,8 @@ export interface Signed {
   free: () => void;
   /** Sends an approval when those before it are done; `going` holds the rows on their way (`useOneAtATime`). */
   inTurn: (budgetId: Id, rows: Id[], ask: () => Promise<Done>) => void;
+  /** Holds rows in `going` until `until` settles: a change sent from elsewhere, until its list has been read again. */
+  keep: (rows: Id[], until: Promise<unknown>) => void;
   going: ReadonlySet<Id>;
 }
 export const SignedContext = createContext<Signed | null>(null);
@@ -123,10 +125,14 @@ export function usePayees() {
  */
 export function useRows(list: RowsOf) {
   const { api, budget } = useSigned();
-  const read = useQuery({ queryKey: keys.rows(budget.id, list), queryFn: () => api.forBudget(budget.id).listAllTransactions(list), placeholderData: keepPreviousData });
-  const last = useRef(read.data);
-  if (read.data) last.current = read.data;
-  return { data: read.data ?? last.current, isError: read.isError, error: read.error, refetch: read.refetch, settled: read.isSuccess && !read.isPlaceholderData };
+  const read = useQuery({ queryKey: keys.rows(budget.id, list), queryFn: () => api.forBudget(budget.id).listAllTransactions(list) });
+  return { data: useLast(read.data), isError: read.isError, error: read.error, refetch: read.refetch, settled: read.isSuccess };
+}
+/** The last value there was, kept while the next is read and when reading it fails. */
+export function useLast<T>(value: T | undefined): T | undefined {
+  const last = useRef(value);
+  if (value !== undefined) last.current = value;
+  return last.current;
 }
 /** How many transactions wait for the person, in the whole budget: each once, whatever it waits for. */
 export const useWaitingCount = () => useRows({ attention: true, limit: 1 }).data?.totalCount ?? 0;
@@ -145,27 +151,32 @@ export interface Done { month?: BudgetMonth; words: string; stepId: Id | null }
  */
 export function useWrite(budgetId: Id, unanswered: string = NO_ANSWER) {
   const qc = useQueryClient();
-  const { say, hold, free } = useSigned();
+  const { say, hold, free, keep } = useSigned();
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
-  async function send(ask: () => Promise<Done>): Promise<boolean> {
+  /** `rows`: the transactions the change is to, which take no other press until their list has been read again. */
+  async function send(ask: () => Promise<Done>, rows: Id[] = []): Promise<boolean> {
     if (!hold()) {
       if (!busy) setProblem(STILL_SAVING);
       return false;
     }
     setBusy(true);
     setProblem('');
+    // The rows are marked from the moment the change is on its way: let go at once on a refusal, otherwise once read again.
+    let release = () => undefined as void;
+    keep(rows, new Promise<void>((done) => { release = done; }));
     try {
       const done = await ask();
       const { month } = done;
-      void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)], month && (() => qc.setQueryData(keys.month(budgetId, month.month), { ...month, undoStepId: null }))).catch(() => undefined);
+      void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)], month && (() => qc.setQueryData(keys.month(budgetId, month.month), { ...month, undoStepId: null }))).catch(() => undefined).then(release);
       say({ text: done.words, undo: done.stepId ? { budgetId, stepId: done.stepId } : undefined });
       return here.current;
     } catch (e) {
       const refused = wasRefused(e);
-      if (!refused) void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)]).catch(() => undefined);
+      if (refused) release();
+      else void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)]).catch(() => undefined).then(release);
       const words = refused ? e.message : unanswered;
       if (here.current) setProblem(words); else say({ text: words });
       return false;
@@ -188,10 +199,21 @@ export function useOneAtATime(qc: QueryClient, say: (said: Said) => void) {
   const marked = useRef(new Set<Id>()), gone = useRef(false);
   const [saving, setSaving] = useState(false);
   const [going, setGoing] = useState<ReadonlySet<Id>>(new Set());
-  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
+  // The queue waits for the hold to be given back, or for the person to go.
+  const freed = useRef<(() => void) | null>(null);
+  const wake = useCallback(() => { const go = freed.current; freed.current = null; go?.(); }, []);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; wake(); }; }, [wake]);
   const show = useCallback(() => { setSaving(held.current || running.current); setGoing(new Set(marked.current)); }, []);
   const hold = useCallback(() => { if (held.current) return false; held.current = true; show(); return true; }, [show]);
-  const free = useCallback(() => { held.current = false; show(); }, [show]);
+  const free = useCallback(() => { held.current = false; show(); wake(); }, [show, wake]);
+  // A row stays marked until the list has been read again, whichever way its change was sent, or it could be pressed while it
+  // is still drawn as it was.
+  const keep = useCallback((ids: Id[], until: Promise<unknown>) => {
+    if (!ids.length) return void until.catch(() => undefined);
+    for (const id of ids) marked.current.add(id);
+    show();
+    void until.catch(() => undefined).then(() => { for (const id of ids) marked.current.delete(id); show(); });
+  }, [show]);
   const inTurn = useCallback((budgetId: Id, ids: Id[], ask: () => Promise<Done>) => {
     if (ids.some((id) => marked.current.has(id))) return; // pressed already
     for (const id of ids) marked.current.add(id);
@@ -201,7 +223,7 @@ export function useOneAtATime(qc: QueryClient, say: (said: Said) => void) {
     show();
     void (async () => {
       for (let next = queue.current.shift(); next; next = queue.current.shift()) {
-        while (!gone.current && !hold()) await new Promise((done) => setTimeout(done, 40));
+        while (!gone.current && !hold()) await new Promise<void>((done) => { freed.current = done; });
         if (gone.current) return;
         const { budgetId: at, ids: rows, ask: sent } = next;
         let said: Said;
@@ -213,15 +235,14 @@ export function useOneAtATime(qc: QueryClient, say: (said: Said) => void) {
         }
         held.current = false;
         say(said);
-        // A row stays marked until the list has been read again, or it could be pressed while it is still drawn as it was.
         void refreshAfterWrite(qc, at, [keys.all(at)]).catch(() => undefined).then(() => { for (const id of rows) marked.current.delete(id); show(); });
       }
       running.current = false;
       show();
     })();
   }, [hold, qc, say, show]);
-  const drop = useCallback(() => { gone.current = true; }, []);
-  return { saving, hold, free, going, inTurn, drop };
+  const drop = useCallback(() => { gone.current = true; wake(); }, [wake]);
+  return { saving, hold, free, going, inTurn, keep, drop };
 }
 
 /** Undoes one step, answering the words for it. A lost answer is asked again once: a repeat of an undo changes nothing (docs/SPEC.md 4.14). */
