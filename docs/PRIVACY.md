@@ -23,7 +23,7 @@ Only to show and budget your household's money in that copy. It is not used for 
 - It is stored in that copy's own database, on equipment the person who runs it controls.
 - Only people that person has given access can see it.
 - It is never sold, never shared with anyone else, and never used for advertising. Dosh sends it nowhere else, in Australia or overseas.
-- If the person who runs that copy turns on AI assistant, the assistant they connect can read that budget, including bank transactions. What it reads goes to the company that runs the assistant, which may be overseas.
+- If the person who runs that copy turns on AI assistant, the assistant they connect can read that budget, including bank transactions. What it reads goes to the company that runs the assistant, which may be overseas. If the person who runs that copy allows it, the assistant can also categorise and approve bank transactions that are waiting.
 - If you use the Android app, it talks only to that copy and, when you press Update, to GitHub to download the new version.
 - Any backups are that person's own, kept where they choose.
 - openfeed keeps its own copy, under its own privacy policy and the Consumer Data Right rules.

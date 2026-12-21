@@ -2881,7 +2881,7 @@ The key's hold makes turning it off final: a change on its way when the key is t
 
 **In the client.** Budget settings, AI assistant: a second tick under payees, "Let it categorise and approve", off and unavailable until payees are included. An assistant already connected may have to be reconnected to see it, and the page says so when it is turned on. All accounts: the banner says how many the assistant changed, with Show only these; the Category filter's Show section offers "Changed by the assistant" while there are any; under that filter the selection bar has Checked, before Approve. Both registers: a small "AI" after the category, whose words are "Approved by the AI assistant, 22 December", "Category set by the AI assistant, 22 December" or "Category set and approved by the AI assistant, 22 December". The Android app shows no mark: such a row reads there as any other. Mock-ups: `mockups/budget-settings.html?as=admin`, `mockups/all-accounts.html?category=assistant`.
 
-**Privacy notice.** Its sentence about the assistant gains what it may do; the words are the owner's to approve.
+**Privacy notice.** Its paragraph about the assistant gains a sentence on what it may do (the owner's approved words, 21 December 2026): "If the person who runs that copy allows it, the assistant can also categorise and approve bank transactions that are waiting."
 
 **Logs.** `AssistantChanged` (information): the budget's id, the key's id, the tool, how many changed and how many were refused.
 
