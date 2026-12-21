@@ -12,7 +12,7 @@ const result = {
   tiles: { paidOff: '2030-01-01', cleared: true },
   series: {
     strategy: [point('2026-01-01', 50_000_00, 1_000_00, 0), point('2028-01-01', 20_000_00, 5_000_00, 3_000_00), point('2030-01-01', 0, 9_000_00, 4_000_00)],
-    minimum: [point('2026-01-01', 50_000_00, 0, 0), point('2030-01-01', 30_000_00, 0, 8_000_00), point('2032-07-01', 15_000_00, 0, 11_000_00), point('2035-01-01', 0, 0, 13_000_00)],
+    minimum: [point('2026-01-01', 50_000_00, 0, 0), point('2028-01-01', 40_000_00, 0, 5_000_00), point('2030-01-01', 30_000_00, 0, 8_000_00), point('2032-07-01', 15_000_00, 0, 11_000_00), point('2035-01-01', 0, 0, 13_000_00)],
     withoutRecycling: null, holdingBack: null,
   },
 } as unknown as SimulationResult;
@@ -21,7 +21,7 @@ describe('the balance chart’s tip', () => {
   it('while your strategy runs shows both lines and the strategy’s figures on its point’s date', () => {
     const t = balanceTip(result, '2027-06-01');
     expect(t?.date).toBe('2028-01-01');
-    expect(t?.rows).toEqual([['Minimum only', '$30,000'], ['Your strategy', '$20,000'], ['Offset', '$5,000'], ['Net owing', '$15,000'], ['Interest so far', '$3,000']]);
+    expect(t?.rows).toEqual([['Minimum only', '$40,000'], ['Your strategy', '$20,000'], ['Offset', '$5,000'], ['Net owing', '$15,000'], ['Interest so far', '$3,000']]);
   });
 
   it('after your strategy has ended shows only what belongs to the minimum line’s date: no offset or interest from the strategy’s end', () => {
@@ -36,10 +36,19 @@ describe('the balance chart’s tip', () => {
     expect(t?.rows.map(([k]) => k)).toEqual(['Minimum only', 'Your strategy', 'Offset', 'Net owing', 'Interest so far']);
   });
 
+  it('leaves minimum only out when it has no point on the strategy point’s date (a lump sum between repayments)', () => {
+    const lump = { ...result, series: { ...result.series,
+      strategy: [result.series.strategy[0], point('2027-03-15', 30_000_00, 2_000_00, 2_000_00), ...result.series.strategy.slice(1)] } } as SimulationResult;
+    const t = balanceTip(lump, '2027-03-10');
+    expect(t?.date).toBe('2027-03-15');
+    expect(t?.rows).toEqual([['Your strategy', '$30,000'], ['Offset', '$2,000'], ['Net owing', '$28,000'], ['Interest so far', '$2,000']]);
+  });
+
   it('past both ends, with minimum only ending first, shows the strategy’s last point', () => {
-    const later = { ...result, series: { ...result.series, minimum: result.series.minimum.slice(0, 2) } } as SimulationResult;
+    const later = { ...result, series: { ...result.series, minimum: result.series.minimum.slice(0, 3) } } as SimulationResult;
     const t = balanceTip(later, '2031-01-01');
     expect(t?.date).toBe('2030-01-01');
+    expect(t?.rows[0]).toEqual(['Minimum only', '$30,000']);
     expect(t?.rows[1]).toEqual(['Your strategy', '$0']);
   });
 });

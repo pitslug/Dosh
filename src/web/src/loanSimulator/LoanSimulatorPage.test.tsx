@@ -363,6 +363,52 @@ describe('scenarios', () => {
     await waitFor(() => expect(where()?.startsWith(away)).toBe(true));
   });
 
+  it('Getting started in the budget menu keeps its own handler: Stay goes back to the menu’s button, Leave reopens the card', async () => {
+    localStorage.setItem(`getting-started:${B}`, 'hidden');
+    await openMortgage();
+    type('Your repayment, per fortnight', '2,960.00');
+    const menu = () => screen.getByRole('button', { name: /budget menu$/ });
+    fireEvent.click(menu());
+    fireEvent.click(await screen.findByRole('link', { name: 'Getting started' }));
+    const q = await screen.findByRole('alertdialog');
+    expect(where()).toBe(PAGE);
+    // A key still held from the link answers nothing.
+    expect(fireEvent.keyDown(within(q).getByRole('button', { name: 'Stay' }), { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.click(within(q).getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(document.activeElement).toBe(menu()));
+    expect(where()).toBe(PAGE);
+    fireEvent.click(menu());
+    fireEvent.click(await screen.findByRole('link', { name: 'Getting started' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(where()).toBe(`/b/${B}/budget`));
+    expect(await screen.findByRole('region', { name: 'Getting started' })).toBeTruthy();
+  });
+
+  it('a link while another question is open or a save is on its way asks nothing new and stays', async () => {
+    const calls = holdCalls(fixtures(), ['replaceLoanScenario']);
+    calls.on = false;
+    await openMortgage();
+    type('Your repayment, per fortnight', '2,970.00');
+    const accounts = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Accounts' });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(accounts);
+    expect(screen.getByText('Delete the scenario Mortgage?')).toBeTruthy();
+    expect(screen.queryByText(/Leave this page\?/)).toBeNull();
+    expect(where()).toBe(PAGE);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
+    calls.on = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.held.length).toBe(1));
+    try {
+      fireEvent.click(accounts);
+      expect(screen.queryByText(/Leave this page\?/)).toBeNull();
+      expect(where()).toBe(PAGE);
+    } finally {
+      await must(calls.held[0]).release();
+    }
+    await waitFor(() => expect(screen.queryByText('Not saved')).toBeNull());
+  });
+
   it('a link in the app asks nothing when nothing is unsaved', async () => {
     await openMortgage();
     const accounts = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Accounts' });

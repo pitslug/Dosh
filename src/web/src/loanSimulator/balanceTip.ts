@@ -15,8 +15,11 @@ export function balanceTip({ series, tiles }: Pick<SimulationResult, 'series' | 
   if (last && (last.date >= iso || !b || b.date <= last.date)) {
     const s = pointAt(series.strategy, iso);
     if (!s) return null;
+    // Minimum only's figure only from a point of its own on that date (a lump sum or redraw dates a strategy point between
+    // its repayments); otherwise its row is left out, never filled in from another date.
     const m = pointAt(series.minimum, s.date);
-    return { date: s.date, rows: [['Minimum only', wholeMoney(m?.balanceCents ?? 0)], ['Your strategy', wholeMoney(s.balanceCents)], ['Offset', wholeMoney(s.offsetCents)],
+    const min: [string, string][] = m?.date === s.date ? [['Minimum only', wholeMoney(m.balanceCents)]] : [];
+    return { date: s.date, rows: [...min, ['Your strategy', wholeMoney(s.balanceCents)], ['Offset', wholeMoney(s.offsetCents)],
       ['Net owing', wholeMoney(s.netOwingCents)], ['Interest so far', wholeMoney(s.interestToDateCents)]] };
   }
   if (!b) return null;

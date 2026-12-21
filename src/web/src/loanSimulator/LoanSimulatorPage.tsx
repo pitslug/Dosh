@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { UNSAFE_NavigationContext, useLocation, useNavigate, type To } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
 import type { LoanScenario, SimulationInputs, SimulationResult } from '../api/types';
@@ -10,6 +10,7 @@ import { today } from '../clock';
 import { monthShortYear, shortDate, shortDateYear, toIso } from '../dates';
 import { formatMoney } from '../money';
 import { keys, refreshAfterWrite, useAccounts, useValuations, valuationsQuery } from '../queries';
+import { focusHome } from '../shell/focusHome';
 import { useToast } from '../ui/Toast';
 import { useFocusTarget } from '../ui/useFocusTarget';
 import { blankForm, bodyOf, formOf, moneyEntry, PROPERTY_GROWTH_MAX_BP, PROPERTY_GROWTH_MIN_BP, rateEntry, refreshed, refreshWords, type ListKind, type SimForm } from './form';
@@ -37,8 +38,8 @@ type Ask =
   | { kind: 'saveas' | 'rename'; name: string; err: string; then?: Next }
   | { kind: 'delete'; err: string }
   | { kind: 'leave'; then: Next; err: string }
-  /** A link in the app that leaves this page, followed only on Leave. */
-  | { kind: 'away'; to: string; err: string };
+  /** A move to another page of the app (a link, the budget menu), made only on Leave (`leaving`). */
+  | { kind: 'away'; err: string };
 
 const dirtyOf = (c: Current | null) => !!c?.form && (c.saved === null || c.saved.name !== c.name || c.saved.form !== JSON.stringify(c.form));
 
@@ -111,24 +112,33 @@ export function LoanSimulatorPage() {
     window.addEventListener('beforeunload', onLeave);
     return () => window.removeEventListener('beforeunload', onLeave);
   }, [dirty]);
-  // A link in the app that leaves this page asks in the bar first. The router here is not a data router, so it has no
-  // blocker: a plain left click on a link to another address of this app is held before the link's own handler sees it.
+  // A move to another page of the app asks in the bar first. The router here is not a data router, so it has no blocker:
+  // while there are changes not saved the router's own push is held, so a link runs all of its own handler (its state,
+  // the budget menu closing) and only the move itself waits for Leave. A replace is the app correcting the address (sign
+  // out, a budget gone), never a person leaving, and goes at once. Back and Forward are not asked about (TODO.md).
+  const { navigator: routerNav } = useContext(UNSAFE_NavigationContext);
   const here = location.pathname + location.search;
+  const hereRef = useRef(here);
+  hereRef.current = here;
+  /** The held move, made on Leave. */
+  const leaving = useRef<(() => void) | null>(null);
+  const holdingRef = useRef(false);
+  holdingRef.current = busy || ask !== null;
   useEffect(() => {
     if (!dirty) return;
-    const onClick = (e: MouseEvent) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
-      if (!(a instanceof HTMLAnchorElement) || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
-      const url = new URL(a.href, window.location.href);
-      if (url.origin !== window.location.origin || url.pathname + url.search === here) return;
-      e.preventDefault();
-      e.stopPropagation();
-      openAsk({ kind: 'away', to: url.pathname + url.search + url.hash, err: '' });
+    const push = routerNav.push;
+    routerNav.push = (to: To, state?: unknown, opts?: Parameters<typeof push>[2]) => {
+      const go = () => push.call(routerNav, to, state, opts);
+      const path = typeof to === 'string' ? new URL(to, window.location.origin + hereRef.current) : to;
+      if ((path.pathname ?? hereRef.current.split('?')[0]) + (path.search ?? '') === hereRef.current) { go(); return; }
+      // Another question, or a save on its way: the move is held and nothing new is asked.
+      if (holdingRef.current) return;
+      leaving.current = go;
+      holdingRef.current = true;
+      openAsk({ kind: 'away', err: '' });
     };
-    document.addEventListener('click', onClick, true);
-    return () => document.removeEventListener('click', onClick, true);
-  }, [dirty, here]);
+    return () => { routerNav.push = push; };
+  }, [dirty, routerNav]);
 
   const loanName = (id: string | null) => (id ? accounts?.find((a) => a.id === id)?.name ?? null : null);
   const show = useCallback((next: Current) => {
@@ -278,7 +288,7 @@ export function LoanSimulatorPage() {
       if (await saveOver(c, fail)) void perform(a.then);
       return;
     }
-    if (a.kind === 'away') { navigate(a.to); return; }
+    if (a.kind === 'away') { leaving.current?.(); return; }
     const name = askRef.current?.value ?? a.name;
     if (a.kind === 'rename') {
       if (c.id === null || !c.saved?.body) {
@@ -393,11 +403,23 @@ export function LoanSimulatorPage() {
     askOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setAsk(a);
   };
-  /** Puts the bar's question away unanswered: the focus goes back to what asked, or to the picker when that has gone. */
+  /**
+   * Puts the bar's question away unanswered: the focus goes back to what asked, or when that has gone to the picker; for a
+   * move away whose link has gone (the budget menu closes behind it), to where a closed dialog's focus goes (`focusHome`:
+   * the budget menu's button here), then the picker.
+   */
   function putAway() {
+    const kind = ask?.kind;
     setAsk(null);
     const back = askOpener.current;
-    setTimeout(() => (back?.isConnected && !(back as HTMLButtonElement).disabled ? back : pickerRef.current)?.focus());
+    setTimeout(() => {
+      if (back?.isConnected && !(back as HTMLButtonElement).disabled) { back.focus(); return; }
+      if (kind === 'away') {
+        focusHome();
+        if (document.activeElement && document.activeElement !== document.body) return;
+      }
+      pickerRef.current?.focus();
+    });
   }
 
   const onAskKey = (e: KeyboardEvent) => {
@@ -475,7 +497,7 @@ export function LoanSimulatorPage() {
         onAnswerLeave={(choice) => {
           if (choice === 'cancel') putAway();
           else if (choice === 'discard' && ask.kind === 'leave') void perform(ask.then);
-          else if (choice === 'discard' && ask.kind === 'away') navigate(ask.to);
+          else if (choice === 'discard' && ask.kind === 'away') leaving.current?.();
           else void answerAsk(true);
         }} />}
 
@@ -513,12 +535,14 @@ function AskBar({ ask, name, inputRef, yesRef, onKey, onAnswer, onAnswerLeave }:
     );
   }
   if (ask.kind === 'away') {
-    // Stay takes the focus: Enter or a slip of the hand keeps what was typed.
+    // Stay takes the focus: Enter or a slip of the hand keeps what was typed. A key still held from the link that asked
+    // (its repeat) answers nothing.
+    const heldKey = (e: KeyboardEvent) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
     return (
       <div className="selbar" role="alertdialog" aria-labelledby="ask-q" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onAnswerLeave('cancel'); } }}>
         <b id="ask-q">{name} has changes not saved. Leave this page?</b>
-        <button type="button" className="btn ghost" onClick={() => onAnswerLeave('discard')}>Leave</button>
-        <button type="button" className="btn" ref={yesRef} onClick={() => onAnswerLeave('cancel')}>Stay</button>{err}
+        <button type="button" className="btn ghost" onKeyDown={heldKey} onClick={() => onAnswerLeave('discard')}>Leave</button>
+        <button type="button" className="btn" ref={yesRef} onKeyDown={heldKey} onClick={() => onAnswerLeave('cancel')}>Stay</button>{err}
       </div>
     );
   }
