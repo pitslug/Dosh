@@ -70,8 +70,12 @@ function layOut() {
 }
 const topOf = (el: Element) => el.getBoundingClientRect().top;
 // jsdom has no PointerEvent, so pointer events are sent as mouse events of the pointer types.
-const pointer = (target: EventTarget, type: string, clientY: number) =>
-  fireEvent(target as Element, new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 60, clientY, button: 0 }));
+// A move carries the button held (`buttons: 1`) unless `buttons` says otherwise; `pointerId` is 1 unless given.
+function pointer(target: EventTarget, type: string, clientY: number, { pointerId = 1, buttons = type === 'pointermove' ? 1 : 0 } = {}) {
+  const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 60, clientY, button: 0, buttons });
+  Object.defineProperty(e, 'pointerId', { value: pointerId });
+  return fireEvent(target as Element, e);
+}
 /** Presses `row`'s grip, moves past the 4 px that start a drag, then to `y`. */
 function pickUp(row: HTMLElement, y: number) {
   const from = topOf(row) + 10;
@@ -97,9 +101,13 @@ describe('a row of the Categories window', () => {
     expect(more('Fuel').getAttribute('aria-haspopup')).toBe('menu');
     // The grip is for the mouse and touch only (owner, 21 December 2026): never a keyboard stop, hidden from screen readers.
     const grip = gripOf(fuel);
-    expect(grip.tabIndex).toBe(-1);
-    expect(grip.getAttribute('aria-hidden')).toBe('true');
-    expect(gripOf(headEl('Living')).tabIndex).toBe(-1);
+    // No control at all: not a button, no tab stop, nothing a screen reader reads.
+    for (const g of [grip, gripOf(headEl('Living'))]) {
+      expect(g.tagName).toBe('SPAN');
+      expect(g.hasAttribute('tabindex')).toBe(false);
+      expect(g.getAttribute('role')).toBe('presentation');
+      expect(g.getAttribute('aria-hidden')).toBe('true');
+    }
   });
 
   it('a hidden row keeps Show beside ⋯', async () => {
@@ -184,6 +192,39 @@ describe('the row menu', () => {
     expect(menuWords()).toEqual(['Rename', 'Add a line item', 'Show', 'Move to…', 'Merge into…', 'Delete…']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Show' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith('holiday', { isHidden: false }));
+    // Show leaves the row once it is shown: the focus is on the row's ⋯, before and after the refresh.
+    await waitFor(() => expect(within(rowEl('Holiday')).queryByRole('button', { name: 'Show Holiday' })).toBeNull());
+    expect(document.activeElement).toBe(more('Holiday'));
+  });
+
+  it('the row’s own Show puts the focus on its ⋯, which stays once the row is shown', async () => {
+    await home().hideCategory('2026-12', 'holiday');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Show Holiday' }));
+    await waitFor(() => expect(within(rowEl('Holiday')).queryByRole('button', { name: 'Show Holiday' })).toBeNull());
+    expect(document.activeElement).toBe(more('Holiday'));
+  });
+
+  it('⋯ pressed while its menu is open closes it; a later press of ⋯ opens it again', async () => {
+    await categories();
+    fireEvent.click(more('Fuel'));
+    expect(menu()).toBeTruthy();
+    // The press closes the menu (its mousedown) and its click opens nothing.
+    fireEvent.pointerDown(more('Fuel'));
+    fireEvent.mouseDown(more('Fuel'));
+    expect(menu()).toBeNull();
+    fireEvent.click(more('Fuel'), { detail: 1 });
+    expect(menu()).toBeNull();
+    // A press that ends without a click (released elsewhere) is forgotten: the next click opens the menu.
+    fireEvent.click(more('Fuel'));
+    expect(menu()).toBeTruthy();
+    fireEvent.pointerDown(more('Fuel'));
+    fireEvent.mouseDown(document.body);
+    expect(menu()).toBeNull();
+    pointer(document, 'pointerup', 10);
+    await act(() => new Promise((r) => { setTimeout(r, 0); }));
+    fireEvent.click(more('Fuel'), { detail: 1 });
+    expect(menu()).toBeTruthy();
   });
 
   it('Move to… opens the list under ⋯; Escape gives ⋯ the focus back', async () => {
@@ -433,6 +474,47 @@ describe('drag to reorder', () => {
     expect(order).toHaveBeenCalledTimes(1);
     expect(update).not.toHaveBeenCalled();
   });
+
+  it('a drop in another list keeps the focus that was in the row: it goes to the row’s ⋯ there', async () => {
+    layOut();
+    await categories();
+    act(() => more('Fuel').focus());
+    dragTo(rowEl('Fuel'), topOf(rowEl('Holiday')) + 2);
+    await waitFor(() => expect(namesIn('Later')).toContain('Fuel'));
+    await waitFor(() => expect(document.activeElement).toBe(more('Fuel')));
+  });
+
+  for (const [how, end] of [
+    ['another pointer’s release', () => pointer(document, 'pointerup', 0, { pointerId: 2 })],
+    ['a move with no button held', () => pointer(document, 'pointermove', 0, { buttons: 0 })],
+    ['the window losing the focus', () => fireEvent.blur(window)],
+    ['a lost pointer capture', () => fireEvent(gripOf(rowEl('Fuel')), new Event('lostpointercapture'))],
+  ] as const) {
+    it(`a drag follows only its own pointer, and ends with nothing sent on ${how}`, async () => {
+      layOut();
+      const order = vi.spyOn(home(), 'orderCategories');
+      await categories();
+      const y = topOf(rowEl('Groceries')) + 2;
+      pickUp(rowEl('Fuel'), y);
+      expect(document.querySelector('.cw-dropline')).toBeTruthy();
+      act(() => { end(); });
+      if (how === 'another pointer’s release') {
+        // Another finger's release is not this drag's: it goes on, and its own release drops it.
+        expect(document.querySelector('.cw-dropline')).toBeTruthy();
+        expect(order).not.toHaveBeenCalled();
+        pointer(document, 'pointerup', y);
+        await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
+        return;
+      }
+      expect(document.querySelector('.cw-dropline')).toBeNull();
+      expect(document.body.classList.contains('cw-dragging')).toBe(false);
+      // A release that comes later, anywhere, sends nothing, and keys are the window's again: Escape closes it.
+      pointer(document, 'pointerup', y);
+      fireEvent.keyDown(more('Fuel'), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+      expect(order).not.toHaveBeenCalled();
+    });
+  }
 
   it('a press on a grip while a menu is open closes the menu and starts no drag', async () => {
     layOut();

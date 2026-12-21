@@ -51,9 +51,9 @@
   /* After a choice, the focus goes where the row's control for it still is: Show on a hidden row, otherwise ⋯. */
   const rowFocus = id => { const it = find(id); return it && it.hidden ? `[data-w="cat-hide"][data-id="${id}"]` : MENU(id); };
   const GRIP = '<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></g></svg>';
-  /* The grip is mouse and touch only (owner, 21 December 2026): never a keyboard stop, and hidden from screen readers; the
-     keyboard's way is ↑, ↓ and Move to… in the row menu. */
-  const gripHtml = (id, kind) => `<button type="button" class="grip" tabindex="-1" aria-hidden="true" data-drag="${kind}" data-id="${id}"${C.busy ? ' aria-disabled="true"' : ''}>${GRIP}</button>`;
+  /* The grip is mouse and touch only (owner, 21 December 2026): no control at all, so it never takes the focus and screen
+     readers skip it; the keyboard's way is ↑, ↓ and Move to… in the row menu. */
+  const gripHtml = (id, kind) => `<span class="grip" role="presentation" aria-hidden="true" data-drag="${kind}" data-id="${id}"${C.busy ? ' aria-disabled="true"' : ''}>${GRIP}</span>`;
   const arrowsHtml = (w, it, i, n, label) => `<button type="button" class="btn ghost sm" aria-label="Move ${label} up" data-w="${w}-up" data-id="${it.id}" ${i === 0 || C.busy ? 'aria-disabled="true"' : ''}>↑</button>
          <button type="button" class="btn ghost sm" aria-label="Move ${label} down" data-w="${w}-down" data-id="${it.id}" ${i === n - 1 || C.busy ? 'aria-disabled="true"' : ''}>↓</button>`;
   const moreHtml = (id, name, kind) => `<button type="button" class="btn ghost sm more" aria-label="More for ${esc(name)}" title="More" aria-haspopup="menu" aria-expanded="${C.menu?.id === id}" data-w="menu" data-kind="${kind}" data-id="${id}">⋯</button>`;

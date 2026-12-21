@@ -77,6 +77,8 @@ interface Spot {
 interface Drag {
   id: string; level: Level; name: string; sx: number; sy: number; px: number; py: number;
   started: boolean; spot: Spot | null; scroller: number | null; stop: () => void;
+  /** The pointer that pressed the grip: every other pointer is ignored. */
+  pointerId: number | undefined;
 }
 /** What a drag draws: the row dimmed where it is, the name beside the pointer, and a line where it will land (none: here). */
 interface DragShown { id: string; name: string; px: number; py: number; line: { left: number; top: number; width: number; words: string } | null }
@@ -247,10 +249,19 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     e.preventDefault();
     if (orderingNow.current) return;
     if (menuRef.current || moving || mergePick) { setMenu(null); setMoving(null); setMergePick(null); return; }
-    try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* a pointer the browser no longer tracks */ }
-    const move = (ev: MouseEvent) => dragMove(ev.clientX, ev.clientY);
-    const up = () => { if (dragRef.current?.started) dropDrag(); else endDrag(); };
-    const cancel = () => endDrag();
+    const grip = e.currentTarget, pointerId = e.pointerId as number | undefined;
+    try { grip.setPointerCapture?.(e.pointerId); } catch { /* a pointer the browser no longer tracks */ }
+    // A drag ends on its own pointer's release or cancel, a lost capture, the window losing the focus, a move with no button
+    // held (a release the window never saw), Escape, or the window closing; it follows only the pointer that pressed it.
+    const mine = (ev: Event) => (ev as PointerEvent).pointerId === pointerId;
+    const move = (ev: MouseEvent) => {
+      if (!mine(ev)) return;
+      if (ev.buttons === 0) { endDrag(); return; }
+      dragMove(ev.clientX, ev.clientY);
+    };
+    const up = (ev: Event) => { if (!mine(ev)) return; if (dragRef.current?.started) dropDrag(); else endDrag(); };
+    const cancel = (ev: Event) => { if (mine(ev)) endDrag(); };
+    const lost = () => endDrag();
     const key = (ev: globalThis.KeyboardEvent) => {
       if (!dragRef.current?.started) return;
       ev.preventDefault();
@@ -258,12 +269,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       if (ev.key === 'Escape') endDrag();
     };
     const d: Drag = {
-      id, level, name, sx: e.clientX, sy: e.clientY, px: e.clientX, py: e.clientY, started: false, spot: null, scroller: null,
+      id, level, name, sx: e.clientX, sy: e.clientY, px: e.clientX, py: e.clientY, started: false, spot: null, scroller: null, pointerId,
       stop: () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', cancel);
         window.removeEventListener('keydown', key, true);
+        window.removeEventListener('blur', lost);
+        grip.removeEventListener('lostpointercapture', lost);
         if (d.scroller !== null) window.clearInterval(d.scroller);
       },
     };
@@ -271,6 +284,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', cancel);
     window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', lost);
+    grip.addEventListener('lostpointercapture', lost);
     dragRef.current = d;
   }
   function dragMove(x: number, y: number) {
@@ -323,10 +338,13 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     }
     const parentId = d.level === 'cat' ? null : s.ownerId;
     if (!s.mine) {
+      // The row is drawn again in its new list: a focus that was in it goes to its ⋯ there, as after Move to.
+      const hadFocus = focusInRow(d.id);
       void holding(async () => {
         if (await run(() => b.updateCategory(d.id, { groupId: s.groupId, parentId }), `${d.name} moved to ${s.ownerName}`, d.id)) {
           setFound(d.id);
           scrollTo.current = d.id;
+          if (hadFocus || focusInRow(d.id)) { focusLater(sel('menu', d.id)); redraw((n) => n + 1); }
         }
       });
       return;
@@ -336,11 +354,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     void sendOrder(list, droppedOrder(list, list.findIndex((x) => x.id === d.id), s.k),
       (ids, from) => b.orderCategories({ groupId: s.groupId, parentId, ids, from }), `${d.name} moved`, d.id);
   }
-  /** A row's grip: for the mouse and touch only, never a keyboard stop, and hidden from screen readers. */
+  /** A row's grip: for the mouse and touch only, so no control at all: it never takes the focus and screen readers skip it. */
   function grip(id: string, level: Level, name: string) {
     return (
-      <button type="button" className={'grip' + (dragShown?.id === id ? ' held' : '')} tabIndex={-1} aria-hidden="true" data-drag={level} data-id={id}
-        aria-disabled={ordering || undefined} onPointerDown={(e) => gripDown(e, id, level, name)}>{GRIP}</button>
+      <span className={'grip' + (dragShown?.id === id ? ' held' : '')} role="presentation" aria-hidden="true" data-drag={level} data-id={id}
+        aria-disabled={ordering || undefined} onPointerDown={(e) => gripDown(e, id, level, name)}>{GRIP}</span>
     );
   }
 
@@ -372,9 +390,20 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     return (
       <button type="button" className="btn ghost sm more" aria-label={`More for ${label}`} title="More" aria-haspopup="menu" aria-expanded={menu?.id === id}
         data-w="menu" data-id={id}
-        onPointerDown={() => { pressedOpen.current = menuRef.current?.id === id ? id : null; }}
-        onClick={() => {
-          const again = pressedOpen.current === id;
+        onPointerDown={() => {
+          pressedOpen.current = menuRef.current?.id === id ? id : null;
+          // Kept only for the click this press makes: once the release's click has run (or none came), it is forgotten.
+          const forget = () => {
+            window.removeEventListener('pointerup', forget, true);
+            window.removeEventListener('pointercancel', forget, true);
+            window.setTimeout(() => { pressedOpen.current = null; }, 0);
+          };
+          window.addEventListener('pointerup', forget, true);
+          window.addEventListener('pointercancel', forget, true);
+        }}
+        onClick={(e) => {
+          // A click from the keyboard (no press) always opens.
+          const again = e.detail > 0 && pressedOpen.current === id;
           pressedOpen.current = null;
           if (!again) openMenu(id, group);
         }}>⋯</button>
@@ -424,7 +453,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       case 'rename': startRename(item.id, item.name, false); break;
       case 'additem': setAddingTo(item.id); setAsk(null); setErr(null); focusLater(`[data-cw-add="${addKey.item(item.id)}"]`); break;
       case 'hide':
-        if (item.isHidden) void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id);
+        // Show goes once the row is shown: the focus goes to the row's ⋯, which stays.
+        if (item.isHidden) { focusLater(sel('menu', item.id)); void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id); }
         else void startHide(item);
         break;
       case 'moveto': setErr(null); setAsk(null); setMergePick(null); setMoving(item.id); break;
@@ -961,7 +991,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
               {/* A hidden row keeps Show; everything else is in the row menu (owner, 21 December 2026). */}
               {item.isHidden && (
                 <button type="button" className="btn ghost sm" aria-label={`Show ${item.name}`} data-w="cat-hide" data-id={item.id}
-                  onClick={() => { focusLater(rowFocus(item.id)); void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id); }}>Show</button>
+                  onClick={() => { focusLater(sel('menu', item.id)); void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id); }}>Show</button>
               )}
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} up`} aria-disabled={ordering || index === 0 || undefined} onClick={() => void reorder(-1)}>↑</button>
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} down`} aria-disabled={ordering || index === siblings.length - 1 || undefined} onClick={() => void reorder(1)}>↓</button>
