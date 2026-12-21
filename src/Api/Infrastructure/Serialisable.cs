@@ -33,7 +33,7 @@ public static class Serialisable
         {
             throw ApiProblem.DatabaseBusy();
         }
-        catch (Exception e) when ((isClash ?? Budget.BudgetService.IsSerialisationClash)(e))
+        catch (Exception e) when (isClash is null ? Budget.BudgetService.IsSerialisationClash(e) : isClash(e))
         {
             throw answer?.Invoke(e) ?? ApiProblem.Conflict(ClashText);
         }

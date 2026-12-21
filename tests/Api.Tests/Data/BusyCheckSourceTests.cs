@@ -38,7 +38,8 @@ public sealed class BusyCheckSourceTests
             }
         }
 
-        Assert.True(found >= 9, $"Only {found} clash catches found; the search is not reading the source.");
+        // Seven since BudgetService, CategoryService and OneNeed share Infrastructure/Serialisable.cs's one catch.
+        Assert.True(found >= 7, $"Only {found} clash catches found; the search is not reading the source.");
         Assert.True(missing.Count == 0, "No busy catch before: " + string.Join(", ", missing));
     }
 }
