@@ -26,5 +26,25 @@ rm "$out/bundle"
 tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 asks="$("$tools/aapt2" dump permissions "$apk" | sed -nE "s/^uses-permission: name='([^']+)'.*$/\1/p" | sort | tr '\n' ' ')"
 [ "$asks" = "android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES io.github.pitslug.dosh.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION " ] || { echo "::error::The app asks for other permissions than it should: $asks"; exit 1; }
+# It keeps nothing for a backup or a move to a new phone, takes no debugger and no plain HTTP, and nothing in it is open to other
+# apps but its own page, and androidx's profile receiver, which asks for DUMP: only Android itself and adb's shell hold that.
+"$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$out/manifest"
+wrong="$(awk '
+  function done() {
+    if (kind != "" && open && !(kind == "activity" && name == "io.github.pitslug.dosh.MainActivity") && !(kind == "receiver" && name == "androidx.profileinstaller.ProfileInstallReceiver" && perm == "android.permission.DUMP")) print kind " " name " is open to other apps."
+    kind = ""
+  }
+  function quoted() { match($0, /="[^"]*"/); return substr($0, RSTART + 2, RLENGTH - 3) }
+  / E: / { done(); if ($2 ~ /^(activity|activity-alias|service|receiver|provider)$/) { kind = $2; name = ""; open = 0; perm = "" } }
+  kind != "" && name == "" && /:name\(0x01010003\)=/ { name = quoted() }
+  kind != "" && /:exported\(0x01010010\)=/ { open = $0 !~ /=false$/ }
+  kind != "" && /:permission\(0x01010006\)=/ { perm = quoted() }
+  /:(debuggable|usesCleartextTraffic)\(0x[0-9a-f]+\)=/ && !/=false$/ { match($0, /:[A-Za-z]+\(/); print substr($0, RSTART + 1, RLENGTH - 2) " is not false." }
+  /:allowBackup\(0x[0-9a-f]+\)=false$/ { kept = 1 }
+  /:dataExtractionRules\(0x[0-9a-f]+\)=/ { rules = 1 }
+  END { done(); if (!kept) print "allowBackup is not set false."; if (!rules) print "It names no dataExtractionRules." }
+' "$out/manifest")"
+rm "$out/manifest"
+[ -z "$wrong" ] || { echo "::error::The app's manifest is not as it should be: $(echo "$wrong" | tr '\n' ' ')"; exit 1; }
 cp "$apk" "$out/Dosh-$version.apk"
 ls -l "$out/Dosh-$version.apk"
