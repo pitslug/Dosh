@@ -87,7 +87,7 @@ public class GettingStartedTests
 
         // A hidden category is no envelope on the page, but the budget has a category, so the list is not offered.
         var old = await app.Api.NewCategory("Fax line");
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{old}", new { isHidden = true }));
+        await app.Api.Hide(old);
         month = await app.Month("2026-12");
         Assert.False(Steps(month).Envelopes);
         Assert.False(Offered(month));
@@ -106,12 +106,12 @@ public class GettingStartedTests
         Assert.True(Steps(await app.Month("2026-12")).Envelopes);
 
         // A hidden parent hides its line items with it.
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{car}", new { isHidden = true }));
+        await app.Api.Hide(car);
         Assert.False(Steps(await app.Month("2026-12")).Envelopes);
         await app.Api.Ok(app.Api.Patch($"/api/categories/{car}", new { isHidden = false }));
         Assert.True(Steps(await app.Month("2026-12")).Envelopes);
 
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{fuel}", new { isHidden = true }));
+        await app.Api.Hide(fuel);
         Assert.False(Steps(await app.Month("2026-12")).Envelopes);
     }
 
@@ -150,7 +150,7 @@ public class GettingStartedTests
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { isActive = true }));
         Assert.True(Steps(await app.Month("2026-12")).Needs);
 
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{rent}", new { isHidden = true }));
+        await app.Api.Hide(rent);
         Assert.False(Steps(await app.Month("2026-12")).Needs);
     }
 

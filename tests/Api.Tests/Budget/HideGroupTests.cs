@@ -176,7 +176,7 @@ public class HideGroupTests
         var house = await app.Api.CreateCategory(group, "House");
         var garden = await app.Api.CreateCategory(group, "Garden", parentId: house);
         await app.Allocate("2026-12", garden, 700);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{garden}", new { isHidden = true }));
+        await app.HideHoldingMoneyAsync(garden);
 
         var refused = await RefusalAsync(await HideGroup(app.Api, "2026-12", group), HttpStatusCode.Conflict);
 
@@ -192,7 +192,7 @@ public class HideGroupTests
         var group = await app.Api.CreateGroup("Old");
         var fax = await app.Api.CreateCategory(group, "Fax");
         await app.Allocate("2026-12", fax, 900);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{fax}", new { isHidden = true }));
+        await app.HideHoldingMoneyAsync(fax);
 
         var answer = await app.Api.Ok(HideGroup(app.Api, "2026-12", group));
 

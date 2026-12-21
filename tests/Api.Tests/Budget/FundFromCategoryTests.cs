@@ -293,7 +293,7 @@ public class FundFromCategoryTests
         var card = await app.Api.CreateAccount("Coral Card", group: "credit", openingCents: 0, asAt: "2026-12-01");
         var payment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
         await app.Allocate("2026-12", payment, 20_000);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{holiday}", new { isHidden = true }));
+        await app.Api.Hide(holiday);
         var month = await app.Month("2026-12");
         Assert.Equal(0, SpareOf(month, payment));
         Assert.Equal(0, SpareOf(month, holiday));

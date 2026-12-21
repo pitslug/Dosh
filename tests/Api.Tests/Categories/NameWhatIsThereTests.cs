@@ -375,7 +375,7 @@ public class NameWhatIsThereTests
         await api.Ok(api.Patch($"/api/categories/{buffer}", new { isMonthlyBuffer = true }));
         var hidden = await api.CreateCategory(s.Group, "Old hobby");
         await app.Allocate("2026-11", hidden, 1_000);
-        await api.Ok(api.Patch($"/api/categories/{hidden}", new { isHidden = true }));
+        await app.HideHoldingMoneyAsync(hidden);
         var empty = await api.CreateCategory(s.Group, "Empty");
         var item = await api.CreateCategory(s.Group, "An item", empty);
         var plain = await api.CreateCategory(s.Group, "Plain");

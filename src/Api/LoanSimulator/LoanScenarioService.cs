@@ -163,7 +163,7 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
 
     private static string RequireName(string? name)
     {
-        var trimmed = name?.Trim() ?? "";
+        var trimmed = Accounts.FieldLimits.Clean(name?.Trim()) ?? "";
         if (trimmed.Length == 0) throw ApiProblem.BadInput("Enter a name for the scenario.");
         if (trimmed.Length > LoanScenarioConfiguration.NameLength) throw ApiProblem.BadInput("A scenario's name can be at most 80 characters.");
         return trimmed;

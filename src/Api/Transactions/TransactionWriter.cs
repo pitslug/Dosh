@@ -97,7 +97,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             Memo = CleanMemo(input.Memo),
             State = input.Cleared == true ? TransactionState.Cleared : TransactionState.Uncleared,
             TransferAccountId = input.TransferAccountId,
-            Splits = NormaliseSplits(input.Splits),
+            Splits = HandSplits(input.Splits),
         };
         // A loan payment takes the loan's payment category unless the request names one (which the check then judges).
         if (input.CategoryId is null && input.IsIncome != true) await GiveLoanPaymentCategoryAsync(draft, existing: null, pair: null);
@@ -259,7 +259,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
         if (patch.Has("memo")) draft.Memo = CleanMemo(input.Memo);
         if (patch.Has("transferAccountId")) draft.TransferAccountId = input.TransferAccountId;
-        if (patch.Has("splits")) draft.Splits = NormaliseSplits(input.Splits);
+        if (patch.Has("splits")) draft.Splits = HandSplits(input.Splits);
         if (patch.Has("categoryId"))
         {
             draft.CategoryId = input.CategoryId;
@@ -298,6 +298,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (!patch.Has("categoryId") && !(patch.Has("isIncome") && input.IsIncome == true)) await GiveLoanPaymentCategoryAsync(judged, row, pair);
         // A reconciled row takes only a change to its budget effect: its category, income, or its existing lines' categories.
         if (locked is not null) ReconciledLock.RequireForEdit(locked, await LockedFieldsOfAsync(draft, row), lockedPayee);
+        // A closed account's balance stays where the close left it (docs/SPEC.md 4.4): its rows keep their amount, account and
+        // transfer; the category, memo and payee stay open.
+        if (draft.AmountCents != row.AmountCents || draft.AccountId != row.AccountId || draft.TransferAccountId != row.TransferAccountId)
+            await RequireOpenForBalanceAsync(row, pair);
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
@@ -423,7 +427,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             payeeId = payee?.Id;
             newPayee = payee is null ? draft.PayeeName : null;
         }
-        var lines = draft.Splits?.Select(s => (s.AmountCents, s.Memo?.Trim() ?? "")).ToList();
+        var lines = draft.Splits?.Select(s => (s.AmountCents, FieldLimits.Clean(s.Memo?.Trim()) ?? "")).ToList();
         return new ReconciledFields(draft.AccountId, draft.Date, draft.AmountCents, payeeId, newPayee, draft.Memo, draft.State, row.NeedsApproval,
             draft.TransferAccountId, draft.IsStartingBalance, lines);
     }
@@ -431,7 +435,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// <summary>Whether the lines asked for are the stored lines, in order, apart from their categories.</summary>
     private static bool SameLineShapes(List<Transaction> children, List<SplitInput>? splits) =>
         splits is not null && children.Count == splits.Count
-        && children.Zip(splits).All(p => p.First.AmountCents == p.Second.AmountCents && p.First.Memo == (p.Second.Memo?.Trim() ?? ""));
+        && children.Zip(splits).All(p => p.First.AmountCents == p.Second.AmountCents && p.First.Memo == (FieldLimits.Clean(p.Second.Memo?.Trim()) ?? ""));
 
     /// <summary>Gives a split's stored lines the categories asked for, in order; a holder of the parent sees the change.</summary>
     private void RecategoriseLines(Transaction row, List<Transaction> children, List<SplitInput> splits)
@@ -459,10 +463,29 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // A lone leg has no other leg: a row sharing its pair id that does not mirror it is a lone leg of its own, kept.
         var (pair, _) = await HandLegsAsync(row);
         if (pair is not null) TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);
+        await RequireOpenForBalanceAsync(row, pair);
 
         await RemoveAsync(row);
         if (pair is not null) await RemoveAsync(pair);
         await SaveRecordedAsync();
+    }
+
+    /// <summary>The code of a refusal to change a closed account's balance (docs/SPEC.md 4.4).</summary>
+    public const string AccountClosedCode = "account_closed";
+
+    /// <summary>The words of a refusal to change a closed account's balance, as undo words it.</summary>
+    public static string AccountClosedWords(string name) => $"{name} is closed. Reopen it first.";
+
+    /// <summary>
+    /// Refuses, with 409 <see cref="AccountClosedCode"/>, a write that would change a closed account's balance: deleting a row on
+    /// it, or changing the amount, account or transfer of one, on either leg (docs/SPEC.md 4.4). A lone leg has no other leg.
+    /// </summary>
+    private async Task RequireOpenForBalanceAsync(Transaction row, Transaction? pair)
+    {
+        var ids = pair is null ? new List<Guid> { row.AccountId } : [row.AccountId, pair.AccountId];
+        var closed = (await db.Set<Account>().Where(a => ids.Contains(a.Id) && a.IsClosed).ToListAsync())
+            .OrderBy(a => a.Name, StringComparer.Ordinal).ThenBy(a => a.Id).FirstOrDefault();
+        if (closed is not null) throw ApiProblem.Conflict(AccountClosedWords(closed.Name), AccountClosedCode);
     }
 
     /// <summary>
@@ -578,6 +601,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
         var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value, input.Fingerprint!) : null;
         var wanted = matched?.Keys.ToList() ?? input.Ids!.Distinct().ToList();
+        // As many as the filter form, and one undo step, take (docs/SPEC.md 4.4): no more.
+        if (wanted.Count > TransactionQueries.MaxPageSize)
+            throw ApiProblem.BadInput(
+                $"{wanted.Count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} transactions were sent, more than the {TransactionQueries.MaxPageSize.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} that can be changed at once.",
+                BulkTooManyCode);
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (matched is not null) HoldAsMatched(rows, matched);
         // Which rows are lone legs (TransferLegs.IsLone), one query for every wanted row: setCategory reaches them as plain rows.
@@ -594,6 +622,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // What TransactionShape.Check reads for the clear rule, and the accounts and legs a loan payment's category is given
         // from, for every wanted row at once (a query per row is slow).
         var facts = action is BulkAction.Clear or BulkAction.Unclear ? await BulkShapeFactsAsync(rows) : null;
+        // The closed accounts a delete would change the balance of (each row's, and its transfer's other one), read once.
+        var closedAccounts = action == BulkAction.Delete ? await ClosedAccountsOfAsync(rows) : null;
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0, skippedNoIncome = 0;
         var removed = new HashSet<Guid>();
         var deletedIds = new List<Guid>();
@@ -671,6 +701,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                         skippedReconciled++;
                         continue;
                     }
+                    // A row on a closed account refuses the whole delete, as the single delete does (docs/SPEC.md 4.4): nothing is deleted.
+                    var closedName = closedAccounts!.GetValueOrDefault(row.AccountId) ?? (pair is null ? null : closedAccounts!.GetValueOrDefault(pair.AccountId));
+                    if (closedName is not null)
+                        throw ApiProblem.Conflict(AccountClosedWords(closedName), AccountClosedCode);
                     await RemoveAsync(row);
                     removed.Add(row.Id);
                     deletedIds.Add(row.Id);
@@ -700,6 +734,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             : (await db.Set<Transaction>().AsNoTracking().Where(t => t.SplitParentId == null && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
                 .ToLookup(t => t.TransferPairId!.Value);
         return legs.Where(r => TransferLegs.IsLone(r, r.TransferPairId is Guid pair ? sharing[pair] : [])).Select(r => r.Id).ToHashSet();
+    }
+
+    /// <summary>The closed accounts among these rows' accounts and their transfers' other accounts, by id with their names, in one query.</summary>
+    private async Task<Dictionary<Guid, string>> ClosedAccountsOfAsync(IReadOnlyList<Transaction> rows)
+    {
+        var ids = rows.Select(r => r.AccountId).Concat(rows.Where(r => r.TransferAccountId is not null).Select(r => r.TransferAccountId!.Value)).Distinct().ToList();
+        return await db.Set<Account>().Where(a => ids.Contains(a.Id) && a.IsClosed).ToDictionaryAsync(a => a.Id, a => a.Name);
     }
 
     /// <summary>The accounts of these rows as <see cref="TransactionShape.Check"/> reads them, in one query.</summary>
@@ -1486,8 +1527,19 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     private static List<SplitInput>? NormaliseSplits(List<SplitInput>? splits) => splits is { Count: > 0 } ? splits : null;
 
+    /// <summary>The most lines a split typed by hand may have (docs/SPEC.md 4.4).</summary>
+    public const int MaxSplitLines = 200;
+
+    /// <summary>A hand write's split lines, refused past <see cref="MaxSplitLines"/>.</summary>
+    private static List<SplitInput>? HandSplits(List<SplitInput>? splits) =>
+        splits?.Count > MaxSplitLines
+            ? throw ApiProblem.BadInput($"A split can have at most {MaxSplitLines} lines.")
+            // A JSON null in the list binds as null whatever the type says.
+            : splits?.Any(s => (SplitInput?)s is null) == true ? throw ApiProblem.BadInput("A split line is empty.")
+            : NormaliseSplits(splits);
+
     private static string? CleanName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? null : FieldLimits.Check(name.Trim(), FieldLimits.Name, "payeeName");
+        FieldLimits.Check(name?.Trim(), FieldLimits.Name, "payeeName") is { } cleaned && !string.IsNullOrWhiteSpace(cleaned) ? cleaned : null;
 
     private static string CleanMemo(string? memo) => FieldLimits.Check(memo?.Trim(), FieldLimits.Memo, "memo") ?? "";
 }

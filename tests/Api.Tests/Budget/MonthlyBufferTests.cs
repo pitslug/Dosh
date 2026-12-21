@@ -19,6 +19,7 @@ namespace Budgeting.Api.Tests.Budget;
 public class MonthlyBufferTests
 {
     private const string Today = "2026-12-02";
+    private const string Month = "2026-12";
 
     private sealed record Setup(FixedDateApp App, Guid Everyday, Guid Groceries, Guid Rent, Guid Buffer);
 
@@ -126,7 +127,7 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{s.Rent}", new { isHidden = true }));
+        await app.Api.Hide(s.Rent);
         var buffer = BufferOf(await app.Month("2026-12"));
         Assert.Equal(833, buffer.Cents("monthCents"));
         Assert.Equal([s.Groceries], buffer.GetProperty("parts").EnumerateArray().Select(p => p.GetProperty("categoryId").GetGuid()));
@@ -373,14 +374,14 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var hidden = await app.Category("Hidden");
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{hidden}", new { isHidden = true }));
+        await app.Api.Hide(hidden);
         Assert.Equal("Hidden is hidden. Show it before making it the monthly buffer.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{hidden}", new { isMonthlyBuffer = true }), HttpStatusCode.Conflict, "buffer_not_allowed"));
 
         var group = await app.Api.CreateGroup("Spare");
         var parent = await app.Api.CreateCategory(group, "Holder");
         var item = await app.Api.CreateCategory(group, "Inside", parent);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{parent}", new { isHidden = true }));
+        await app.Api.Hide(parent);
         Assert.Equal("Inside is under Holder, which is hidden. Show it before making it the monthly buffer.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{item}", new { isMonthlyBuffer = true }), HttpStatusCode.Conflict, "buffer_not_allowed"));
         Assert.False(await FlagOf(app.Api, hidden));
@@ -460,10 +461,11 @@ public class MonthlyBufferTests
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
         Assert.Equal("Buffer is the monthly buffer. Choose another category as the buffer, or none, before hiding it.",
-            await UndoApp.Refused(await app.Api.Patch($"/api/categories/{s.Buffer}", new { isHidden = true }), HttpStatusCode.Conflict, "buffer_stays_shown"));
+            await UndoApp.Refused(await app.Api.Post($"/api/budget/{Month}/hide", new { categoryId = s.Buffer }), HttpStatusCode.Conflict, "buffer_stays_shown"));
 
-        // Clearing the flag and hiding in one patch is allowed.
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{s.Buffer}", new { isMonthlyBuffer = false, isHidden = true }));
+        // Once the flag is cleared it may be hidden.
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{s.Buffer}", new { isMonthlyBuffer = false }));
+        await app.Api.Hide(s.Buffer, Month);
         await app.Api.Ok(app.Api.Patch($"/api/categories/{s.Buffer}", new { isHidden = false }));
         await Nominate(app.Api, s.Buffer);
 
@@ -472,7 +474,7 @@ public class MonthlyBufferTests
         var parent = await app.Api.CreateCategory(group, "Holder");
         var item = await app.Api.CreateCategory(group, "Inside", parent);
         await Nominate(app.Api, item);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{parent}", new { isHidden = true }));
+        await app.Api.Hide(parent);
         var buffer = BufferOf(await app.Month("2026-12"));
         Assert.Equal((item, false, "hidden"), (buffer.GetProperty("categoryId").GetGuid(), buffer.GetProperty("inEffect").GetBoolean(), buffer.Str("notInEffect")));
 

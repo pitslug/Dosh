@@ -146,7 +146,9 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var linesByParent = target.Values.Where(t => t.SplitParentId is not null).ToLookup(t => t.SplitParentId!.Value);
         await RequireValidTargetAsync(written, target, linesByParent, present, undo);
 
-        // 7. Every field. Rows the step changes, or relies on, are written with the revision just read.
+        // 7. Every field. Rows the step changes, or relies on, are written with the revision just read: a context row (a
+        // transfer's other leg the step left alone) is held unchanged at it, so a change to it before the save fails the save.
+        foreach (var e in rows.Transactions.Where(e => e.Context)) Revisions.HoldUnchanged(db, present[e.Id], present[e.Id].Revision);
         var removedRevisions = new Dictionary<Guid, int>();
         foreach (var e in written)
         {

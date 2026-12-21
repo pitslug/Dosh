@@ -81,7 +81,7 @@ public class FundBelowZeroTests
         var hidden = await app.Category("Hidden need");
         await app.SetNeed(shown, "monthly", 10_000);
         await app.SetNeed(hidden, "monthly", 20_000);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{hidden}", new { isHidden = true }));
+        await app.Api.Hide(hidden);
 
         var result = await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-underfunded", new { belowZero = true }));
 
@@ -176,7 +176,7 @@ public class FundBelowZeroTests
         var hidden = await app.Category("Hidden need");
         await app.SetNeed(shown, "monthly", 10_000);
         await app.SetNeed(hidden, "monthly", 20_000);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{hidden}", new { isHidden = true }));
+        await app.Api.Hide(hidden);
 
         var fund = (await app.Month("2026-12")).GetProperty("fund");
 

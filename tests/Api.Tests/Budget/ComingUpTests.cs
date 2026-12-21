@@ -128,7 +128,7 @@ public class ComingUpTests
             kind = "bill", name = "Cleaner", amountCents = 8000, categoryId = cleaning, startDate = "2026-12-08", schedule = Weekly("2026-12-01"),
         });
         await app.MonthlyBill("Magazine", magazines, 1200, 10, "2026-11-01");
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{magazines}", new { isHidden = true }));
+        await app.Api.Hide(magazines);
 
         var list = await ComingUp(app.Api);
 

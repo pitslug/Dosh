@@ -130,6 +130,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var account = await db.Set<Account>().FindAsync(accountId) ?? throw ApiProblem.NotFound($"There is no account with id {accountId}.");
         RequireIngestible(account, isTransfer: false);
         var rows = batch.Transactions ?? throw ApiProblem.BadInput("transactions is required.");
+        if (rows.Count > MaxBatchRows)
+            throw ApiProblem.BadInput(FormattableString.Invariant($"A batch can have at most {MaxBatchRows:N0} transactions. Nothing was imported."));
         RequireComplete(rows);
 
         var importIds = rows.Select(r => r.ImportId!).Distinct().ToList();
@@ -455,7 +457,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var pairId = Guid.NewGuid();
         db.Add(new Transaction
         {
-            AccountId = account.Id, Date = row.Date, AmountCents = row.AmountCents, CategoryId = categoryId, Memo = row.Memo?.Trim() ?? "",
+            AccountId = account.Id, Date = row.Date, AmountCents = row.AmountCents, CategoryId = categoryId, Memo = FieldLimits.Clean(row.Memo?.Trim()) ?? "",
             State = TransactionState.Uncleared, NeedsApproval = true, ImportId = row.ImportId, TransferAccountId = targetId, TransferPairId = pairId,
             CreatedAt = createdAt,
         });
@@ -524,12 +526,16 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// <summary>Why the ingest endpoint refuses a <c>file:</c> import id (docs/SPEC.md 4.5, 4.31).</summary>
     public const string FilePrefixRefusal = "import IDs starting file: are kept for bank file imports.";
 
+    /// <summary>The most rows one ingest batch may hold (docs/SPEC.md 4.5), as many as a bank file.</summary>
+    public const int MaxBatchRows = FileImport.BankFileReader.MaxRows;
+
     /// <summary>Checks every row before anything is added, so a bad row refuses the whole batch.</summary>
     private static void RequireComplete(List<IngestRow> rows)
     {
         for (var i = 0; i < rows.Count; i++)
         {
-            var row = rows[i];
+            // A JSON null in the list binds as null whatever the type says.
+            var row = (IngestRow?)rows[i] ?? throw ApiProblem.BadInput($"Transaction {i + 1} is empty. Nothing was imported.");
             if (string.IsNullOrWhiteSpace(row.ImportId)) throw ApiProblem.BadInput($"Transaction {i + 1} has no importId. Nothing was imported.");
             // The prefix is what makes a row a bank row (docs/SPEC.md 4.5, 4.19): only the bank feed writes one.
             if (row.ImportId.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal))
@@ -608,7 +614,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             PayeeId = payee?.Id,
             CategoryId = categoryId,
             IsIncome = isIncome,
-            Memo = row.Memo?.Trim() ?? "",
+            Memo = FieldLimits.Clean(row.Memo?.Trim()) ?? "",
             State = TransactionState.Uncleared,
             NeedsApproval = true,
             ImportId = row.ImportId,

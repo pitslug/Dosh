@@ -58,6 +58,24 @@ public class AllocationLimitTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_move_that_would_take_either_sides_allocation_beyond_the_largest_amount_is_refused_and_nothing_changes(bool into)
+    {
+        // Security review of 21 December 2026: each side's result is bounded, as every other allocation write bounds it.
+        var (app, groceries) = await WithIncome(50000);
+        using var _ = app;
+        await app.Allocate("2026-12", groceries, into ? 1_000_000_000_000 : -1_000_000_000_000);
+
+        var move = into
+            ? new { fromCategoryId = (Guid?)null, toCategoryId = (Guid?)groceries, amountCents = 1L }
+            : new { fromCategoryId = (Guid?)groceries, toCategoryId = (Guid?)null, amountCents = 1L };
+        Assert.Equal("This would take an allocation beyond the largest amount the app can hold.",
+            await TestApi.Problem(await app.Api.Post("/api/budget/2026-12/moves", move), System.Net.HttpStatusCode.BadRequest));
+        Assert.Equal(into ? 1_000_000_000_000 : -1_000_000_000_000, (await app.Month("2026-12")).Figures(groceries).Cents("allocatedCents"));
+    }
+
+    [Theory]
     [InlineData(1_000_000_000_000)]
     [InlineData(-1_000_000_000_000)]
     public async Task An_allocation_of_exactly_the_largest_amount_either_way_is_saved(long cents)

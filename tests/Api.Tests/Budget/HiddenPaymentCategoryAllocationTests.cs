@@ -113,7 +113,7 @@ public sealed class HiddenPaymentCategoryAllocationTests : IDisposable
         await Api.Ok(Api.Patch($"/api/categories/{payment}", new { isHidden = false }));
         var step = UndoApp.StepOf(await Api.Ok(Api.Put($"/api/budget/{Month}/categories/{payment}", new { allocatedCents = 5_000 })));
         await _app.Undo(step);
-        await Api.Ok(Api.Patch($"/api/categories/{payment}", new { isHidden = true }));
+        await Api.Hide(payment);
 
         await _app.Redo(step);
 

@@ -111,7 +111,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
             loan: new { rateBasisPoints = 800, repaymentCents = 30000, frequency = "monthly", nextDue = "2026-12-01" });
         var payment = await PaymentCategoryOf(loan);
 
-        await TestApi.Problem(await _api.Patch($"/api/categories/{payment}", new { isHidden = true }), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Post("/api/budget/2026-11/hide", new { categoryId = payment }), HttpStatusCode.Conflict);
         Assert.False((await Category(payment)).GetProperty("isHidden").GetBoolean());
     }
 
@@ -157,8 +157,8 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
     public async Task Normal_category_can_be_hidden()
     {
         var category = await _api.NewCategory("Old hobby");
-        var hidden = await _api.Ok(_api.Patch($"/api/categories/{category}", new { isHidden = true }));
-        Assert.True(hidden.GetProperty("isHidden").GetBoolean());
+        await _api.Hide(category);
+        Assert.True((await Category(category)).GetProperty("isHidden").GetBoolean());
     }
 
     [Fact]

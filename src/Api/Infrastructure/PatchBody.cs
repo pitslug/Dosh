@@ -34,21 +34,32 @@ public static class PatchBody
         {
             throw ApiProblem.BadInput("The request body must be a JSON object.");
         }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            throw ApiProblem.BadInput(Logging.RequestLog.UnreadableDetail);
+        }
         if (body is null) throw ApiProblem.BadInput("The request body must be a JSON object.");
 
         T? value;
+        HashSet<string> present;
         try
         {
             value = body.Deserialize<T>(options);
+            present = new HashSet<string>(body.Select(p => p.Key), StringComparer.OrdinalIgnoreCase);
         }
         catch (JsonException e)
         {
             // The field's path only, never the reader's message, which can quote the value.
             throw ApiProblem.BadInput($"{Logging.RequestLog.UnreadableDetail} Field: {e.Path ?? "unknown"}.");
         }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            // A name sent twice (the object's lazy build throws ArgumentException), or a lone surrogate escape: the bind
+            // refusal's words, never the exception's message.
+            throw ApiProblem.BadInput(Logging.RequestLog.UnreadableDetail);
+        }
         if (value is null) throw ApiProblem.BadInput("The request body must be a JSON object.");
 
-        var present = new HashSet<string>(body.Select(p => p.Key), StringComparer.OrdinalIgnoreCase);
         return new PatchBody<T>(value, present);
     }
 }

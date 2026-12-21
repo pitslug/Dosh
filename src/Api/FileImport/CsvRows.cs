@@ -62,6 +62,9 @@ internal static class CsvRows
             if (cells.Count < needed) return Fail(cells.Count == 1 ? $"Line {n} has only 1 column." : $"Line {n} has only {cells.Count} columns.");
             // More cells than chosen are read only into an unquoted last description (a quoted one is its field).
             if (cells.Count > needed && !descriptionLast) return Fail($"Line {n} has {cells.Count} columns, more than the {needed} chosen.");
+            // A line with more cells than the columns reads the rest into the description, unless what moved it along is an
+            // amount written with a comma and no quotes ("1,234.56"), which would otherwise read as 1.00.
+            if (line.Spilled && SplitAmountWords(n, cells, c) is { } split) return Fail(split);
 
             var dateText = cells[c.Date];
             if (string.IsNullOrWhiteSpace(dateText)) return Fail($"Line {n} has no date.");
@@ -110,6 +113,27 @@ internal static class CsvRows
 
         (List<BankFileRow>, int, string?) Fail(string words) => (new List<BankFileRow>(), 0, words);
     }
+
+    /// <summary>
+    /// The words for a line whose Amount, Out or In cell looks like the first part of an amount a comma split in two (one to
+    /// three digits, the next cell starting with three digits), or null.
+    /// </summary>
+    private static string? SplitAmountWords(int line, IReadOnlyList<string> cells, CsvColumns c)
+    {
+        foreach (var column in new[] { c.Amount, c.Out, c.In })
+        {
+            if (column is not int at || at + 1 >= cells.Count) continue;
+            var next = cells[at + 1];
+            var comma = next.IndexOf(',');
+            var rest = (comma < 0 ? next : next[..comma]).Trim();
+            if (LeadingGroup.IsMatch(cells[at].Trim()) && TrailingGroup.IsMatch(rest))
+                return $"Line {line}: \"{BankFileText.Shown(cells[at].Trim() + "," + rest)}\" looks like an amount with a comma in it, which splits it in two. Export the file with amounts in quotes, or without commas in them.";
+        }
+        return null;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex LeadingGroup = new(@"^[-+(]?\$?\d{1,3}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex TrailingGroup = new(@"^\d{3}(\.\d*)?\)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>Null when the text reads as an amount, otherwise the words saying why not.</summary>
     private static string? AmountWords(int line, string text, out long cents) =>

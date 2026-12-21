@@ -187,11 +187,13 @@ public sealed class PayeeDirectory(AppDbContext db)
 
     /// <summary>
     /// A name as it is stored, by entry, ingest, import and rename alike: trimmed, repeated spaces kept to one, within the
-    /// name limit (checked against <paramref name="field"/>).
+    /// name limit (checked against <paramref name="field"/>), control characters made spaces (<see cref="FieldLimits.Clean"/>).
+    /// A name with nothing left is refused.
     /// </summary>
     internal static string Clean(string name, string field = "payeeName")
     {
-        FieldLimits.Check(name.Trim(), FieldLimits.Name, field);
-        return string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        var cleaned = FieldLimits.Check(name.Trim(), FieldLimits.Name, field)!;
+        var shown = string.Join(' ', cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return shown.Length == 0 ? throw Infrastructure.ApiProblem.BadInput($"{field} cannot be empty.") : shown;
     }
 }

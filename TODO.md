@@ -12,6 +12,12 @@ Open items found during the build that were not fixed in the slice that found th
 
 - Merge a bank row with a row from the YNAB import (or HTTP ingest): today Merge accepts only a row typed in Dosh, so the days where the import and the bank feed overlap stay doubled. Proposed (8 December 2026): the bank row survives and takes the imported row's payee, category or split and memo; the imported row is deleted with a tombstone so a re-run never brings it back; one undo step, no Unmatch. Owner, 8 December 2026: an edge case, leave for now.
 
+## Security review (21 December 2026), left after the server fixes
+- The web fixtures' `updateCategory` still hides with `isHidden: true` (`src/web/src/api/fixtures/index.ts`), which the server now refuses (Hide is the one way). The client never sends it; about 40 web fixture tests and three Android app tests use it as set-up. Refusing it there means moving those set-ups to `hideCategory` in the same commit.
+- A delete racing a close: the delete reads the account open and does not hold it (`Account.HoldKind`), so a close landing between the read and the delete's save can leave a closed account with a balance. A hold on the row's and its other leg's accounts in `TransactionWriter.DeleteAsync` and bulk delete would close it; the edit path already holds through `ShapeFacts`.
+- Bulk ids are capped at 5,000, but a bulk delete of up to 5,000 transfers or splits still touches more rows than the largest undo step and records none (`UndoStepAccessTests.A_change_of_more_than_the_largest_step_records_no_step_but_is_made`).
+- An ingest `importId` is not cleaned of control characters (only checked for length); a NUL in one fails that batch on Postgres, now as a 500.
+
 ## UI text review (owner, 13 December 2026), left for later
 - **Months apart in the need window.** The pay form now says "Months apart" and "Weeks apart" (review row B41), but the need window's custom repeat and its server refusal still say "Every how many months" (`mockups/need-window.html`, `CategoryNeedService.cs`). Make the two forms match, with the refusal's fixture and pinned tests.
 - **Not applied:** R44 (the disabled Import button stays for manual bank import), B21 (S14 used instead) and S60 (a second "Current password" box would clash on the change-password form).

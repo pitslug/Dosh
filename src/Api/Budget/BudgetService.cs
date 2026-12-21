@@ -76,7 +76,10 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             foreach (var (id, change) in sides)
             {
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == id);
-                Put(row, month, id, checked((row?.AmountCents ?? 0) + change));
+                var result = checked((row?.AmountCents ?? 0) + change);
+                // Each side's allocation is bounded as the other allocation writes bound theirs.
+                if (result > MaxMoveCents || result < -MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
+                Put(row, month, id, result);
             }
             await log.WriteForMoveAsync(input.FromCategoryId, input.ToCategoryId);
             await journal.RecordAsync(UndoKind.Allocation);

@@ -56,7 +56,7 @@ public class CategoryGroupDeleteTests
         using var app = new FixedDateApp("2026-12-10");
         var group = await app.Api.CreateGroup("Old things");
         var old = await app.Api.CreateCategory(group, "Fax line");
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{old}", new { isHidden = true }));
+        await app.Api.Hide(old);
 
         var detail = await RefusedAsync(await app.Api.Delete($"/api/category-groups/{group}"), HttpStatusCode.Conflict);
 

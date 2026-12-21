@@ -85,15 +85,34 @@ public sealed class ApiErrorFilter : IEndpointFilter
             // A sqlite lock wait that ran out, bare or wrapped by a save: a clash, never a 500 (docs/SPEC.md 4.33).
             return ResultOf(ApiProblem.DatabaseBusy());
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException e) when (IsClash(e))
         {
             // A unique index caught a clash the checks could not see, for example two imports of the same
-            // batch at the same moment. Nothing was saved.
+            // batch at the same moment. Nothing was saved. Any other database failure is a bug: it takes the 500 path.
             return Results.Problem(
                 title: "Not allowed",
-                detail: "This change clashed with another change saved at the same time. Nothing was saved; try again.",
+                detail: ClashDetail,
                 statusCode: StatusCodes.Status409Conflict);
         }
+    }
+
+    public const string ClashDetail = "This change clashed with another change saved at the same time. Nothing was saved; try again.";
+
+    /// <summary>
+    /// A failed save that another change caused, answered 409 "try again": a concurrency token that no longer held, a
+    /// serialisation failure (40001), or a unique or foreign-key constraint (Postgres 23505 and 23503; sqlite 19 with extended
+    /// codes 2067, 1555, 787, and 1811 for a Restrict foreign key's delete). Anything else (a value the database refuses, say) is not a clash.
+    /// </summary>
+    internal static bool IsClash(DbUpdateException e)
+    {
+        if (e is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(e)) return true;
+        for (Exception? inner = e; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is Npgsql.PostgresException { SqlState: "23505" or "23503" }) return true;
+            // On sqlite a Restrict foreign key's delete is refused by the action's own trigger (1811); the app has no triggers.
+            if (inner is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 19, SqliteExtendedErrorCode: 2067 or 1555 or 787 or 1811 }) return true;
+        }
+        return false;
     }
 
     private static IResult ResultOf(ApiProblem problem) =>

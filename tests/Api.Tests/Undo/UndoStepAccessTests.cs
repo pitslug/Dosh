@@ -195,22 +195,36 @@ public class UndoStepAccessTests
     {
         using var app = new UndoApp();
         var (cash, food) = await app.HouseholdAsync();
+        var plain = new List<Guid>();
         var ids = new List<Guid>();
+        // Bulk ids are capped at the largest step (docs/SPEC.md 4.4), so a change larger than it touches more rows than it names:
+        // split rows, each with one line, which a clear changes too.
+        var splits = UndoJournal.MaxRows / 2 + 1;
         await app.WithDbAsync(async db =>
         {
-            for (var i = 0; i < UndoJournal.MaxRows + 1; i++)
+            for (var i = 0; i < UndoJournal.MaxRows; i++)
             {
-                var row = new Transaction { AccountId = cash, Date = new DateOnly(2026, 11, 10), AmountCents = -1, CategoryId = food, CreatedAt = DateTimeOffset.UnixEpoch.AddSeconds(i) };
+                var row = new Transaction { AccountId = cash, Date = new DateOnly(2026, 11, 9), AmountCents = -1, CategoryId = food, CreatedAt = DateTimeOffset.UnixEpoch.AddSeconds(i) };
                 db.Add(row);
+                plain.Add(row.Id);
+            }
+            for (var i = 0; i < splits; i++)
+            {
+                var row = new Transaction { AccountId = cash, Date = new DateOnly(2026, 11, 10), AmountCents = -1, CreatedAt = DateTimeOffset.UnixEpoch.AddDays(1).AddSeconds(2 * i) };
+                db.Add(row);
+                db.Add(new Transaction
+                {
+                    AccountId = cash, Date = row.Date, AmountCents = -1, CategoryId = food, SplitParentId = row.Id, CreatedAt = DateTimeOffset.UnixEpoch.AddDays(1).AddSeconds(2 * i + 1),
+                });
                 ids.Add(row.Id);
             }
             await db.SaveChangesAsync();
         });
 
-        var at = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = ids.Take(UndoJournal.MaxRows), action = "clear" }));
+        var at = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = plain, action = "setCategory", categoryId = await app.Api.NewCategory("Other") }));
         UndoApp.StepOf(at);
-        var over = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids, action = "setCategory", categoryId = await app.Api.NewCategory("Other") }));
-        Assert.Equal(UndoJournal.MaxRows + 1, over.GetProperty("changed").GetInt32());
+        var over = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids, action = "clear" }));
+        Assert.Equal(splits, over.GetProperty("changed").GetInt32());
         Assert.Equal(JsonValueKind.Null, over.GetProperty("undoStepId").ValueKind);
     }
 }

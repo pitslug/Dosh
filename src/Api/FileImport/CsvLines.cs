@@ -2,8 +2,11 @@ using System.Text;
 
 namespace Budgeting.Api.FileImport;
 
-/// <summary>One CSV line split into cells, with its 1-based line number in the file.</summary>
-internal sealed record CsvLine(int Number, IReadOnlyList<string> Cells);
+/// <summary>
+/// One CSV line split into cells, with its 1-based line number in the file. <see cref="Spilled"/>: the line had more cells than
+/// the columns, and the rest went into the last cell (<see cref="CsvLines.Fit"/>).
+/// </summary>
+internal sealed record CsvLine(int Number, IReadOnlyList<string> Cells, bool Spilled = false);
 
 /// <summary>
 /// Splitting CSV lines into cells (docs/SPEC.md 4.31 "Reading a file"): RFC 4180 with commas, one record per line, a quoted
@@ -70,14 +73,16 @@ internal static class CsvLines
         foreach (var (number, text) in lines)
         {
             var (cells, starts) = Split(text);
+            var spilled = false;
             if (restIntoLast && width >= 1 && cells.Count > width && text[starts[width - 1]] != '"')
             {
                 var columns = width;
                 var kept = cells.GetRange(0, columns - 1);
                 kept.Add(text[starts[columns - 1]..]);
                 cells = kept;
+                spilled = true;
             }
-            fitted.Add(new CsvLine(number, cells));
+            fitted.Add(new CsvLine(number, cells, spilled));
         }
         return fitted;
     }
