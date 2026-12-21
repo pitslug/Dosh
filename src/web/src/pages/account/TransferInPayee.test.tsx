@@ -550,7 +550,7 @@ describe('a stored row on a hidden category', () => {
   }
 
   it('opens a plain row showing its hidden category, and saves a note alone', async () => {
-    await budget().updateCategory('groceries', { isHidden: true });
+    await budget().hideCategory('2026-12', 'groceries');
     await noteOnly('everyday', /^Edit Corner Fruit Shop, −\$34\.60$/, 'Living: Groceries (hidden)');
   });
 
@@ -572,7 +572,7 @@ describe('a stored row on a hidden category', () => {
   });
 
   it('is not offered on a new row', async () => {
-    await budget().updateCategory('groceries', { isHidden: true });
+    await budget().hideCategory('2026-12', 'groceries');
     open('everyday');
     fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
     const box = await screen.findByRole('combobox', { name: /^Category, new transaction/ });

@@ -100,7 +100,7 @@ public sealed class ApiErrorFilter : IEndpointFilter
 
     /// <summary>
     /// A failed save that another change caused, answered 409 "try again": a concurrency token that no longer held, a
-    /// serialisation failure (40001), or a unique or foreign-key constraint (Postgres 23505 and 23503; sqlite 19 with extended
+    /// serialisation failure (40001) or deadlock (40P01), or a unique or foreign-key constraint (Postgres 23505 and 23503; sqlite 19 with extended
     /// codes 2067, 1555, 787, and 1811 for a Restrict foreign key's delete). Anything else (a value the database refuses, say) is not a clash.
     /// </summary>
     internal static bool IsClash(DbUpdateException e)
@@ -108,7 +108,8 @@ public sealed class ApiErrorFilter : IEndpointFilter
         if (e is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(e)) return true;
         for (Exception? inner = e; inner is not null; inner = inner.InnerException)
         {
-            if (inner is Npgsql.PostgresException { SqlState: "23505" or "23503" }) return true;
+            // A deadlock (40P01) is two writes at once, as a serialisation failure is.
+            if (inner is Npgsql.PostgresException { SqlState: "23505" or "23503" or "40P01" }) return true;
             // On sqlite a Restrict foreign key's delete is refused by the action's own trigger (1811); the app has no triggers.
             if (inner is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 19, SqliteExtendedErrorCode: 2067 or 1555 or 787 or 1811 }) return true;
         }

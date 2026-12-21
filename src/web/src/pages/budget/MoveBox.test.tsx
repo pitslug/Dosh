@@ -61,7 +61,7 @@ describe('the move box', () => {
   });
 
   it('lists Unallocated first, then categories under their groups, line items indented, without itself, parents or hidden ones', async () => {
-    await home().updateCategory('holiday', { isHidden: true });
+    await home().hideCategory('2026-12', 'holiday');
     open();
     fireEvent.click(await figure(/^Move money out of Groceries/));
     const d = await dialog();
@@ -245,7 +245,7 @@ describe('the move box', () => {
   });
 
   it('treats a category whose line items are all hidden as a parent: no move from it, none to it, no allocation box', async () => {
-    for (const id of ['power', 'gas', 'water', 'internet']) await home().updateCategory(id, { isHidden: true });
+    for (const id of ['power', 'gas', 'water', 'internet']) await home().hideCategory('2026-12', id);
     open();
     fireEvent.click(await figure(/^Move money out of Groceries/));
     const d = await dialog();

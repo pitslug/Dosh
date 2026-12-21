@@ -574,7 +574,7 @@ describe('one name, one category (the server’s rule, shown in its words)', () 
   });
 
   it('says when the category holding the name is hidden', async () => {
-    await home().updateCategory('fuel', { isHidden: true });
+    await home().hideCategory('2026-12', 'fuel');
     await categories();
     add(group('Later').getByLabelText('New category in Later'), 'Fuel');
     expect((await group('Later').findByRole('alert')).textContent)
@@ -619,7 +619,7 @@ describe('Move to', () => {
   });
 
   it('for a line item, leaves out no category but its own, marks the one holding it as here now, and marks hidden ones', async () => {
-    await home().updateCategory('holiday', { isHidden: true });
+    await home().hideCategory('2026-12', 'holiday');
     await categories();
     openMove('Electricity');
     expect(labels()).not.toContain('Bills: Electricity');

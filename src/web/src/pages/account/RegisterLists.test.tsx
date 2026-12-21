@@ -255,7 +255,7 @@ describe('the Category box', () => {
   });
 
   it('shows a stored row\'s own hidden category as "Name (hidden)", for that row only', async () => {
-    await home().updateCategory('fuel', { isHidden: true });
+    await home().hideCategory('2026-12', 'fuel');
     open();
     await clickTwice(/^Select Coastline Fuel/);
     const category = await screen.findByRole('combobox', { name: /^Category, Coastline Fuel/ });

@@ -32,16 +32,18 @@ public sealed class PayeeDirectory(AppDbContext db)
     /// <summary>The payee that answers to this name, ignoring case and spacing, or null. Creates nothing.</summary>
     public async Task<Payee?> FindAsync(string name)
     {
-        var key = Payee.Normalise(name);
-        if (key.Length == 0) return null;
-        if (LocalName(key) is { } local) return await PayeeOfAsync(local.PayeeId);
+        var keys = Payee.LookupKeys(name);
+        if (keys[0].Length == 0) return null;
+        foreach (var k in keys)
+            if (LocalName(k) is { } local) return await PayeeOfAsync(local.PayeeId);
         // One query that tracks both the name row and its payee, so the next lookup of this name in the unit of work is
-        // answered from memory: a batch of rows for one payee costs one query, not one per row.
+        // answered from memory: a batch of rows for one payee costs one query, not one per row. A stored key from before
+        // cleaning (Payee.LegacyKey) answers only when the cleaned one does not.
         var found = await db.Set<PayeeName>()
-            .Where(n => n.NormalisedName == key)
+            .Where(n => keys.Contains(n.NormalisedName))
             .Join(db.Set<Payee>(), n => n.PayeeId, p => p.Id, (n, p) => new { Name = n, Payee = p })
-            .FirstOrDefaultAsync();
-        return found?.Payee;
+            .ToListAsync();
+        return (found.FirstOrDefault(f => f.Name.NormalisedName == keys[0]) ?? found.FirstOrDefault())?.Payee;
     }
 
     /// <summary>
@@ -51,14 +53,19 @@ public sealed class PayeeDirectory(AppDbContext db)
     /// </summary>
     public async Task<IReadOnlyDictionary<string, Payee>> PreloadAsync(IEnumerable<string> names, CancellationToken ct = default)
     {
-        var keys = names.Select(Payee.Normalise).Where(k => k.Length > 0).Distinct().ToList();
-        if (keys.Count == 0) return new Dictionary<string, Payee>();
+        var lookups = names.Select(Payee.LookupKeys).Where(k => k[0].Length > 0).DistinctBy(k => string.Join('\n', k)).ToList();
+        if (lookups.Count == 0) return new Dictionary<string, Payee>();
+        var keys = lookups.SelectMany(k => k).Distinct().ToList();
         var found = await db.Set<PayeeName>()
             .Where(n => keys.Contains(n.NormalisedName))
             .Join(db.Set<Payee>(), n => n.PayeeId, p => p.Id, (n, p) => new { Name = n, Payee = p })
             .ToListAsync(ct);
+        var byStored = new Dictionary<string, Payee>(StringComparer.Ordinal);
+        foreach (var f in found) byStored[f.Name.NormalisedName] = f.Payee;
+        // Answered by the name's key (Payee.Normalise), found under it or under the key it had before cleaning.
         var byName = new Dictionary<string, Payee>(StringComparer.Ordinal);
-        foreach (var f in found) byName[f.Name.NormalisedName] = f.Payee;
+        foreach (var k in lookups)
+            if (k.Select(byStored.GetValueOrDefault).FirstOrDefault(p => p is not null) is { } payee) byName.TryAdd(k[0], payee);
         return byName;
     }
 

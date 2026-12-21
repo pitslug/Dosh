@@ -98,7 +98,7 @@ describe('merging a category in the fixtures', () => {
     await expect(h.previewMergeCategory(paint.id, 'utilities')).rejects.toMatchObject({ status: 409, message: 'Utilities holds line items. Choose one of its line items instead.' });
     await expect(h.previewMergeCategory('utilities', paint.id)).rejects.toMatchObject({ status: 409, message: 'Utilities holds line items. Merge each of its line items on its own.' });
     await expect(h.previewMergeCategory('cardpay', paint.id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/^Credit card payment is the payment category of .+, so it cannot be merged away while the account exists\.$/) });
-    await h.updateCategory(clay.id, { isHidden: true });
+    await h.hideCategory('2026-12', clay.id);
     await expect(h.previewMergeCategory(paint.id, clay.id)).rejects.toMatchObject({ status: 409, message: 'Clay is hidden. Show it before merging into it.' });
   });
 

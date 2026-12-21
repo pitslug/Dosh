@@ -12,6 +12,8 @@ import { join } from 'node:path';
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
 const MARKERS = [
   // The AI assistant's changes (SPEC 4.42): the seeded marks' bank import ids, and the server's refusals the client never sends.
+  // Hide as the one way to hide (owner, 21 December 2026): the server's refusal of a patch that hides, which the client never sends.
+  'A category is hidden with Hide, which gives back',
   'bank-feed:assistant-', 'markIds must name 1 to 5,000 marks.', 'mayChange is required: true or false.', 'mayChange needs includePayees', 'mayChange is not taken with replaces',
   // View only, per budget (SPEC 4.39): the preview's label, the invented viewer, and the server's words the client only ever shows
   // from an answer.

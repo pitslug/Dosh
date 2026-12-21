@@ -34,7 +34,7 @@ public class DatabaseFailureTests
         }
     }
 
-    public static TheoryData<string> Clashes => ["concurrency", "sqlite unique", "sqlite primary key", "sqlite foreign key", "sqlite restrict foreign key", "postgres unique", "postgres foreign key", "serialisation"];
+    public static TheoryData<string> Clashes => ["concurrency", "sqlite unique", "sqlite primary key", "sqlite foreign key", "sqlite restrict foreign key", "postgres unique", "postgres foreign key", "serialisation", "deadlock"];
 
     public static TheoryData<string> Bugs => ["plain", "sqlite not null", "postgres bad text"];
 
@@ -49,6 +49,7 @@ public class DatabaseFailureTests
         "postgres unique" => new DbUpdateException("raced", new PostgresException("unique", "ERROR", "ERROR", "23505")),
         "postgres foreign key" => new DbUpdateException("raced", new PostgresException("foreign key", "ERROR", "ERROR", "23503")),
         "serialisation" => new DbUpdateException("raced", new PostgresException("serialise", "ERROR", "ERROR", "40001")),
+        "deadlock" => new DbUpdateException("raced", new PostgresException("deadlock", "ERROR", "ERROR", "40P01")),
         "sqlite not null" => new DbUpdateException("bug", new SqliteException("not null", 19, 1299)),
         "postgres bad text" => new DbUpdateException("bug", new PostgresException("NUL in text", "ERROR", "ERROR", "22021")),
         _ => new DbUpdateException("bug", new InvalidOperationException("bug")),

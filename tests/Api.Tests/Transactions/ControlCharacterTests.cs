@@ -93,4 +93,39 @@ public class ControlCharacterTests(TestHost host) : IClassFixture<TestHost>
         var id = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -1, categoryId = await _api.Spending(), payeeName = "\u0000" })).Id();
         Assert.Null((await StoredAsync(id)).PayeeId);
     }
+
+    [Fact]
+    public async Task An_ingested_name_with_a_tab_finds_the_payee_stored_under_its_cleaned_name()
+    {
+        // Security review, 21 December 2026: the key a name is found by is cleaned as the stored name is, so this is no twin
+        // the unique index refuses for ever.
+        var cash = await _api.CreateAccount("Cc Key Cash", openingCents: 10_000);
+        var typed = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -1, categoryId = await _api.Spending(), payeeName = "Cc Coles Supermarket" })).Id();
+
+        var result = await _api.Ingest(cash, new { importId = "cc:key:1", date = "2026-11-11", amountCents = -2, payeeName = "Cc Coles\tSupermarket" });
+
+        var ingested = await StoredAsync(result.GetProperty("results")[0].GetProperty("transactionId").GetGuid());
+        Assert.Equal((await StoredAsync(typed)).PayeeId, ingested.PayeeId);
+    }
+
+    [Fact]
+    public async Task A_payee_stored_before_cleaning_with_a_tab_in_its_name_is_still_found_by_the_same_text()
+    {
+        var cash = await _api.CreateAccount("Cc Legacy Cash", openingCents: 10_000);
+        var legacy = new Payee { Name = "Cc Legacy\tShop" };
+        await host.WithDbAsync(async db =>
+        {
+            db.Add(legacy);
+            db.Add(new PayeeName { PayeeId = legacy.Id, Name = "Cc Legacy\tShop", NormalisedName = "CC LEGACY\tSHOP" });
+            await db.SaveChangesAsync();
+        });
+
+        // Ingest (as an import re-run) sends the same text it sent before; a hand entry types the text afresh and is not covered.
+        var result = await _api.Ingest(cash, new { importId = "cc:legacy:1", date = "2026-11-11", amountCents = -2, payeeName = "Cc Legacy\tShop" });
+
+        Assert.Equal(legacy.Id, (await StoredAsync(result.GetProperty("results")[0].GetProperty("transactionId").GetGuid())).PayeeId);
+        var named = 0;
+        await host.WithDbAsync(async db => named = await db.Set<PayeeName>().CountAsync(n => n.NormalisedName.StartsWith("CC LEGACY")));
+        Assert.Equal(1, named);
+    }
 }

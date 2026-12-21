@@ -56,7 +56,7 @@ public class ClosedAccountBalanceTests(TestHost host) : IClassFixture<TestHost>
 
         Assert.Equal("account_closed", (await RefusedAsync(await _api.Patch($"/api/transactions/{spend}", new { amountCents = -600 }))).Code);
         Assert.Equal("account_closed", (await RefusedAsync(await _api.Patch($"/api/transactions/{spend}", new { accountId = open }))).Code);
-        Assert.Equal("account_closed", (await RefusedAsync(await _api.Patch($"/api/transactions/{spend}", new { transferAccountId = open }))).Code);
+        Assert.Equal("account_closed", (await RefusedAsync(await _api.Patch($"/api/transactions/{spend}", new { transferAccountId = open, categoryId = (Guid?)null }))).Code);
 
         var stored = (await StoredAsync(spend))!;
         Assert.Equal((-500L, (Guid?)null), (stored.AmountCents, stored.TransferAccountId));
@@ -106,5 +106,30 @@ public class ClosedAccountBalanceTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(("Cab Bulk Jar is closed. Reopen it first.", "account_closed"), (detail, code));
         Assert.NotNull(await StoredAsync(other));
         Assert.NotNull(await StoredAsync(spend));
+    }
+
+    [Fact]
+    public async Task A_reconciled_split_whose_line_memo_holds_a_control_character_still_takes_a_category_only_change()
+    {
+        // A memo stored before text was cleaned keeps its tab; sending it back with a new category is no change to the memo.
+        var cash = await _api.CreateAccount("Cab Split Cash", openingCents: 10_000);
+        var food = await _api.Spending();
+        var other = await _api.NewCategory("Cab Split Other");
+        var id = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -500, splits = new[] { new { categoryId = food, amountCents = -500, memo = "bread" } } })).Id();
+        await host.WithDbAsync(async db =>
+        {
+            var parent = await db.Set<Transaction>().SingleAsync(t => t.Id == id);
+            parent.State = TransactionState.Reconciled;
+            var line = await db.Set<Transaction>().SingleAsync(t => t.SplitParentId == id);
+            line.Memo = "bread\tand rolls";
+            line.State = TransactionState.Reconciled;
+            await db.SaveChangesAsync();
+        });
+
+        await _api.Ok(_api.Patch($"/api/transactions/{id}", new { splits = new[] { new { categoryId = other, amountCents = -500, memo = "bread\tand rolls" } } }));
+
+        Transaction? stored = null;
+        await host.WithDbAsync(async db => stored = await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.SplitParentId == id));
+        Assert.Equal((other, "bread\tand rolls", TransactionState.Reconciled), (stored!.CategoryId!.Value, stored.Memo, (await StoredAsync(id))!.State));
     }
 }

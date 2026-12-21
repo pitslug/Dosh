@@ -56,7 +56,7 @@ describe('the budget', () => {
   it('leaves hidden categories out', async () => {
     await open();
     expect(screen.getByText('Holiday')).toBeTruthy();
-    await home.updateCategory('holiday', { isHidden: true });
+    await home.hideCategory('2026-12', 'holiday');
     expect((await now()).groups.flatMap((g) => g.categories).find((c) => c.id === 'holiday')?.isHidden).toBe(true);
     await screen.unmount();
     await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
@@ -633,7 +633,7 @@ describe('what the list names and offers', () => {
   });
   it('gives a category whose line items are all hidden no card and no place in the lists', async () => {
     await open();
-    for (const i of (await now()).groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities')!.items) await home.updateCategory(i.id, { isHidden: true });
+    for (const i of (await now()).groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities')!.items) await home.hideCategory('2026-12', i.id);
     await screen.unmount();
     await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
     await press(await screen.findByText('Utilities') && 'Utilities');

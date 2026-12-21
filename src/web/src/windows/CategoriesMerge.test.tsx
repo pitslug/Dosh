@@ -108,7 +108,7 @@ describe('Merge into… in the Categories window', () => {
 
   it('shows the server\'s refusal under the row when the preview refuses, and offers no Merge into… on a payment category', async () => {
     await hobbies();
-    await home().updateCategory(must((await home().listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Clay')).id, { isHidden: true });
+    await home().hideCategory('2026-12', must((await home().listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Clay')).id);
     await categories();
     expect(row('Credit card payment').queryByRole('button', { name: 'Merge Credit card payment into another category' })).toBeNull();
     expect(row('Utilities').queryByRole('button', { name: 'Merge Utilities into another category' })).toBeNull();

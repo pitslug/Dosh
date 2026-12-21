@@ -339,4 +339,45 @@ public class BankMatchWriteTests
         Assert.Equal("bank", all.GetProperty("matchRole").GetString());
         Assert.False(all.GetProperty("proposedMatch").GetBoolean());
     }
+
+    /// <summary>Closes an account in the database, as one closed at zero with a bank row still waiting would be.</summary>
+    private static Task CloseInDbAsync(BankFeedApp app, Guid account) => app.DbIn(async db =>
+    {
+        (await db.Set<Budgeting.Api.Accounts.Account>().SingleAsync(a => a.Id == account)).IsClosed = true;
+        await db.SaveChangesAsync();
+    });
+
+    [Fact]
+    public async Task Merge_on_a_closed_account_is_refused_and_both_rows_stay()
+    {
+        // Security review, 21 December 2026: Merge removes a row, so it would change a closed account's balance.
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var (account, connection, _) = await MatchKit.LinkedAsync(app, Bank, MatchKit.Bank("tx-1", "2026-11-12", "-42.50"));
+        await PullKit.PullAsync(app, connection);
+        var typed = await MatchKit.TypedAsync(api, account, "2026-11-30", -4250);
+        var bank = Assert.Single(await PullKit.RowsAsync(app, account));
+        await CloseInDbAsync(app, account);
+
+        Assert.EndsWith("is closed. Reopen it first.", await Refused(await Merge(api, bank.Id, typed), HttpStatusCode.Conflict, "account_closed"));
+
+        Assert.NotNull(await MatchKit.RowAsync(app, bank.Id));
+        Assert.Null(await MatchKit.MatchOfAsync(app, typed));
+    }
+
+    [Fact]
+    public async Task Unmatch_on_a_closed_account_is_refused_and_the_match_stays()
+    {
+        // Unmatch adds the bank row back, so it would change a closed account's balance. The bank row's way back in (the fed
+        // path) refuses a closed account first, in its own words; the journal's rule stands behind it.
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var (account, _, typed) = await MatchedAsync(app, api);
+        await CloseInDbAsync(app, account);
+
+        Assert.Contains("is closed. Reopen it", await TestApi.Problem(await Unmatch(api, typed), HttpStatusCode.Conflict));
+
+        Assert.NotNull(await MatchKit.MatchOfAsync(app, typed));
+        Assert.Single(await MatchKit.AllOnAsync(app, account), t => t.Id == typed);
+    }
 }

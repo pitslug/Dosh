@@ -585,7 +585,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         if ((fed is null) == (batch is null)) throw new ArgumentException("A row is created from a pull's lookups or a batch's, never both or neither.");
         // A payee the bank feed creates is provisional; one it finds is left as it is. HTTP ingest naming a provisional payee
         // confirms it (docs/SPEC.md 4.12, "Provisional payees").
-        Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null
+        // A name of only control characters names no payee, as by hand.
+        Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) || string.IsNullOrWhiteSpace(Accounts.FieldLimits.Clean(row.PayeeName)) ? null
             // A name the batch read finds its tracked payee with no query; any other is new (one added earlier in the batch is reused).
             : batch is not null ? (batch.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) : null)
                 ?? payees.CreateNew(row.PayeeName)

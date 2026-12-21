@@ -85,7 +85,7 @@ describe('the category pick on a loan payment waiting for one (review A2)', () =
     await budget().closeAccount('mortgage');
     // Its money moved away, the closed loan's payment category is hidden (owner, 4 December 2026: "Use {name} (hidden)").
     await budget().setAllocation(FIXTURE_MONTH, 'homeloan', 0);
-    await budget().updateCategory('homeloan', { isHidden: true });
+    await budget().hideCategory('2026-12', 'homeloan');
     expect((await cashLeg('2026-12-10'))).toMatchObject({ needsCategory: true, tickGivesCategory: false, transferCategory: { paymentCategoryHidden: true } });
     open('bills');
     const pick = await screen.findByRole('combobox', { name: /^Category for Payment to Home loan/ });
