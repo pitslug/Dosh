@@ -1,10 +1,8 @@
-using System.Data;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Scheduled;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Categories;
@@ -33,7 +31,7 @@ public static class OneNeed
     /// <summary>A need write whose <c>revision</c> is not the stamp of what is stored now: another window changed it after the read.</summary>
     public const string ChangedCode = "need_changed";
 
-    public const string ClashWords = "This change clashed with another change made at the same time. Nothing was saved; try again.";
+    public const string ClashWords = Serialisable.ClashText;
 
     /// <summary>
     /// The need by a date kept when several are found for one category: an active one before an inactive one, then the lowest
@@ -195,41 +193,16 @@ public static class OneNeed
     public static async Task<T> SerialisableAsync<T>(AppDbContext db, Func<Task<T>> work)
     {
         if (db.Database.CurrentTransaction is not null) return await work();
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        try
-        {
-            var result = await work();
-            await transaction.CommitAsync();
-            return result;
-        }
-        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-        {
-            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-            throw ApiProblem.DatabaseBusy();
-        }
-        catch (Exception e) when (BudgetService.IsSerialisationClash(e) || IsUniqueClash(e))
-        {
-            throw ApiProblem.Conflict(ClashWords);
-        }
+        return await Serialisable.RunAsync(db, work, e => BudgetService.IsSerialisationClash(e) || IsUniqueClash(e));
     }
 
     /// <summary>The unique indexes that hold one need per category: one need by a date, one <see cref="Need"/> row.</summary>
-    public static readonly IReadOnlyList<(string Index, string Columns)> OneNeedIndexes =
-        [("IX_ScheduledItems_CategoryId", "ScheduledItems.CategoryId"), ("IX_Needs_CategoryId", "Needs.CategoryId")];
+    public static readonly IReadOnlyList<UniqueIndex> OneNeedIndexes =
+        [UniqueIndex.Named("IX_ScheduledItems_CategoryId", "ScheduledItems.CategoryId"), UniqueIndex.Named("IX_Needs_CategoryId", "Needs.CategoryId")];
 
     /// <summary>
     /// True when one of the one-need unique indexes refused the save: two writes at once both gave a category a need. Any
-    /// other unique violation is not a clash to try again, so it is not recognised here. Postgres names the index
-    /// (SQLSTATE 23505); sqlite names the columns in its message. The whole chain of inner exceptions is searched, since
-    /// EF Core and the provider each wrap it.
+    /// other unique violation is not a clash to try again, so it is not recognised here (<see cref="UniqueClash"/>).
     /// </summary>
-    public static bool IsUniqueClash(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505" } postgres && OneNeedIndexes.Any(i => i.Index == postgres.ConstraintName)) return true;
-            if (e is SqliteException { SqliteExtendedErrorCode: 2067 } sqlite && OneNeedIndexes.Any(i => sqlite.Message.Contains(i.Columns, StringComparison.Ordinal))) return true;
-        }
-        return false;
-    }
+    public static bool IsUniqueClash(Exception? e) => UniqueClash.On(e, OneNeedIndexes);
 }

@@ -1,6 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
-using Microsoft.Data.Sqlite;
+using Budgeting.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -57,18 +57,9 @@ public sealed class LoanScenarioConfiguration : IEntityTypeConfiguration<LoanSce
     }
 
     /// <summary>
-    /// True when the name index refused the save: another scenario took the name between the check and the save. Postgres
-    /// names the index (SQLSTATE 23505); sqlite names the columns in its message. The whole chain of inner exceptions is
-    /// searched, since EF Core and the provider each wrap it.
+    /// True when the name index refused the save: another scenario took the name between the check and the save.
     /// </summary>
-    public static bool IsNameClash(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505" } postgres && postgres.ConstraintName == NameKeyIndex) return true;
-            if (e is SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
-                && sqlite.Message.Contains("LoanScenarios.BudgetId, LoanScenarios.NameKey", StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
+    public static bool IsNameClash(Exception? e) => UniqueClash.On(e, NameKeyUnique);
+
+    private static readonly UniqueIndex NameKeyUnique = UniqueIndex.Named(NameKeyIndex, "LoanScenarios.BudgetId, LoanScenarios.NameKey");
 }

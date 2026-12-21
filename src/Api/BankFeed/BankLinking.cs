@@ -581,17 +581,11 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 
     /// <summary>
     /// True when a unique index on links refused the save (one link per account, per bank account in a connection, per bank
-    /// account in a budget). Postgres names the index (SQLSTATE 23505); sqlite names the columns.
+    /// account in a budget): any unique index on the table.
     /// </summary>
-    private static bool IsLinkClash(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505" } pg && pg.ConstraintName?.StartsWith("IX_BankLinks_", StringComparison.Ordinal) == true) return true;
-            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite && sqlite.Message.Contains("BankLinks.", StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
+    private static bool IsLinkClash(Exception? e) => UniqueClash.On(e, LinkIndexes);
+
+    private static readonly UniqueIndex LinkIndexes = UniqueIndex.AnyOn("BankLinks");
 }
 
 /// <summary>

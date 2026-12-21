@@ -68,17 +68,9 @@ public static class TrayAnswerFile
     {
         try
         {
-            using var stream = new FileStream(Path.Combine(dataDir, FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var buffer = new byte[UpdateFile.MaxBytes + 1];
-            var read = 0;
-            while (read < buffer.Length)
-            {
-                var n = stream.Read(buffer, read, buffer.Length - read);
-                if (n == 0) break;
-                read += n;
-            }
-            if (read > UpdateFile.MaxBytes) return null;
-            using var document = System.Text.Json.JsonDocument.Parse(buffer.AsMemory(0, read));
+            // Unlike the other two files, no byte order mark is skipped here: an answer starting with one is no answer.
+            if (SmallJsonFile.ReadBounded(dataDir, FileName) is not { } bytes) return null;
+            using var document = System.Text.Json.JsonDocument.Parse(bytes);
             var root = document.RootElement;
             if (root.ValueKind != System.Text.Json.JsonValueKind.Object
                 || !root.TryGetProperty("answer", out var answer) || answer.ValueKind != System.Text.Json.JsonValueKind.String

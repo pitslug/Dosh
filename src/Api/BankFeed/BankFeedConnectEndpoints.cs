@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.WebUtilities;
@@ -389,19 +390,12 @@ public static class BankFeedConnectEndpoints
     }
 
     /// <summary>
-    /// True when the one-grant-per-budget index refused the save. Postgres names the index (SQLSTATE 23505); sqlite names the
-    /// columns in its message. The whole chain of inner exceptions is searched.
+    /// True when the one-grant-per-budget index refused the save.
     /// </summary>
-    private static bool IsGrantClash(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505", ConstraintName: BankConnectionConfiguration.GrantIndex }) return true;
-            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
-                && sqlite.Message.Contains("BankConnections.BudgetId, BankConnections.GrantId", StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
+    private static bool IsGrantClash(Exception? e) => UniqueClash.On(e, Grant);
+
+    private static readonly UniqueIndex Grant =
+        UniqueIndex.Named(BankConnectionConfiguration.GrantIndex, "BankConnections.BudgetId, BankConnections.GrantId");
 
     // ---------- helpers ----------
 

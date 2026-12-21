@@ -453,25 +453,7 @@ public sealed class CategoryService(AppDbContext db)
     /// Runs a name check and its save in one serialisable database transaction, so two people adding or renaming to one name
     /// at once cannot both pass the check. A clash the database detects is the allocation writes' 409; nothing was saved.
     /// </summary>
-    private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        try
-        {
-            var result = await work();
-            await transaction.CommitAsync();
-            return result;
-        }
-        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-        {
-            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-            throw ApiProblem.DatabaseBusy();
-        }
-        catch (Exception e) when (BudgetService.IsSerialisationClash(e))
-        {
-            throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
-        }
-    }
+    private Task<T> SerialisableAsync<T>(Func<Task<T>> work) => Serialisable.RunAsync(db, work);
 
     private async Task<Category> FindAsync(Guid id) =>
         await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
