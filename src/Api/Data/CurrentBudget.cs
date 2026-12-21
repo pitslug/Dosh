@@ -12,7 +12,7 @@ public interface IBudgetOwned
 
 /// <summary>
 /// The budget a request is working in. Scoped, so it lives for one request. It starts unset, is set once (by
-/// <c>BudgetAccessFilter</c> or <c>BudgetRemoval</c>, or read only by <c>/mcp</c> from an assistant's key), and refuses to be set again to a different budget, so a
+/// <c>BudgetAccessFilter</c> or <c>BudgetRemoval</c>, or read only by <c>/mcp</c> from an assistant's key, whose two changing tools may be allowed one save), and refuses to be set again to a different budget, so a
 /// request can never touch two budgets.
 /// </summary>
 public sealed class CurrentBudget
@@ -41,5 +41,30 @@ public sealed class CurrentBudget
     {
         Set(id);
         IsReadOnly = true;
+    }
+
+    private Guid? _assistantChanges;
+    private bool _assistantChangesAsked;
+
+    /// <summary>
+    /// Lets the next save of this read-only request write what the AI assistant's two tools write (docs/SPEC.md 4.42, "What such a
+    /// request can save"), for the key the request was let in by: <see cref="AppDbContext"/> takes it at that save, lets through only
+    /// that list, and throws on anything else. Asked once, by the tools, after their arguments are read; good for one save, after which
+    /// the request is read only again.
+    /// </summary>
+    public void AllowAssistantChanges(Guid keyId)
+    {
+        if (!IsReadOnly) throw new InvalidOperationException("Only a request on an assistant's key is allowed the assistant's changes.");
+        if (_assistantChangesAsked) throw new InvalidOperationException("The assistant's changes are allowed once a request.");
+        _assistantChangesAsked = true;
+        _assistantChanges = keyId;
+    }
+
+    /// <summary>The key whose changes the coming save may write, or null; taken, so no later save may.</summary>
+    internal Guid? TakeAssistantChanges()
+    {
+        var keyId = _assistantChanges;
+        _assistantChanges = null;
+        return keyId;
     }
 }

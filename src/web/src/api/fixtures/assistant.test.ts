@@ -17,20 +17,28 @@ const mockup = () => file('mockups/budget-settings.html');
 
 describe('fixture AI assistant (SPEC 4.40)', () => {
   it('copies every word from the server’s own source, as one whole string literal there', async () => {
-    const source = (await file('src/Api/Assistant/AssistantEndpoints.cs')) + (await file('src/Api/Assistant/AssistantAddress.cs'));
+    const source = (await file('src/Api/Assistant/AssistantEndpoints.cs')) + (await file('src/Api/Assistant/AssistantAddress.cs'))
+      + (await file('src/Api/Assistant/AssistantChecked.cs'));
     const said: string[] = [CHANGED, 'Only an administrator can manage the AI assistant.', 'assistant_changed'];
     for (const reach of ['internet', 'network', 'computer', 'http'] as const) said.push((await home({ reach }).getAssistant()).addressWords);
     const refusal = (p: Promise<unknown>) => p.then(() => '', (e: Error) => e.message);
     said.push(await refusal(home().makeAssistantKey({ replaces: null, ...pw })));
     const b = home({ on: {} });
     said.push(await refusal(b.makeAssistantKey({ replaces: (await b.getAssistant()).keyId, includePayees: true, ...pw })));
+    // SPEC 4.42: the second tick's refusals and Checked's.
+    said.push(await refusal(home().makeAssistantKey({ replaces: null, includePayees: true, ...pw })));
+    said.push(await refusal(b.makeAssistantKey({ replaces: (await b.getAssistant()).keyId, mayChange: true, ...pw })));
+    said.push(await refusal(home().makeAssistantKey({ replaces: null, includePayees: false, mayChange: true, ...pw })));
+    const off = home({ on: { includePayees: false } });
+    said.push(await refusal(off.setAssistantChanges({ keyId: (await off.getAssistant()).keyId ?? 'none', mayChange: true, ...pw })));
+    said.push(await refusal(off.assistantChecked({ markIds: [] })), 'assistant_needs_payees');
     for (const words of said) expect(source, words).toContain(`"${words}"`);
   });
 
   it('starts off, with no key, and says what the address can be used for in the mock-up’s words', async () => {
     expect(await home().getAssistant()).toEqual({
       keyId: null, address: 'https://budget.example.net/mcp', addressWords: "Claude's website and apps connect over the internet, so this address must work away from home.",
-      reach: 'internet', includePayees: false, madeOn: null, madeBy: null, lastUsedOn: null,
+      reach: 'internet', includePayees: false, mayChange: false, madeOn: null, madeBy: null, lastUsedOn: null,
     });
     const page = await mockup();
     for (const reach of ['internet', 'network', 'computer'] as const) {
@@ -43,8 +51,8 @@ describe('fixture AI assistant (SPEC 4.40)', () => {
 
   it('makes a key only with a fresh sign-in, gives it once, and keeps the stored setting when it replaces one', async () => {
     const b = home();
-    await expect(b.makeAssistantKey({ replaces: null, includePayees: true })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    const first = await b.makeAssistantKey({ replaces: null, includePayees: true, ...pw });
+    await expect(b.makeAssistantKey({ replaces: null, includePayees: true, mayChange: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    const first = await b.makeAssistantKey({ replaces: null, includePayees: true, mayChange: false, ...pw });
     expect(first.assistant).toMatchObject({ includePayees: true, madeOn: '2026-12-10', madeBy: 'Alex', lastUsedOn: null });
     expect(await b.getAssistant()).toEqual(first.assistant);
     expect(JSON.stringify(await b.getAssistant())).not.toContain(first.key);
@@ -59,8 +67,8 @@ describe('fixture AI assistant (SPEC 4.40)', () => {
     const stale = { status: 409, code: 'assistant_changed', message: CHANGED };
     await expect(b.makeAssistantKey({ replaces: 'gone', ...pw })).rejects.toMatchObject(stale);
     await expect(b.makeAssistantKey({ replaces: null, ...pw })).rejects.toMatchObject({ status: 400 });
-    const { assistant } = await b.makeAssistantKey({ replaces: null, includePayees: false, ...pw });
-    await expect(b.makeAssistantKey({ replaces: null, includePayees: false, ...pw })).rejects.toMatchObject(stale);
+    const { assistant } = await b.makeAssistantKey({ replaces: null, includePayees: false, mayChange: false, ...pw });
+    await expect(b.makeAssistantKey({ replaces: null, includePayees: false, mayChange: false, ...pw })).rejects.toMatchObject(stale);
     await expect(b.makeAssistantKey({ replaces: assistant.keyId, includePayees: false, ...pw })).rejects.toMatchObject({ status: 400 });
     await expect(b.setAssistantPayees({ keyId: 'gone', includePayees: false })).rejects.toMatchObject(stale);
   });
@@ -83,7 +91,7 @@ describe('fixture AI assistant (SPEC 4.40)', () => {
     const member = createFixtureApi({ signedIn: true, viewer: 'member' }).forBudget(FIXTURE_BUDGET_ID);
     const forbidden = { status: 403, message: 'Only an administrator can manage the AI assistant.' };
     await expect(member.getAssistant()).rejects.toMatchObject(forbidden);
-    await expect(member.makeAssistantKey({ replaces: null, includePayees: false, ...pw })).rejects.toMatchObject(forbidden);
+    await expect(member.makeAssistantKey({ replaces: null, includePayees: false, mayChange: false, ...pw })).rejects.toMatchObject(forbidden);
     await expect(member.setAssistantPayees({ keyId: 'x', includePayees: false })).rejects.toMatchObject(forbidden);
     await expect(member.turnOffAssistant()).rejects.toMatchObject(forbidden);
   });

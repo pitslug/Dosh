@@ -7,7 +7,7 @@ import type {
   Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
-  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck,
+  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck, AssistantChecked, AssistantCheckedRequest, AssistantMark, IsoDate,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
@@ -193,6 +193,15 @@ function readBytes(file: Blob): Promise<Uint8Array> {
   });
 }
 
+/** A mark the assistant left on a household row (SPEC 4.42), on the row's category and income as seeded. */
+export interface FixtureAssistantMarkSeed { transactionId: string; gaveCategory: boolean; approved: boolean; on?: IsoDate }
+/** One of each: approved with the category it gave (Pier Fish and Chips), approved only (Coastline Fuel), categorised only (Evergas). */
+export const HOUSEHOLD_ASSISTANT_MARKS: readonly FixtureAssistantMarkSeed[] = [
+  { transactionId: 't9', gaveCategory: true, approved: true },
+  { transactionId: 't10', gaveCategory: false, approved: true },
+  { transactionId: 't15', gaveCategory: true, approved: false },
+];
+
 export interface FixtureOptions {
   onUnauthorised?: () => void;
   /** As the HTTP client: called when a budget's routes answer the `budget_not_found` 404. */
@@ -260,6 +269,11 @@ export interface FixtureOptions {
   bankFeedLinks?: FixtureBankFeedLinksSeed;
   /** Tests only: where the household's AI assistant starts (docs/SPEC.md 4.40). */
   assistant?: FixtureAssistantSeed;
+  /**
+   * What the AI assistant changed in the household and nobody has checked (docs/SPEC.md 4.42): none by default. The app run
+   * on the fixtures passes `HOUSEHOLD_ASSISTANT_MARKS`, so All accounts shows the feature.
+   */
+  assistantMarks?: readonly FixtureAssistantMarkSeed[];
   /** Tests only: where the household's bank file import starts (docs/SPEC.md 4.31). */
   fileImport?: FixtureFileImportSeed;
   /**
@@ -385,6 +399,8 @@ export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
 
 /** The server's words (BudgetAccessFilter.ViewOnlyDetail, BudgetGrants.JudgeAsync), pinned by viewOnly.test.ts. */
 const VIEW_ONLY_DETAIL = 'You can only view this budget.';
+/** POST /transactions/assistant-checked with no mark ids or too many (SPEC 4.42); the page never sends it. */
+const MARK_IDS_RANGE = 'markIds must name 1 to 5,000 marks.';
 const GRANTS_MISSING = 'Say which budgets: budgets is required, and may be empty for none.';
 const GRANTS_OLD = 'This page is from before an update. Reload it and try again.';
 const GRANT_INCOMPLETE = 'Each budget needs its id and its access, view or edit.';
@@ -689,6 +705,36 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     let scheduled: ScheduledItem[] = seed.scheduled.map((s) => ({ ...s, budgetId }));
     let txns: SeedTransaction[] = seed.txns;
     const accounts = seed.accounts;
+    // The AI assistant's marks (SPEC 4.42, AssistantMark), one a row by its id: what the row had when the assistant left it.
+    type StoredMark = { id: string; categoryId: string | null; isIncome: boolean; gaveCategory: boolean; approved: boolean; on: IsoDate };
+    const marks = new Map<string, StoredMark>();
+    for (const m of budgetId === FIXTURE_BUDGET_ID ? options.assistantMarks ?? [] : []) {
+      const t = txns.find((x) => x.id === m.transactionId);
+      if (!t) continue;
+      // Only a bank row is ever marked: one marked not cleared waits again.
+      t.bankImportId ??= `bank-feed:assistant-${t.id}`;
+      marks.set(t.id, { id: newId('am'), categoryId: t.categoryId, isIncome: t.isIncome, gaveCategory: m.gaveCategory, approved: m.approved, on: m.on ?? '2026-12-09' });
+    }
+    /**
+     * As AssistantMark.Shows: the row's mark while it still shows, or null. Neither a split nor a transfer, still the category
+     * and income the assistant left, and waiting exactly when it did not approve it.
+     */
+    const markShown = (t: SeedTransaction): StoredMark | null => {
+      const m = marks.get(t.id);
+      return m && !t.splits.length && !t.transferAccountId && t.categoryId === m.categoryId && t.isIncome === m.isIncome && t.needsApproval === !m.approved ? m : null;
+    };
+    const markView = (t: SeedTransaction): AssistantMark | null => {
+      const m = markShown(t);
+      return m && { id: m.id, what: m.gaveCategory && m.approved ? 'both' : m.gaveCategory ? 'categorised' : 'approved', on: m.on };
+    };
+    /** POST /transactions/assistant-checked: removes the marks named, whatever they show; one gone is no error. */
+    const assistantChecked = (body: AssistantCheckedRequest): AssistantChecked => {
+      const ids = Array.isArray(body.markIds) ? body.markIds : [];
+      if (ids.length < 1 || ids.length > 5000) throw new ApiError(400, MARK_IDS_RANGE);
+      let checked = 0;
+      for (const [txId, m] of [...marks]) if (ids.includes(m.id)) { marks.delete(txId); checked++; }
+      return { checked };
+    };
     const hidden = new Set<string>(seed.hiddenIds ?? []);
     // Priority of each category; anything not listed is important (the default).
     const priorities = new Map<string, Priority>(seed.priorities);
@@ -971,6 +1017,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // As the server: a match still waiting for approval (SPEC 4.19); approving it accepts the match.
         proposedMatch: !!stored.match && stored.needsApproval,
         matchRole: matchRoleOf(stored),
+        assistantMark: markView(stored),
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -1028,9 +1075,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return v;
       };
       const cat = q.category ?? '';
-      const noCategory = cat === 'none', income = cat === 'income';
-      const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
-      if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
+      const noCategory = cat === 'none', income = cat === 'income', byAssistant = cat === 'assistant';
+      const categoryId = !cat || noCategory || income || byAssistant ? null : idShape.test(cat) ? cat : null;
+      if (cat && !noCategory && !income && !byAssistant && !categoryId) throw bad('category must be a category id, none, income or assistant.');
       if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be show or hide.');
       const from = queryDate(q.from, 'from'), to = queryDate(q.to, 'to');
       if (from && to && from > to) throw bad('from must be on or before to.');
@@ -1063,7 +1110,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
       const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
         && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || countsToCategorise(t)) && (!income || isIncomeRow(t))
-        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || countsForAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId || isLone(t))
+        && (!categoryId || inCategory(t, categoryId)) && (!byAssistant || !!markShown(t)) && (!q.attention || countsForAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId || isLone(t))
         && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
       let outCents = 0, inCents = 0;
       for (const t of matched) {
@@ -1080,6 +1127,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
+        assistantCount: open.filter((t) => !!markShown(t)).length,
         nextOffset: offset + limit < matched.length ? offset + limit : null,
       };
       return { list, matched };
@@ -1334,6 +1382,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const seen = new Map<string | null, { count: number; last: string; made: number }>();
       for (const [i, t] of txns.entries()) {
         if (t.payeeId !== p.id || t.isStartingBalance) continue;
+        // A category the AI assistant gave teaches nothing until a person has checked it (SPEC 4.42, "Learning").
+        if (markShown(t)?.gaveCategory) continue;
         const uses = t.splits.length ? t.splits.map((s) => s.categoryId) : t.categoryId ? [t.categoryId] : t.isIncome ? [null] : [];
         const made = t === latest ? Number.MAX_SAFE_INTEGER : i;
         for (const c of uses) {
@@ -3312,6 +3362,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       getAssistant: () => requireSignIn(() => assistant.view()),
       makeAssistantKey: (body) => requireSignIn(() => assistant.make(body)),
       setAssistantPayees: (body) => requireSignIn(() => assistant.setPayees(body)),
+      setAssistantChanges: (body) => requireSignIn(() => assistant.setChanges(body)),
+      assistantChecked: (body) => requireSignIn(() => assistantChecked(body)),
       turnOffAssistant: () => requireSignIn(() => { assistant.turnOff(); }),
       linkBank: (id, body) => requireSignIn(() => feeds.link(id, body)),
       moveBankStart: (id, body) => requireSignIn(() => feeds.moveStart(id, body)),

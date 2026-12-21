@@ -86,7 +86,7 @@ internal sealed class McpProtocol(AssistantTools tools, AssistantKey key)
                 {
                     ["supportedVersions"] = Words(Supported),
                     ["capabilities"] = Capabilities(),
-                    ["instructions"] = AssistantTools.Instructions,
+                    ["instructions"] = AssistantTools.InstructionsFor(key),
                 };
                 return Result(id, Complete(Cacheable(found)));
             case "tools/list":
@@ -110,7 +110,7 @@ internal sealed class McpProtocol(AssistantTools tools, AssistantKey key)
                     ["protocolVersion"] = asked is not null && Older.Contains(asked) ? asked : Older[0],
                     ["capabilities"] = Capabilities(),
                     ["serverInfo"] = ServerInfo(),
-                    ["instructions"] = AssistantTools.Instructions,
+                    ["instructions"] = AssistantTools.InstructionsFor(key),
                 });
             case "ping":
                 return Result(id, new JsonObject());
@@ -124,7 +124,7 @@ internal sealed class McpProtocol(AssistantTools tools, AssistantKey key)
         }
     }
 
-    private JsonObject List() => new() { ["tools"] = new JsonArray(AssistantTools.List(key.IncludePayees).ToArray<JsonNode?>()) };
+    private JsonObject List() => new() { ["tools"] = new JsonArray(AssistantTools.List(key).ToArray<JsonNode?>()) };
 
     /// <summary>One tool call: the result, or the protocol's own refusal (no name, arguments that are not an object, no such tool).</summary>
     private async Task<(JsonObject? Result, Answer? Refusal)> CallAsync(JsonNode id, JsonElement? parameters, CancellationToken ct)
@@ -145,7 +145,7 @@ internal sealed class McpProtocol(AssistantTools tools, AssistantKey key)
 
     private static JsonObject Capabilities() => new() { ["tools"] = new JsonObject() };
 
-    private JsonObject ServerInfo() => new() { ["name"] = "budget", ["title"] = tools.AppName, ["version"] = AppVersion.Current };
+    private JsonObject ServerInfo() => new() { ["name"] = tools.AppName, ["title"] = tools.AppName, ["version"] = AppVersion.Current };
 
     /// <summary>The fields every result of the newest version carries.</summary>
     private JsonObject Complete(JsonObject result)

@@ -167,7 +167,7 @@ public class MigrationTests
         await using (var db = new SqliteAppDbContext(new DbContextOptionsBuilder<SqliteAppDbContext>().UseSqlite(created).Options))
             await db.Database.EnsureCreatedAsync();
 
-        (string Table, string Column)[] added = [("BudgetAccess", "CanEdit"), ("InviteBudgets", "CanEdit")];
+        (string Table, string Column)[] added = [("BudgetAccess", "CanEdit"), ("InviteBudgets", "CanEdit"), ("AssistantKeys", "MayChange")];
         List<string> Comparable(List<string> schema) => schema
             .Where(line => !added.Any(a => line.StartsWith($"sql table {a.Table}:", StringComparison.Ordinal)))
             .Select(line => added.Any(a => line.StartsWith($"column {a.Table}.{a.Column} ", StringComparison.Ordinal)) ? line[..line.IndexOf(" default=", StringComparison.Ordinal)] : line)

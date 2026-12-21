@@ -14,6 +14,8 @@ import { EntryCombo } from '../account/EntryCombo';
 export const NO_CATEGORY_TEXT = 'No category';
 export const NEEDS_ATTENTION_TEXT = 'Needs attention';
 export const HIDE_TRANSFERS_TEXT = 'Hide transfers';
+/** The rows the AI assistant changed and nobody has checked (SPEC 4.42): `category=assistant`. */
+export const CHANGED_BY_ASSISTANT_TEXT = 'Changed by the assistant';
 /**
  * A filter whose id the lists do not hold (the server answers `filter_not_found`): it is still applied, so its box says
  * so, tinted with its clear button, rather than looking empty.
@@ -67,13 +69,15 @@ function DateFilter({ label, value, onSet, onClear, onRefused }: {
 }
 
 /**
- * All accounts' filter bar (mockups/all-accounts.html), one line: Category (with No category, Needs attention and
- * Unallocated, hidden categories too), Payee, Account, From and To with the quick ranges, Hide transfers between accounts
+ * All accounts' filter bar (mockups/all-accounts.html), one line: Category (with No category, Needs attention, Changed by
+ * the assistant while the server counts any (`assistantCount`, SPEC 4.42), and Unallocated, hidden categories too), Payee, Account, From and To with the quick ranges, Hide transfers between accounts
  * (owner, 2 December 2026), and Clear filters. Every change goes to `onChange`, which keeps the filters in the address.
  */
-export function FilterBar({ filters, onChange, groups, payees, accounts, onRefused, loaded }: {
+export function FilterBar({ filters, onChange, groups, payees, accounts, onRefused, loaded, assistantAny = false }: {
   filters: AllAccountsFilters; onChange: (patch: Partial<AllAccountsFilters>) => void; groups: CategoryGroup[]; payees: PayeeDetail[];
   accounts: Account[]; onRefused: (text: string) => void;
+  /** The server counts rows the AI assistant changed that nobody has checked: the Show section offers them. */
+  assistantAny?: boolean;
   /** Whether the categories and the payees have arrived, so an id they lack is known not to be in the budget. */
   loaded: { categories: boolean; payees: boolean };
 }) {
@@ -84,15 +88,17 @@ export function FilterBar({ filters, onChange, groups, payees, accounts, onRefus
     return entryOptions([{ value: 'income', label: L.unallocated, unallocated: true }, ...leaves]).filter((o) => o.choice.kind !== 'split');
   }, [groups]);
   const categoryLabel = filters.category === 'none' ? NO_CATEGORY_TEXT : filters.category === 'income' ? L.unallocated
+    : filters.category === 'assistant' ? CHANGED_BY_ASSISTANT_TEXT
     : filters.category ? categoryOpts.find((o) => o.choice.kind === 'category' && o.choice.id === filters.category)?.label ?? (loaded.categories ? NOT_FOUND_TEXT : '')
       : filters.attention ? NEEDS_ATTENTION_TEXT : '';
   const categorySectionsFor = (q: string | null): ListSection[] => [
-    { head: 'Show', items: [NO_CATEGORY_TEXT, NEEDS_ATTENTION_TEXT].filter((t) => matchesQuery(t, q)).map((t) => ({ kind: 'option' as const, label: t, text: t })) },
+    { head: 'Show', items: [NO_CATEGORY_TEXT, NEEDS_ATTENTION_TEXT, ...(assistantAny ? [CHANGED_BY_ASSISTANT_TEXT] : [])].filter((t) => matchesQuery(t, q)).map((t) => ({ kind: 'option' as const, label: t, text: t })) },
     ...categorySections({ groups, options: categoryOpts, q }),
   ];
   function chooseCategory(label: string) {
     if (label === NO_CATEGORY_TEXT) return onChange({ category: 'none', attention: false });
     if (label === NEEDS_ATTENTION_TEXT) return onChange({ category: '', attention: true });
+    if (label === CHANGED_BY_ASSISTANT_TEXT) return onChange({ category: 'assistant', attention: false });
     const o = findOption(categoryOpts, label);
     if (o?.choice.kind === 'income') onChange({ category: 'income', attention: false });
     else if (o?.choice.kind === 'category') onChange({ category: o.choice.id, attention: false });

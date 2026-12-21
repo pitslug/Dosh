@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Assistant;
 using Budgeting.Api.BankFeed;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
@@ -29,7 +30,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     /// </summary>
     public static readonly IReadOnlyList<Type> Deletes =
     [
-        typeof(BankMatch), typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection), typeof(FileImportColumns),
+        typeof(BankMatch), typeof(AssistantMark), typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection), typeof(FileImportColumns),
         typeof(BankFeedStart), typeof(LoanRate), typeof(LoanScenario),
         typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(AllocationChange), typeof(Need), typeof(PayeeRule), typeof(PayeeName), typeof(Payee), typeof(Account),
         typeof(CategoryAlias), typeof(Category), typeof(CategoryGroup), typeof(UndoStep),
@@ -49,6 +50,8 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
             // otherwise block the order. Split lines before the rows they belong to.
             // A bank match (docs/SPEC.md 4.19) before the row it belongs to.
             await db.Set<BankMatch>().ExecuteDeleteAsync(ct);
+            // The assistant's marks (docs/SPEC.md 4.42) before the rows they mark.
+            await db.Set<AssistantMark>().ExecuteDeleteAsync(ct);
             await db.Set<Transaction>().Where(t => t.SplitParentId != null).ExecuteDeleteAsync(ct);
             await db.Set<Transaction>().ExecuteDeleteAsync(ct);
             await db.Set<ImportTombstone>().ExecuteDeleteAsync(ct);

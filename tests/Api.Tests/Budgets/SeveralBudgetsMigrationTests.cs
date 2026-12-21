@@ -39,7 +39,7 @@ public class SeveralBudgetsMigrationTests
     [
         "Accounts", "LoanTerms", "LoanRates", "Valuations", "Reconciliations", "CategoryGroups", "Categories",
         "Allocations", "Needs", "Payees", "PayeeNames", "ScheduledItems", "Transactions", "ImportTombstones", "UndoSteps", "AllocationChanges", "CategoryAliases",
-        "BankConnections", "BankLinks", "BankFeedStarts", "PayeeRules", "BankMatches", "LoanScenarios", "FileImportColumns",
+        "BankConnections", "BankLinks", "BankFeedStarts", "PayeeRules", "BankMatches", "LoanScenarios", "FileImportColumns", "AssistantMarks",
     ];
 
     internal sealed class ThrowawayDatabase : IAsyncDisposable

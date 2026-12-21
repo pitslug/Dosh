@@ -118,7 +118,7 @@ public sealed class PayeeDirectory(AppDbContext db)
     /// <summary>
     /// The Suggested list for each payee (docs/SPEC.md 4.12): every category its rows and split lines use, counted per
     /// category, income as a null id. A split's parent has no category of its own, so it is not counted; transfers carry no
-    /// payee; starting balances are left out, as are hidden categories. Ordered by the payee's <see cref="CategoryChoice"/>:
+    /// payee; starting balances are left out, as are hidden categories and a row whose assistant's mark shows and says it gave the category (docs/SPEC.md 4.42). Ordered by the payee's <see cref="CategoryChoice"/>:
     /// most used, the count first, then the most recently used, then by id; last used, by its latest row (its date, then the
     /// row made last, then the row's id), then by id. Sorted in memory, so every database orders alike. One grouped query for all
     /// the payees (none for none), and one more only when a last used payee has two categories last used on one day. The payee's
@@ -129,9 +129,11 @@ public sealed class PayeeDirectory(AppDbContext db)
         if (payees.Count == 0) return [];
         var payeeIds = payees.Select(p => p.Id).Distinct().ToList();
         var hidden = db.Set<Category>().Where(c => c.IsHidden).Select(c => (Guid?)c.Id);
+        // A category the AI assistant chose that nobody has checked teaches nothing (docs/SPEC.md 4.42): the rule is the mark's own.
+        var notChecked = Assistant.AssistantMark.Showing(db).Where(m => m.GaveCategory).Select(m => m.TransactionId);
         var used = db.Set<Transaction>()
             .Where(t => t.PayeeId != null && payeeIds.Contains(t.PayeeId.Value) && !t.IsStartingBalance
-                && (t.CategoryId != null || t.IsIncome) && !hidden.Contains(t.CategoryId));
+                && (t.CategoryId != null || t.IsIncome) && !hidden.Contains(t.CategoryId) && !notChecked.Contains(t.Id));
         var rows = await used
             .GroupBy(t => new { PayeeId = t.PayeeId!.Value, t.CategoryId })
             .Select(g => new { g.Key.PayeeId, g.Key.CategoryId, Count = g.Count(), Last = g.Max(t => t.Date) })

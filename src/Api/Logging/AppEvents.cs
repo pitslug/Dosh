@@ -171,12 +171,23 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Assistant payees and notes changed {BudgetId} {Payees} {By}")]
     public static partial void AssistantPayeesChanged(ILogger logger, Guid budgetId, string payees, Guid? by);
 
+    /// <summary>Whether the assistant may categorise and approve (docs/SPEC.md 4.42); <c>changes</c> is the word <c>on</c> or <c>off</c>.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Assistant changes allowed {BudgetId} {Changes} {By}")]
+    public static partial void AssistantChangesAllowed(ILogger logger, Guid budgetId, string changes, Guid? by);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Assistant turned off {BudgetId} {By}")]
     public static partial void AssistantTurnedOff(ILogger logger, Guid budgetId, Guid? by);
 
     /// <summary><c>tool</c> is one of the app's own tool names, or <c>(unknown)</c>.</summary>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Assistant read {BudgetId} {Tool} {Ms}")]
     public static partial void AssistantRead(ILogger logger, Guid budgetId, string tool, long ms);
+
+    /// <summary>
+    /// One call of a tool that changes (docs/SPEC.md 4.42): <c>tool</c> is <c>categorise_transactions</c> or <c>approve_transactions</c>,
+    /// <c>changed</c> how many rows its save changed (none when the save clashed) and <c>refused</c> how many it refused.
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Assistant changed {BudgetId} {KeyId} {Tool} {Changed} {Refused}")]
+    public static partial void AssistantChanged(ILogger logger, Guid budgetId, Guid keyId, string tool, int changed, int refused);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Day the assistant last used not recorded {BudgetId} {ExceptionType}")]
     public static partial void AssistantLastUsedNotRecorded(ILogger logger, Guid budgetId, string exceptionType);

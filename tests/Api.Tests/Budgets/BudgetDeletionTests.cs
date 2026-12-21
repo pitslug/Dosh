@@ -77,6 +77,13 @@ public class BudgetDeletionTests
         var fed = (await Ingest.ImportKit.AddAsync(services, Ingest.ImportKit.Plain(everyday, "bank-feed:del-2", date: "2026-11-07", payeeName: "Corner"),
             budgetId: api.BudgetId)).TransactionId!.Value;
         await api.Ok(api.Post("/api/transactions/merge", new { bankId = fed, typedId = typed }));
+        // The assistant's mark (4.42): budget data, removed with the budget (seeded here: only the assistant's tools write one).
+        await TestHost.InBudgetAsync(services, async db =>
+        {
+            var marked = await db.Set<Transaction>().SingleAsync(t => t.Id == typed);
+            db.Add(Budgeting.Api.Assistant.AssistantMark.For(marked, gaveCategory: false, approved: true, new DateOnly(2026, 11, 7)));
+            await db.SaveChangesAsync();
+        }, api.BudgetId);
 
         // A bank file import (4.31): its saved columns are budget data, removed before the account they belong to.
         await FileImport.FileKit.ImportAsync(api, everyday, "08/11/2026,\"-3.00\",NEWSAGENT EXAMPLE\n", new
@@ -129,6 +136,7 @@ public class BudgetDeletionTests
             await Check<Budgeting.Api.BankFeed.BankMatch>();
             await Check<Budgeting.Api.LoanSimulator.LoanScenario>();
             await Check<Budgeting.Api.FileImport.FileImportColumns>();
+            await Check<Budgeting.Api.Assistant.AssistantMark>();
         });
         return any;
     }

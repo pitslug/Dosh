@@ -11,7 +11,7 @@ namespace Budgeting.Api.Assistant;
 /// <summary>
 /// The one key that lets an AI assistant read a budget (docs/SPEC.md 4.40). It belongs to the instance, not to the budget's
 /// data, because it is looked up before any budget is set; deleting the budget takes it by cascade. Only the SHA-256 hash of
-/// the key is stored. <see cref="KeyId"/> and <see cref="IncludePayees"/> are concurrency tokens, so two changes made from the
+/// the key is stored. <see cref="KeyId"/>, <see cref="IncludePayees"/> and <see cref="MayChange"/> are concurrency tokens, so two changes made from the
 /// same read never both land.
 /// </summary>
 public sealed class AssistantKey
@@ -26,6 +26,12 @@ public sealed class AssistantKey
 
     /// <summary>Whether the assistant may read payees, notes and the names of pays.</summary>
     public bool IncludePayees { get; set; }
+
+    /// <summary>
+    /// Whether the assistant may categorise and approve what is waiting (docs/SPEC.md 4.42). Needs <see cref="IncludePayees"/>:
+    /// turning payees off turns this off in the same save.
+    /// </summary>
+    public bool MayChange { get; set; }
 
     /// <summary>The administrator who made the key. The key is only as good as this user.</summary>
     public Guid CreatedByUserId { get; set; }
@@ -48,6 +54,7 @@ public sealed class AssistantKeyConfiguration : IEntityTypeConfiguration<Assista
         builder.Property(k => k.BudgetId).ValueGeneratedNever();
         builder.Property(k => k.KeyId).IsConcurrencyToken();
         builder.Property(k => k.IncludePayees).IsConcurrencyToken();
+        builder.Property(k => k.MayChange).IsConcurrencyToken();
         builder.Property(k => k.KeyHash).HasMaxLength(64).IsRequired();
         builder.HasIndex(k => k.KeyHash).IsUnique();
         builder.HasIndex(k => k.CreatedByUserId);

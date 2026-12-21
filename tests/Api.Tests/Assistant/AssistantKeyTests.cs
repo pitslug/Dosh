@@ -45,7 +45,7 @@ public class AssistantKeyTests
         Assert.Equal("http://localhost/mcp", (string?)off["address"]);
         Assert.Equal("computer", (string?)off["reach"]);
 
-        var made = await MakeAsync(admin, new { includePayees = false, currentPassword = Password });
+        var made = await MakeAsync(admin, new { includePayees = false, mayChange = false, currentPassword = Password });
         Assert.Equal("no-store", made.Headers.CacheControl?.ToString());
         var body = JsonNode.Parse(await made.Content.ReadAsStringAsync())!;
         var key = (string)body["key"]!;
@@ -67,7 +67,7 @@ public class AssistantKeyTests
     {
         using var host = new TestHost();
         var (_, admin) = await AdminAsync(host);
-        var refused = await MakeAsync(admin, new { includePayees = false });
+        var refused = await MakeAsync(admin, new { includePayees = false, mayChange = false });
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         Assert.Equal("password", (string?)JsonNode.Parse(await refused.Content.ReadAsStringAsync())!["freshSignIn"]);
         Assert.Null(await RowAsync(host));
@@ -161,7 +161,7 @@ public class AssistantKeyTests
         armed = true;
         var answer = change switch
         {
-            "make" => await MakeAsync(client, new { includePayees = true, currentPassword = Password }),
+            "make" => await MakeAsync(client, new { includePayees = true, mayChange = false, currentPassword = Password }),
             "replace" => await MakeAsync(client, new { replaces = keyId, currentPassword = Password }),
             _ => await PayeesAsync(client, keyId, true, Password),
         };
@@ -264,7 +264,7 @@ public class AssistantKeyTests
         var (_, admin) = await AdminAsync(host);
         var winner = "";
         meanwhile = async () => winner = (await TurnOnAsync(other)).Key;
-        await AssertChangedAsync(await MakeAsync(admin, new { includePayees = true, currentPassword = Password }));
+        await AssertChangedAsync(await MakeAsync(admin, new { includePayees = true, mayChange = false, currentPassword = Password }));
         Assert.True(first.Ran);
         var row = (await RowAsync(host))!;
         Assert.Equal((AssistantKeyText.Hash(winner), false), (row.KeyHash, row.IncludePayees));

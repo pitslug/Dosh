@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../../api';
-import type { Account, AllAccountsRow } from '../../api/types';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, errorText } from '../../api';
+import type { Account, AllAccountsList, AllAccountsRow } from '../../api/types';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
 import { bulkFilter, filterParams, grownCount, listQuery, MAX_ROWS, readFilters, ROWS_STEP, type AllAccountsFilters } from '../../register/allAccounts';
@@ -11,8 +11,9 @@ import { entryOptions } from '../../register/entry';
 import { categoryNames } from '../../register/lists';
 import { payeeText, takesCategory } from '../../register/logic';
 import { allAccountsUndoPage } from '../../register/undo';
-import { keys, rowsInert, useAccounts, useAllTransactions, useCategories } from '../../queries';
+import { keys, refreshAfterWrite, rowsInert, useAccounts, useAllTransactions, useCategories } from '../../queries';
 import { useBudgetId } from '../../budgets/scope';
+import { focusHome } from '../../shell/focusHome';
 import { AddIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
 import { categoryOptions } from '../account/categoryOptions';
@@ -74,11 +75,14 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
 
   // One read of the first `count` rows (owner, 2 December 2026): it grows by 100 as the list nears its end, to at most
   // 5,000, and starts again at 100 with other filters. A write refreshes this one read, as on the account register.
+  const qc = useQueryClient();
   const filterKey = JSON.stringify(listQuery(filters, 0));
   const [grown, setGrown] = useState({ filterKey, count: ROWS_STEP });
   const count = grown.filterKey === filterKey ? grown.count : ROWS_STEP;
   const query = useMemo(() => listQuery(filters, count), [filterKey, count]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = useAllTransactions(budgetId, query);
+  const latestQuery = useRef(query);
+  latestQuery.current = query;
   // The last read that landed for these filters. A bigger read that fails has no rows of its own: the rows already on
   // screen stay (and an edit row open on one of them with them) while the page says why and offers Try again.
   const lastGood = useRef<{ filterKey: string; data: NonNullable<typeof list.data> } | null>(null);
@@ -214,14 +218,50 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   };
   const openAccount = accounts.find((a) => a.id === filters.accountId && !a.isClosed)?.id ?? '';
 
+  // Checked (SPEC 4.42): takes the AI assistant's marks off the ticked rows. No undo step; the registers and the payees'
+  // suggestions (which leave out a category it gave until it is checked) are read again. Once none is left, the filter goes.
+  const checking = useRef(false);
+  async function checked(list: AllAccountsRow[]) {
+    const markIds = list.flatMap((t) => (t.assistantMark ? [t.assistantMark.id] : []));
+    if (!markIds.length) { actions.toast('Nothing to check'); return; }
+    if (checking.current) { actions.toast('Still checking the last ones'); return; }
+    checking.current = true;
+    try {
+      const r = await actions.api.assistantChecked({ markIds });
+      await refreshAfterWrite(qc, writeBudget, [keys.registerAll(writeBudget), keys.payeesAll(writeBudget), keys.payeeList(writeBudget)]);
+      // The selection bar, and Checked in it, go with the selection: the focus moves to the page's heading first.
+      if (document.activeElement?.closest('.selbar')) focusHome();
+      clearPicks();
+      actions.toast(`${r.checked} checked`);
+      // The refreshed read, from the cache: the page may not have drawn it yet.
+      const now = qc.getQueryData<AllAccountsList>(keys.allTransactions(budgetId, latestQuery.current));
+      if (latestFilters.current.category === 'assistant' && now?.assistantCount === 0) setFilters({ category: '' });
+    } catch (e) {
+      actions.toast(errorText(e));
+      // Lost or refused, it may have landed: what shows is read again.
+      void refreshAfterWrite(qc, writeBudget, [keys.registerAll(writeBudget)]);
+    } finally {
+      checking.current = false;
+    }
+  }
+
   return (
     <div className="col">
       <header className="acct-head">
         <div className="titlerow"><div><h1 tabIndex={-1}>{L.allAccounts}</h1><small>Open accounts, newest first.</small></div></div>
         <FilterBar filters={filters} onChange={(patch) => { if ('search' in patch) setSearchText(patch.search ?? ''); setFilters(patch); }}
-          groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }} />
+          groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }}
+          assistantAny={!!head?.assistantCount} />
         {head && mayEdit && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
           onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
+        {head && mayEdit && head.assistantCount > 0 && (
+          <div className="todo" role="status">
+            <span><b>{head.assistantCount}</b> changed by the AI assistant.</span>
+            <button type="button" className="btn ghost" onClick={() => setFilters(filters.category === 'assistant' ? { category: '' } : { category: 'assistant', attention: false, hideTransfers: false })}>
+              {filters.category === 'assistant' ? 'Show all transactions' : 'Show only these'}
+            </button>
+          </div>
+        )}
         <div className="toolrow">
           {mayEdit && <button type="button" className="btn ic" onClick={reg.startAdding}><AddIcon />Add transaction</button>}
           <UndoButtons controls={reg.undo} />
@@ -255,6 +295,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
               {reg.moveAsk && <MoveAllocationsBar moves={reg.moveAsk.moves} onYes={() => reg.answerMoves(true)} onNo={() => reg.answerMoves(false)} onCancel={reg.cancelMoves} />}
               {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
               {mayEdit && <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
+                onChecked={filters.category === 'assistant' ? (list) => void checked(list) : undefined}
                 actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.unlockAsk || !!reg.moveAsk} />}
             </>}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>

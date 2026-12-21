@@ -200,7 +200,22 @@ public sealed record TransactionView(
 
     /// <summary>The part the row may play in Merge (docs/SPEC.md 4.19): <c>bank</c>, <c>typed</c> or null. The client works nothing out.</summary>
     public string? MatchRole { get; init; }
+
+    /// <summary>
+    /// What the AI assistant did to the row, while its mark shows (<see cref="Budgeting.Api.Assistant.AssistantMark.Shows"/>,
+    /// docs/SPEC.md 4.42), otherwise null.
+    /// </summary>
+    public AssistantMarkView? AssistantMark { get; init; }
 }
+
+/// <summary>The assistant's mark on a row (docs/SPEC.md 4.42): its id (what Checked names), <c>approved</c>, <c>categorised</c> or <c>both</c>, and the day.</summary>
+public sealed record AssistantMarkView(Guid Id, string What, DateOnly On);
+
+/// <summary>Checked (docs/SPEC.md 4.42): 1 to 5,000 mark ids.</summary>
+public sealed record AssistantCheckedInput(IReadOnlyList<Guid>? MarkIds);
+
+/// <summary>How many of the named marks Checked removed.</summary>
+public sealed record AssistantCheckedView(int Checked);
 
 /// <summary>
 /// A payee rule an edit made (docs/SPEC.md 4.12): its kind and text, the name of the payee it points to, and how many other
@@ -219,7 +234,7 @@ public sealed record TransactionList(IReadOnlyList<TransactionView> Transactions
 
 /// <summary>
 /// The All accounts filters (docs/SPEC.md 4.4), each read as text by <see cref="TransactionQueries.AllAccountsAsync"/>, so
-/// every refusal is a 400 with code <c>bad_query</c>. <c>category</c> is a category id or one of the words <c>none</c> and <c>income</c>;
+/// every refusal is a 400 with code <c>bad_query</c>. <c>category</c> is a category id or one of the words <c>none</c>, <c>income</c> and <c>assistant</c> (the rows whose assistant's mark shows, docs/SPEC.md 4.42);
 /// <c>attention</c> is <c>true</c> or <c>false</c>; <c>transfers</c> is <c>show</c> or <c>hide</c>.
 /// </summary>
 public sealed record AllAccountsQuery(
@@ -270,12 +285,15 @@ public sealed record AllAccountsRow(
     /// <summary>As on <see cref="TransactionView"/>.</summary>
     public string? MatchRole { get; init; }
 
+    /// <summary>As on <see cref="TransactionView"/>.</summary>
+    public AssistantMarkView? AssistantMark { get; init; }
+
     public static AllAccountsRow From(TransactionView v, string accountName) => new(
         v.Id, v.BudgetId, v.AccountId, accountName, v.Date, v.AmountCents, v.PayeeId, v.PayeeName, v.CategoryId, v.CategoryName, v.Memo, v.State,
         v.NeedsApproval, v.NeedsAttention, v.NeedsCategory, v.IsIncome, v.IsStartingBalance, v.TransferAccountId, v.TransferCategory, v.Splits)
     {
         CountsToCategorise = v.CountsToCategorise, CountsForAttention = v.CountsForAttention, TickGivesCategory = v.TickGivesCategory, LoneLeg = v.LoneLeg,
-        ProposedMatch = v.ProposedMatch, MatchRole = v.MatchRole,
+        ProposedMatch = v.ProposedMatch, MatchRole = v.MatchRole, AssistantMark = v.AssistantMark,
     };
 }
 
@@ -295,4 +313,7 @@ public sealed record AllAccountsList(
     /// read and the press, or a matched row changed meanwhile, refuses (docs/SPEC.md 4.4).
     /// </summary>
     public string Fingerprint { get; init; } = "";
+
+    /// <summary>How many rows of every open account carry the assistant's mark (docs/SPEC.md 4.42), whatever the filters.</summary>
+    public int AssistantCount { get; init; }
 }

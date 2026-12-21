@@ -23,7 +23,7 @@
    reconcile locks asks "Unlock and save?" in the bar above the list; Delete and Mark not cleared ask "Unlock and delete?" and
    "Unlock and mark not cleared?" there.
 
-   Mock-up flags (query string): ?category=household (a category by name, or none, attention), ?account=card, ?payee=...,
+   Mock-up flags (query string): ?category=household (a category by name, or none, attention, assistant), ?ai (rows the AI assistant changed), ?account=card, ?payee=...,
    ?range=month|lastmonth|year, ?pick=swim|all (tick rows), ?bulkcat (open the selection bar's category list), ?edit=rec (a reconciled
    row open on its category), ?add (the add row, its Account list open), ?del (the delete question), ?menu (the row menu),
    ?fopen=category|account|payee|from (a filter's list or calendar open). */
@@ -32,7 +32,7 @@ const STATE_NAME = { u: 'Not cleared', a: 'To approve', c: 'Cleared', r: 'Reconc
 /* A row's state as its symbol shows it: a row waiting for approval is 'a' (SPEC 4.20). */
 const stateOf = t => t.fresh ? 'a' : t.state;
 /* Clears a row (which approves it) or marks it not cleared, which puts a row the bank sent back to To approve. */
-function setState(t, state) {
+function setState(t, state) { delete t.ai;
   if (state !== 'u') { if (t.fresh) t.bank = true; t.fresh = false; }
   else if (t.bank && t.state !== 'u') t.fresh = true;
   t.state = state;
@@ -204,9 +204,14 @@ const allPayees = () => [...new Set(ROWS.filter(t => !t.transfer && !takesNoCat(
    2 December 2026) is a tick box at the end of the bar: ticked, every row that is a transfer leg leaves the list and the totals;
    the banner's counts are unaffected, so Show only these unticks it. */
 const NONE = '\u0000none', ATTN = '\u0000attention';
+/* What the AI assistant changed (docs/SPEC.md 4.42), until a person has checked it: t.ai is 'approved', 'categorised' or 'both'. Mock-up
+   rows have it only with ?ai, or ?category=assistant. Whatever next changes the row takes it away. */
+const AIFILTER = '\u0000assistant', aiOf = () => ROWS.filter(t => t.ai && !ACCT(t.acct).closed);
+const aiTag = t => t.ai ? ` <span class="tag" title="${{ approved: 'Approved', both: 'Category set and approved', categorised: 'Category set' }[t.ai]} by the AI assistant, 10 December">AI</span>` : '';
+function checked(ts) { const n = ts.filter(t => t.ai).length; ts.forEach(t => { delete t.ai; }); picked.clear(); toast(`${n} checked`); if (!aiOf().length && F.cat === AIFILTER) F.cat = null; }
 const F = { cat: null, payee: null, acct: null, from: '', to: '', noTransfers: false };
 const filterOn = () => !!(F.cat || F.payee || F.acct || F.from || F.to || F.noTransfers);
-const fcatLabel = v => v === NONE ? 'No category' : v === ATTN ? 'Needs attention' : v ? boxCat(v) : '';
+const fcatLabel = v => v === AIFILTER ? 'Changed by the assistant' : v === NONE ? 'No category' : v === ATTN ? 'Needs attention' : v ? boxCat(v) : '';
 const PICKS = [['month', 'This month', '2026-12-01', '2026-12-31'], ['lastmonth', 'Last month', '2026-11-01', '2026-11-30'], ['year', 'This year', '2026-01-01', '2026-12-31'], ['all', 'All', '', '']];
 const pickOn = () => (PICKS.find(p => p[2] === F.from && p[3] === F.to) || [null])[0];
 function shows(t) {
@@ -218,7 +223,7 @@ function shows(t) {
   if (ACCT(t.acct).closed) return false;   /* a closed account's rows are left out */
   if (F.cat === NONE && !countsToCat(t)) return false;
   if (F.cat === ATTN && !todo(t)) return false;
-  if (F.cat && F.cat !== NONE && F.cat !== ATTN && t.cat !== F.cat && !(t.splits || []).some(s => s[0] === F.cat)) return false;
+  if (F.cat === AIFILTER) { if (!t.ai) return false; } else if (F.cat && F.cat !== NONE && F.cat !== ATTN && t.cat !== F.cat && !(t.splits || []).some(s => s[0] === F.cat)) return false;
   if (query && !`${t.payee} ${fullCat(t.cat)} ${ACCT(t.acct).name} ${t.memo || ''}`.toLowerCase().includes(query.toLowerCase())) return false;
   return true;
 }
@@ -564,6 +569,12 @@ function todoBanner() {
     <button class="btn ghost" data-go="todo">${F.cat === ATTN ? 'Show all transactions' : 'Show only these'}</button></div>`;
 }
 
+/* The same line for what the AI assistant changed and nobody has checked. */
+function aiBanner() {
+  const n = aiOf().length; if (viewOnly() || !n) return '';
+  return `<div class="todo" role="status"><span><b>${n}</b> changed by the AI assistant.</span><button class="btn ghost" data-go="ai">${F.cat === AIFILTER ? 'Show all transactions' : 'Show only these'}</button></div>`;
+}
+
 /* ---------- Selecting ----------
    The header's tick box selects everything the filters show, drawn or not, and says how many. The selection bar acts on every
    ticked row. Its Category box is the register's list: choosing an answer sets it on every ticked row that takes one, reconciled
@@ -632,7 +643,7 @@ function selBar() {
   const leave = rec ? ` title="Leaves the ${rec} reconciled alone"` : '';
   return `<div class="selbar many" role="toolbar" aria-label="Actions for selected transactions"><b${all ? ' title="Every transaction the filters show, drawn or not"' : ''}>${picked.size} selected</b><button class="btn ghost ic xsel" data-bulk="none" aria-label="Clear selection" title="Clear selection (Esc)">${ICON.x}</button><span>adds up to ${fmt(net)}</span>
     <span class="bcat">${inp(`id="bcat" ${LIST}`, '', 'Change category to…', 'Change the category of the selected transactions')}</span>
-    <button class="btn ghost" data-bulk="approve"${fresh ? '' : ' aria-disabled="true" title="Nothing to approve"'}>Approve</button>
+    ${F.cat === AIFILTER ? '<button class="btn ghost" data-bulk="checked" title="These are right: take the AI mark off">Checked</button>' : ''}<button class="btn ghost" data-bulk="approve"${fresh ? '' : ' aria-disabled="true" title="Nothing to approve"'}>Approve</button>
     <button class="btn ghost" data-bulk="clear"${leave}>Mark cleared</button><button class="btn ghost" data-bulk="unclear"${leave}>Mark not cleared</button>
     <button class="btn ghost" data-bulk="delete"${leave}>Delete</button>
     ${rec ? `<span class="recnote" title="A reconciled row's category can change; nothing else on it does">${PADLOCK}<span>${rec} reconciled: category only</span></span>` : ''}</div>`;
@@ -658,6 +669,7 @@ function toggle(id) {
 }
 function bulk(what, ts = [...picked]) {
   if (what === 'none') picked.clear();
+  else if (what === 'checked') checked(ts);
   else if (what === 'approve') approve(ts);
   else if (what === 'delete') askDelete(ts);
   else if (what === 'clear' || what === 'unclear') {
@@ -704,7 +716,7 @@ function rowHtml(t) {
     : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
   /* A transfer's category shows on both legs (the app's transferCategory): a payment's or a tracking transfer's, read from its cash leg. */
   const shownCat = wholeTransfer(t) && t.cat === 'Transfer' && pairShape(a, ACCT(pairOf(t).acct)) !== 'transfer' ? cashLegOf(t).cat || 'Transfer' : t.cat;
-  const cat = needsCat(t) && viewOnly() ? '<span class="nocat">Uncategorised</span>' : needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat));
+  const cat = needsCat(t) && viewOnly() ? '<span class="nocat">Uncategorised</span>' : needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat)) + aiTag(t);
   let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
     <td>${viewOnly() ? '' : box}</td><td class="mk"></td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
     ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}<td>${st}</td></tr>`;
@@ -725,7 +737,7 @@ function render() {
       <div class="col">
       <header class="acct-head">
         <div class="titlerow"><div><h1 tabindex="-1">All accounts</h1><small>Open accounts, newest first.</small></div></div>
-        ${filterBar()}${todoBanner()}
+        ${filterBar()}${todoBanner()}${aiBanner()}
         <div class="toolrow">${viewOnly() ? '' : `<button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
           <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
           <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>`}
@@ -770,7 +782,7 @@ function payeeSections(q) {
 /* mode: row (Suggested, Income, groups), line (groups), bulk (Income, groups), filter (No category, Needs attention, Income, groups, hidden ones too). */
 function catSections(mode, q) {
   const secs = [], opt = (name, text, indent) => ({ label: boxCat(name), text, avail: availOf(name), indent, value: name });
-  if (mode === 'filter') secs.push({ head: 'Show', items: [{ label: 'No category', text: 'No category', value: NONE }, { label: 'Needs attention', text: 'Needs attention', value: ATTN }].filter(o => matches(o.label, q)) });
+  if (mode === 'filter') secs.push({ head: 'Show', items: [{ label: 'No category', text: 'No category', value: NONE }, { label: 'Needs attention', text: 'Needs attention', value: ATTN }, ...(aiOf().length ? [{ label: 'Changed by the assistant', text: 'Changed by the assistant', value: AIFILTER }] : [])].filter(o => matches(o.label, q)) });
   if (mode === 'row') {
     const p = findPayee(entry, entry.payee), sug = p && p.name && !transferOf(entry) ? suggestions(p.name) : [];
     secs.push({ head: 'Suggested', items: sug.filter(n => matches(boxCat(n), q)).map(n => opt(n, boxCat(n))) });
@@ -1142,7 +1154,8 @@ document.addEventListener('click', e => {
   if (rm) { const k = +rm.dataset.remove; entry.lines.splice(k, 1); focusAfter = k < entry.lines.length ? `[data-l="${k}"][data-f="cat"]` : '[data-go="addline"]'; return render(); }
   if (g) {
     const go = g.dataset.go;
-    if (go === 'todo') { if (F.cat === ATTN) F.cat = null; else { F.cat = ATTN; F.noTransfers = false; } refilter(); }
+    if (go === 'ai') { F.cat = F.cat === AIFILTER ? null : AIFILTER; F.noTransfers = false; refilter(); }
+    else if (go === 'todo') { if (F.cat === ATTN) F.cat = null; else { F.cat = ATTN; F.noTransfers = false; } refilter(); }
     else if (go === 'add') { if (!entry) { entry = newEntry(); focusAfter = entry.acct ? '#np' : '#nac'; } }
     else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
     else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
@@ -1271,7 +1284,12 @@ document.addEventListener('keydown', e => {
 (function flags() {
   const Q = new URLSearchParams(location.search);
   const c = Q.get('category');
-  if (c) F.cat = c === 'none' ? NONE : c === 'attention' ? ATTN : (CAT_ROWS.find(r => lc(r.name) === lc(c) || lc(r.name).replace(/[^a-z]/g, '') === lc(c)) || {}).name || null;
+  if (Q.has('ai') || c === 'assistant') {
+    const plain = ROWS.filter(t => !t.transfer && !t.splits && !ACCT(t.acct).closed);
+    plain.filter(t => t.state === 'c' && t.amt < 0).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 4).forEach((t, k) => { t.ai = k % 2 ? 'approved' : 'both'; t.bank = true; });
+    plain.filter(t => t.fresh && t.cat).slice(0, 1).forEach(t => { t.ai = 'categorised'; });
+  }
+  if (c) F.cat = c === 'assistant' ? AIFILTER : c === 'none' ? NONE : c === 'attention' ? ATTN : (CAT_ROWS.find(r => lc(r.name) === lc(c) || lc(r.name).replace(/[^a-z]/g, '') === lc(c)) || {}).name || null;
   if (Q.get('account')) F.acct = ACCT(Q.get('account')) ? Q.get('account') : null;
   if (Q.get('payee')) F.payee = Q.get('payee');
   const p = PICKS.find(x => x[0] === Q.get('range')); if (p) { F.from = p[2]; F.to = p[3]; }

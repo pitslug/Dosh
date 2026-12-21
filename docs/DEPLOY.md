@@ -216,11 +216,11 @@ An administrator can let an AI assistant they use, such as Claude, read one budg
 - **Claude Code**, on a computer that can open the address. Put your address and key in place of the two here:
 
   ```
-  claude mcp add --transport http budget http://127.0.0.1:5080/mcp --header "Authorization: Bearer YOUR_KEY"
+  claude mcp add --transport http dosh http://127.0.0.1:5080/mcp --header "Authorization: Bearer YOUR_KEY"
   ```
 
   Then `/mcp` in Claude Code shows it connected.
-- **Claude's website and apps** connect from Anthropic's servers, so the address has to be HTTPS, on the standard port, and reachable from the internet. At [claude.ai/customize/connectors](https://claude.ai/customize/connectors) choose Add custom connector and paste the address. For the sign-in method choose API key, paste the key and send it as Authorization: Bearer. If it shows Request headers instead, choose authorization and enter `Bearer ` and then the key. A connector can't be edited: after New key, remove it and add it again.
+- **Claude's website and apps** connect from Anthropic's servers, so the address has to be HTTPS, on the standard port, and reachable from the internet. At [claude.ai/customize/connectors](https://claude.ai/customize/connectors) choose Add custom connector and paste the address. Claude fills in a name of its own: change it to `Dosh`, because it can't be changed later. For the sign-in method choose API key, paste the key and send it as Authorization: Bearer. If it shows Request headers instead, choose authorization and enter `Bearer ` and then the key. A connector can't be edited: after New key, remove it and add it again.
 - **A proxy with a sign-in of its own** in front of the app must let `/mcp` through without it. The key protects it.
 - Over plain HTTP the key and the figures cross the network unencrypted. Use HTTPS for anything beyond this computer or a network you trust.
 - An assistant can read a budget 60 times a minute.
