@@ -21,10 +21,8 @@ Open items found during the build that were not fixed in the slice that found th
 - **Not applied:** R44 (the disabled Import button stays for manual bank import), B21 (S14 used instead) and S60 (a second "Current password" box would clash on the change-password form).
 - **Categories window buttons.** Each row carries up to eight buttons; moving the rarer ones into a menu would save more room than any wording change. Needs a mock-up first.
 
-## Loan simulator (4.27), left after review
-- The balance chart's tip after your strategy has ended shows its last offset and interest-so-far under the minimum line's later date; the balance (0) is right, those two rows are loose.
-- After a delete whose follow-on open fails, the picker opens but the focus is not put on it.
-- Leaving the page in the app (a link) with changes not saved does not ask; only closing or reloading the tab does (the browser's own question).
+## Loan simulator (4.27), left for later
+- Back and Forward (and Sign out) leave the simulator with changes not saved without asking: only a link in the app asks (`src/web/src/loanSimulator/LoanSimulatorPage.tsx` holds the router's push while there are changes). The app's `BrowserRouter` is not a data router, so React Router's `useBlocker` is not available; moving `src/web/src/main.tsx` to `createBrowserRouter` with `useBlocker` would cover Back and Forward too and replace the hold. Also: a move the app makes in code (a `navigate` push) while another of the page's questions is open, or a save is on its way, is dropped without a word (for example `AccountDialog.tsx` opening a new account's page after Add account); a blocker would hold it with the rest.
 
 ## Reports (4.28), ideas
 - An interest-only view of loans in Profit and loss and Spending, as a switch on the page (owner, 12 December 2026: maybe; whole repayment stays the rule). Tried and reverted the same day: a whole transfer with a loan would count nothing and the loan's own rows (interest, fees) would count under the loan, with conservation over Cash, Credit and Loan. Known costs: a transfer between a loan and a tracking account must still give a line or conservation breaks, and a repayment on both accounts as plain rows (all history a bank feed Link or Move brings in, which 4.24 never pairs) shows the whole repayment in its category and minus it under the loan, so a lump sum still swings the month.

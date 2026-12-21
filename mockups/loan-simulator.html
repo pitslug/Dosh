@@ -382,9 +382,12 @@ function headHtml() {
     </div>
   </header>`;
 }
-/* Rename, Save as and Delete ask in the bar above the inputs; Enter answers yes, Escape no. */
+/* Rename, Save as and Delete ask in the bar above the inputs; Enter answers yes, Escape no. A link that leaves the page
+   with changes not saved asks too, Stay taking the focus. */
 function barHtml() {
   if (!ask) return '';
+  if (ask.kind === 'away') return `<div class="selbar" role="alertdialog" aria-labelledby="ask-q"><b id="ask-q">${esc(cur.name)} has changes not saved. Leave this page?</b>
+    <button type="button" class="btn ghost" data-ask="leave">Leave</button><button type="button" class="btn" id="ask-stay" data-ask="no">Stay</button></div>`;
   if (ask.kind === 'delete') return `<div class="selbar" role="alertdialog" aria-labelledby="ask-q"><b id="ask-q">Delete the scenario ${esc(cur.name)}?</b>
     <button type="button" class="btn" id="ask-yes" data-ask="yes">Yes, delete</button><button type="button" class="btn ghost" data-ask="no">Keep</button></div>`;
   const words = { rename: ['Rename the scenario', 'Rename'], saveas: ['Save as a new scenario', 'Save'] }[ask.kind];
@@ -637,7 +640,10 @@ function drawCharts(R) {
   const { base, strat, plain } = R, net = q => Math.max(q.bal - q.offset, 0);
   chart($('#ch-main'), { h: 300, label: `Loan balance over time. Minimum only: ${base.cleared ? 'paid off ' + monthYear(base.payoff) : 'not paid off'}. Your strategy: ${strat.cleared ? 'paid off ' + monthYear(strat.payoff) : 'not paid off'}${strat.eff ? ', effectively paid off ' + monthYear(strat.eff) : ''}.`,
     series: [{ pts: strat.pts, f: q => q.bal, color: C.you, area: true }, { pts: base.pts, f: q => q.bal, color: C.min, end: true }, { pts: strat.pts, f: q => q.bal, color: C.you, end: true }, { pts: strat.pts, f: net, color: C.you, dash: true }],
-    rows: t => { const b = nearest(base.pts, t), s = nearest(strat.pts, t); return [['Minimum only', whole(b.bal)], ['Your strategy', whole(s.bal)], ['Offset', whole(s.offset)], ['Net owing', whole(net(s))], ['Interest so far', whole(s.cumInt)]]; } });
+    rows: t => { const b = nearest(base.pts, t), s = nearest(strat.pts, t);
+      // After your strategy has ended, none of its last figures under a later date: it says it has ended.
+      if (t > s.dn && b.dn > s.dn) return [['Minimum only', whole(b.bal)], ['Your strategy', strat.cleared ? 'Paid off ' + monthYear(strat.payoff) : 'Ended']];
+      return [['Minimum only', whole(b.bal)], ['Your strategy', whole(s.bal)], ['Offset', whole(s.offset)], ['Net owing', whole(net(s))], ['Interest so far', whole(s.cumInt)]]; } });
   if (R.recOn) chart($('#ch-rec'), { h: 260, label: `Debt recycling: home loan paid off ${monthYear(strat.payoff)}, investment split ${whole(strat.inv)} and portfolio ${whole(strat.port)} then.`,
     series: [{ pts: strat.pts, f: q => q.bal, color: C.you, end: true }, { pts: strat.pts, f: q => q.inv, color: C.split, end: true }, { pts: strat.pts, f: q => q.port, color: C.port, end: true }],
     rows: t => { const s = nearest(strat.pts, t); return [['Home loan', whole(s.bal)], ['Investment split', whole(s.inv)], ['Portfolio', whole(s.port)], ['LVR', s.prop ? pct1((s.bal + s.inv) / s.prop) : '–'], ['Property value', whole(s.prop)]]; } });
@@ -705,7 +711,7 @@ function nameProblem(name, exceptId) {
 }
 function answer(yes) {
   const a = ask; if (!a) return;
-  if (!yes) { ask = null; render(); $('[data-go="' + a.kind + '"]')?.focus(); return; }
+  if (!yes) { ask = null; render(); (a.kind === 'away' ? (a.opener?.isConnected ? a.opener : $('#picker')) : $('[data-go="' + a.kind + '"]'))?.focus(); return; }
   if (a.kind === 'delete') {
     const gone = cur.name; scenarios = scenarios.filter(s => s.id !== cur.id); ask = null;
     if (scenarios.length) openSaved(scenarios[0]); else startOwn();
@@ -759,7 +765,7 @@ document.addEventListener('click', e => {
   if (add) { const k = add.dataset.add; cur.inputs[k].push(k === 'rates' ? { date: '', rate: '', fromLoan: false } : { date: '', amount: '' }); render(); $(`#e-${k}-${cur.inputs[k].length - 1}-d`).focus(); return; }
   const rm = t.closest('[data-rm]');
   if (rm) { const [k, i] = rm.dataset.rm.split(':'); cur.inputs[k].splice(+i, 1); render(); $(`[data-add="${k}"]`).focus(); return; }
-  const a = t.closest('[data-ask]'); if (a) return answer(a.dataset.ask === 'yes');
+  const a = t.closest('[data-ask]'); if (a) { if (a.dataset.ask === 'leave' && ask?.kind === 'away') { location.href = ask.to; return; } return answer(a.dataset.ask === 'yes'); }
   const g = t.closest('[data-go]'); if (!g) return;
   const go = g.dataset.go;
   if (go === 'refresh') return refresh();
@@ -799,7 +805,14 @@ document.addEventListener('keydown', e => {
   if (ask && e.key === 'Enter' && !e.repeat && (e.target.id === 'ask-name' || e.target.id === 'ask-yes')) { e.preventDefault(); answer(true); return; }
   if (pickerOpen && e.key === 'Escape') { pickerOpen = false; drawHead(); $('#picker').focus(); }
 });
-/* A page left with changes not saved asks the browser's own question. */
+/* A link that leaves the page with changes not saved asks in the bar first. */
+document.addEventListener('click', e => {
+  const l = e.target.closest?.('a[href]');
+  if (!l || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !cur || viewOnly() || !dirty()) return;
+  e.preventDefault(); e.stopPropagation();
+  ask = { kind: 'away', to: l.href, opener: l }; render(); $('#ask-stay').focus();
+}, true);
+/* A page closed or reloaded with changes not saved asks the browser's own question. */
 addEventListener('beforeunload', e => { if (cur && !viewOnly() && dirty()) { e.preventDefault(); e.returnValue = ''; } });
 let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const R = lastRun || lastGood; if (R) drawCharts(R); }, 120); });
 render();
