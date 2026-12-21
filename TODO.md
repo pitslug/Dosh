@@ -12,7 +12,9 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## UI text review (owner, 13 December 2026), left for later
 - **Not applied:** R44 (the disabled Import button stays for manual bank import), B21 (S14 used instead) and S60 (a second "Current password" box would clash on the change-password form).
-- **Categories window buttons.** Each row carries up to eight buttons; moving the rarer ones into a menu would save more room than any wording change. Needs a mock-up first.
+
+## Categories window, left for later
+- **Payment groups and moves.** The server's category move (`CategoryService.MoveAsync`, `PATCH /categories/{id}` with `groupId`) lets an ordinary category into a payment group (`CategoryGroup.SystemKind`) and a payment category out of one. Move to… always allowed it, and a drag into another group (`docs/SPEC.md` 4.32, "Drag to reorder") now makes it one gesture. Decide whether payment groups hold only payment categories, and payment categories stay in them; if so it is a server rule with its own refusal words, and the client restates none of it.
 
 ## Loan simulator (4.27), left for later
 - Back and Forward (and Sign out) leave the simulator with changes not saved without asking: only a link in the app asks (`src/web/src/loanSimulator/LoanSimulatorPage.tsx` holds the router's push while there are changes). The app's `BrowserRouter` is not a data router, so React Router's `useBlocker` is not available; moving `src/web/src/main.tsx` to `createBrowserRouter` with `useBlocker` would cover Back and Forward too and replace the hold. Also: a move the app makes in code (a `navigate` push) while another of the page's questions is open, or a save is on its way, is dropped without a word (for example `AccountDialog.tsx` opening a new account's page after Add account); a blocker would hold it with the rest.
@@ -32,7 +34,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 
 ## Ideas from the owner (1 December 2026)
-- **Drag and drop to reorder** (owner, 14 December 2026: after 1.0.0; 17 December 2026: set aside, maybe never: nested categories make it harder than it is worth and an order is rarely changed. The one-write reorder and account order were built instead, `docs/SPEC.md` 4.32. If it comes back: a grip on hover, the List layout only, same level only). Today categories and groups move by the ↑ and ↓ buttons in the Categories window, and accounts by the ↑ and ↓ buttons in the Accounts window, each press one order write (`docs/SPEC.md` 4.32). Wanted: drag a category or line item within and between groups, and a group, on the budget page (List and Runway) and in the Categories window; drag an account within its group in the side panel. A drop would be one of the order writes 4.32 built (one serialisable save, the whole list), never several PATCHes, which a failure could leave half done (as the ↑/↓ buttons' PATCHes once could); a drop between groups is the existing move, with its rules (payment groups, line items, 'Name what is there'). The ↑/↓ buttons stay as the keyboard way; no layout change while dragging moves a figure. Needs a mock-up and a SPEC section first.
+- **Drag and drop to reorder** (owner, 14 December 2026: after 1.0.0; 17 December 2026: set aside; 21 December 2026: built in the Categories window only, `docs/SPEC.md` 4.32 "Drag to reorder": groups, categories and line items, same level only, a drop in its own list one order write with `from`, into another list the existing move, landing last; mouse and touch only, the keyboard keeps ↑, ↓ and Move to…). Left: the budget page (List and Runway) and the side panel's accounts (within their group, one `PUT /accounts/order`), each with a mock-up first; no layout change while dragging moves a figure.
 
 
 

@@ -16,6 +16,21 @@ async function files() {
 }
 const START = '/* Category, Income and Payees windows (owner, 2 December 2026).';
 
+const MENU_AND_DRAG = '/* Categories window: the row menu and drag to reorder (owner, 21 December 2026).';
+
+describe('the Categories window’s row menu and drag rules', () => {
+  it('are in the client rule for rule as in the mock-up, just before the windows’ block', async () => {
+    const { client, mockup } = await files();
+    const block = (css: string) => {
+      const at = css.indexOf(MENU_AND_DRAG), end = css.indexOf(START);
+      expect(at).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(at);
+      return css.slice(at, end).trim();
+    };
+    expect(block(client)).toBe(block(mockup));
+  });
+});
+
 describe('the windows’ stylesheet block', () => {
   it('is in the client rule for rule as in the mock-up, and nothing follows it in either', async () => {
     const { client, mockup } = await files();

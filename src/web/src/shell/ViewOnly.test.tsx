@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -470,6 +470,48 @@ describe('access reduced while a page is open', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(toasted()).toBe(WORDS);
     expect(document.activeElement).toBe(document.querySelector('.mline .mpick'));
+  });
+
+  it('closes the Categories window mid-drag, leaving no menu, drag or held key behind', async () => {
+    // jsdom has no layout: every row (.mrow) is 30 px tall, one under another, and any other box spans the rows inside it.
+    const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 600, width: 600, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+      if (this.classList.contains('winbody')) return rect(0, 100000);
+      const rows = [...document.querySelectorAll('.win .mrow')];
+      const at = (el: Element) => 100 + rows.indexOf(el) * 30;
+      if (rows.includes(this)) return rect(at(this), at(this) + 30);
+      const inside = rows.filter((r) => this.contains(r));
+      return inside.length ? rect(at(inside[0] as Element), at(inside[inside.length - 1] as Element) + 30) : rect(0, 0);
+    });
+    onTestFinished(() => rects.mockRestore());
+    // jsdom has no PointerEvent: pointer events are mouse events of the pointer types.
+    const pointer = (target: EventTarget, type: string, clientY: number) =>
+      fireEvent(target as Element, new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 60, clientY, button: 0, buttons: type === 'pointermove' ? 1 : 0 }));
+    open(`${HOME}/budget`);
+    await screen.findByRole('region', { name: 'Categories' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Categories' }));
+    const win = await screen.findByRole('dialog', { name: 'Categories' });
+    await within(win).findByRole('button', { name: 'More for Fuel' });
+    const row = (name: string) => [...win.querySelectorAll<HTMLElement>('li.mrow')].find((li) => li.querySelector('.mname')?.textContent === name) as HTMLElement;
+    const from = row('Fuel').getBoundingClientRect().top + 10, to = row('Groceries').getBoundingClientRect().top + 2;
+    pointer(row('Fuel').querySelector(':scope > .grip') as Element, 'pointerdown', from);
+    pointer(document, 'pointermove', from + 8);
+    pointer(document, 'pointermove', to);
+    expect(document.body.classList.contains('cw-dragging')).toBe(true);
+    expect(document.querySelector('.cw-dropline')).toBeTruthy();
+    writes = [];
+    give(FIXTURE_BUDGET_ID, 'view');
+    await act(() => qc.invalidateQueries({ queryKey: keys.budgets }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.querySelector('.grip, .cw-dropline, .cw-dragghost')).toBeNull();
+    expect(document.body.classList.contains('cw-dragging')).toBe(false);
+    // The drag ended with the window: a release sends nothing, and Escape is no longer swallowed.
+    pointer(document, 'pointerup', to);
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(writes).toEqual([]);
   });
 
   it('closes the move box on the budget page, and takes Undo away', async () => {

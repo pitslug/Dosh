@@ -1,15 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
 import type { BudgetMonth, Category, CategoryGroup, CategoryItem, MergeView } from '../api/types';
 import { beginHide, endHide, isHideSending, useHidesSending } from '../budget/hideSending';
 import { findCategory, hideAsk, hideReturnedWords, hideWords, type HideAsk } from '../budget/logic';
-import { movedOrder } from '../budget/reorder';
+import { droppedOrder, movedOrder } from '../budget/reorder';
 import { today } from '../clock';
 import { toIsoMonth } from '../dates';
 import { GROUP_TEXT, HIDE_TEXT, L, MERGE_TEXT } from '../labels';
 import { keys, useBudget, useCategories, useInvalidateMerge, useInvalidatePlan } from '../queries';
 import { useHide } from '../pages/budget/useHide';
+import { ContextMenu, type MenuEntry } from '../ui/ContextMenu';
 import { InfoTip } from '../ui/InfoTip';
 import { useToast } from '../ui/Toast';
 import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
@@ -54,8 +55,46 @@ interface Hiding { id: string; error: string; n: number }
 interface Merging { id: string; into: MergeTarget; view: MergeView; error: string }
 const MERGE_CHANGED = 'merge_changed';
 
+/**
+ * The row menu (owner, 21 December 2026; mockups/assets/windows.js): which row, a group's or a category's, at the pointer for a
+ * right-click (`x`, `y`) or under its ⋯ (`under`, from the Menu key, Shift+F10 or ⋯ itself).
+ */
+interface RowMenu { id: string; group: boolean; x: number; y: number; under?: DOMRect }
+type Go = 'rename' | 'additem' | 'hide' | 'moveto' | 'mergeinto' | 'delete';
+
+/**
+ * Drag to reorder (owner, 21 December 2026), by the mouse or a finger only: a row keeps its level, a group among the groups
+ * (`grp`), a category among any group's categories (`cat`), a line item among the line items of any category that has some
+ * (`item`). A place it can land: `k` in the list `key` (0 to its length), `mine` in its own list (an order write), otherwise the
+ * end of another list (the move, which puts it last there); `here` where it already is. `y`, `x1` and `x2` place the line.
+ */
+type Level = 'grp' | 'cat' | 'item';
+interface Spot {
+  key: string; k: number; mine: boolean; here: boolean;
+  ownerId: string; ownerName: string; groupId: string; box: Element | null;
+  y: number; x1: number; x2: number; label: string;
+}
+interface Drag {
+  id: string; level: Level; name: string; sx: number; sy: number; px: number; py: number;
+  started: boolean; spot: Spot | null; scroller: number | null; stop: () => void;
+  /** The pointer that pressed the grip: every other pointer is ignored. */
+  pointerId: number | undefined;
+}
+/** What a drag draws: the row dimmed where it is, the name beside the pointer, and a line where it will land (none: here). */
+interface DragShown { id: string; name: string; px: number; py: number; line: { left: number; top: number; width: number; words: string } | null }
+/** How far the pointer moves before a press on a grip becomes a drag. */
+const DRAG_START = 4;
+const GRIP = (
+  <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor">
+    <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" /><circle cx="3" cy="8" r="1.3" />
+    <circle cx="7" cy="8" r="1.3" /><circle cx="3" cy="13" r="1.3" /><circle cx="7" cy="13" r="1.3" />
+  </g></svg>
+);
+
 const addKey = { group: 'grp-add', category: (groupId: string) => `add:${groupId}`, item: (categoryId: string) => `additem:${categoryId}` };
 const sel = (w: string, id: string) => `[data-w="${w}"][data-id="${id}"]`;
+/** Where the focus goes after a row's choice: its Show on a hidden row, otherwise its ⋯ (whichever comes first). */
+const rowFocus = (id: string) => `${sel('cat-hide', id)}, ${sel('menu', id)}`;
 const tidy = (s: string) => s.trim().split(/\s+/).filter(Boolean).join(' ');
 /** Whether the focus is in the window's row `id` (or on nothing), so closing its question may move it to the row's Hide. */
 function focusInRow(id: string) {
@@ -117,9 +156,28 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const sending = (id: string) => isHideSending(budgetId, id);
   // Whether the window is still open: an answer that lands after it closed only ever toasts.
   const mounted = useRef(true);
+  // The row menu open, and a drag under way (`Drag`, in a ref: the pointer's moves are read outside React).
+  const [menu, setMenuState] = useState<RowMenu | null>(null);
+  const menuRef = useRef<RowMenu | null>(null);
+  const setMenu = (m: RowMenu | null) => { menuRef.current = m; setMenuState(m); };
+  // ⋯ pressed while its own menu was open: the press closes the menu, and its click opens nothing.
+  const pressedOpen = useRef<string | null>(null);
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const dragRef = useRef<Drag | null>(null);
+  const [dragShown, setDragShown] = useState<DragShown | null>(null);
+  // A row moved by a drop into another list, scrolled into view once it is drawn there.
+  const scrollTo = useRef<string | null>(null);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; hidingRef.current = null; };
+    return () => {
+      mounted.current = false;
+      hidingRef.current = null;
+      // A window closed mid-drag leaves nothing behind.
+      dragRef.current?.stop();
+      dragRef.current = null;
+      document.body.classList.remove('cw-dragging');
+    };
   }, []);
   // Draws again after a refresh, so a focus asked for then is placed on what the refresh drew.
   const [, redraw] = useState(0);
@@ -127,6 +185,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   // Where the focus goes once the next render has drawn it: set by the person's own actions only.
   const focusNext = useRef<{ q: string; select?: boolean } | null>(null);
   useLayoutEffect(() => {
+    const moved = scrollTo.current && document.getElementById(`cw-row-${scrollTo.current}`);
+    if (moved) { scrollTo.current = null; moved.scrollIntoView?.({ block: 'nearest' }); }
     const want = focusNext.current;
     if (!want) return;
     const el = root.current?.querySelector<HTMLElement>(want.q);
@@ -152,24 +212,254 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     row?.focus();
   }, [loaded, at]);
 
-  // An order on its way (SPEC 4.32): every up and down does nothing until the categories are read again, because the next
-  // order is worked out from the list on screen and would otherwise undo this one.
+  // An order on its way (SPEC 4.32), or a drop's move: every up, down and grip does nothing until the categories are read
+  // again, because the next order is worked out from the list on screen and would otherwise undo this one.
   const [ordering, setOrdering] = useState(false);
   const orderingNow = useRef(false);
+  /** Runs `work` once no other order or drop is on its way, holding every up, down and grip until it has finished. */
+  async function holding(work: () => Promise<unknown>) {
+    if (orderingNow.current) return;
+    orderingNow.current = true;
+    setOrdering(true);
+    try {
+      await work();
+    } finally {
+      orderingNow.current = false;
+      if (mounted.current) setOrdering(false);
+    }
+  }
   /**
    * Saves a list's new order (`ids`, null when it cannot move), with `from`, the list as shown before the move, so the server
    * refuses an order worked out from a stale list; once no other order is on its way.
    */
   async function sendOrder(list: readonly { id: string }[], ids: string[] | null, write: (ids: string[], from: string[]) => Promise<unknown>, done: string, where: string) {
-    if (!ids || orderingNow.current) return;
+    if (!ids) return;
     const from = list.map((x) => x.id);
-    orderingNow.current = true;
-    setOrdering(true);
-    try {
-      await run(() => write(ids, from), done, where);
-    } finally {
-      orderingNow.current = false;
-      if (mounted.current) setOrdering(false);
+    await holding(() => run(() => write(ids, from), done, where));
+  }
+
+  // ---------- drag to reorder (owner, 21 December 2026) ----------
+  /**
+   * A press on a grip, by the mouse or a finger (the grip takes no key: the keyboard keeps ↑, ↓ and Move to…). Moving
+   * `DRAG_START` px starts the drag; from then until it ends, every key is the drag's and only Escape acts (it puts the row
+   * back). A press while an order is on its way does nothing; one while a menu or list is open closes it and starts nothing.
+   */
+  function gripDown(e: ReactPointerEvent<HTMLElement>, id: string, level: Level, name: string) {
+    if (e.button > 0 || dragRef.current) return;
+    e.preventDefault();
+    if (orderingNow.current) return;
+    if (menuRef.current || moving || mergePick) { setMenu(null); setMoving(null); setMergePick(null); return; }
+    const grip = e.currentTarget, pointerId = e.pointerId as number | undefined;
+    try { grip.setPointerCapture?.(e.pointerId); } catch { /* a pointer the browser no longer tracks */ }
+    // A drag ends on its own pointer's release or cancel, a lost capture, the window losing the focus, a move with no button
+    // held (a release the window never saw), Escape, or the window closing; it follows only the pointer that pressed it.
+    const mine = (ev: Event) => (ev as PointerEvent).pointerId === pointerId;
+    const move = (ev: MouseEvent) => {
+      if (!mine(ev)) return;
+      if (ev.buttons === 0) { endDrag(); return; }
+      dragMove(ev.clientX, ev.clientY);
+    };
+    const up = (ev: Event) => { if (!mine(ev)) return; if (dragRef.current?.started) dropDrag(); else endDrag(); };
+    const cancel = (ev: Event) => { if (mine(ev)) endDrag(); };
+    const lost = () => endDrag();
+    const key = (ev: globalThis.KeyboardEvent) => {
+      if (!dragRef.current?.started) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (ev.key === 'Escape') endDrag();
+    };
+    const d: Drag = {
+      id, level, name, sx: e.clientX, sy: e.clientY, px: e.clientX, py: e.clientY, started: false, spot: null, scroller: null, pointerId,
+      stop: () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', cancel);
+        window.removeEventListener('keydown', key, true);
+        window.removeEventListener('blur', lost);
+        grip.removeEventListener('lostpointercapture', lost);
+        if (d.scroller !== null) window.clearInterval(d.scroller);
+      },
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', lost);
+    grip.addEventListener('lostpointercapture', lost);
+    dragRef.current = d;
+  }
+  function dragMove(x: number, y: number) {
+    const d = dragRef.current;
+    if (!d) return;
+    d.px = x;
+    d.py = y;
+    if (!d.started) {
+      if (Math.hypot(x - d.sx, y - d.sy) < DRAG_START) return;
+      d.started = true;
+      document.body.classList.add('cw-dragging');
+      // The list scrolls while the pointer is near the window's top or bottom edge.
+      d.scroller = window.setInterval(() => {
+        const body = root.current?.querySelector('.winbody'), now = dragRef.current;
+        if (!body || now !== d) return;
+        const r = body.getBoundingClientRect();
+        const v = d.py < r.top + 40 ? -12 : d.py > r.bottom - 40 ? 12 : 0;
+        if (v) { body.scrollTop += v; dragMove(d.px, d.py); }
+      }, 30);
+    }
+    d.spot = spotAt(dragSpots(root.current, groupsRef.current ?? [], d), y);
+    const s = d.spot;
+    setDragShown({
+      id: d.id, name: d.name, px: x, py: y,
+      line: !s || s.here ? null : { left: s.x1, top: s.y - 1, width: Math.max(40, s.x2 - s.x1), words: s.mine ? '' : s.label },
+    });
+  }
+  /** Ends a drag, sending nothing; the drag it ended, if any. */
+  function endDrag(): Drag | null {
+    const d = dragRef.current;
+    if (!d) return null;
+    dragRef.current = null;
+    d.stop();
+    document.body.classList.remove('cw-dragging');
+    setDragShown(null);
+    return d;
+  }
+  /**
+   * The drop: within its own list, ONE order write with `from` (SPEC 4.32); into another list, the move (`PATCH
+   * /categories/{id}` with its new group, and its new parent for a line item), which puts it last there (SPEC 4.9). Either
+   * holds every up, down and grip until the categories are read again; a refusal shows under the row in the server's words.
+   */
+  function dropDrag() {
+    const d = endDrag(), s = d?.spot, gs = groupsRef.current;
+    if (!d || !s || s.here || !gs) return;
+    if (d.level === 'grp') {
+      const i = gs.findIndex((g) => g.id === d.id);
+      void sendOrder(gs, droppedOrder(gs, i, s.k), (ids, from) => b.orderCategoryGroups(ids, from), `${gs[i]?.name ?? d.name} moved`, d.id);
+      return;
+    }
+    const parentId = d.level === 'cat' ? null : s.ownerId;
+    if (!s.mine) {
+      // The row is drawn again in its new list: a focus that was in it goes to its ⋯ there, as after Move to.
+      const hadFocus = focusInRow(d.id);
+      void holding(async () => {
+        if (await run(() => b.updateCategory(d.id, { groupId: s.groupId, parentId }), `${d.name} moved to ${s.ownerName}`, d.id)) {
+          setFound(d.id);
+          scrollTo.current = d.id;
+          if (hadFocus || focusInRow(d.id)) { focusLater(sel('menu', d.id)); redraw((n) => n + 1); }
+        }
+      });
+      return;
+    }
+    const list = d.level === 'cat' ? gs.find((g) => g.id === s.groupId)?.categories : gs.flatMap((g) => g.categories).find((c) => c.id === s.ownerId)?.items;
+    if (!list) return;
+    void sendOrder(list, droppedOrder(list, list.findIndex((x) => x.id === d.id), s.k),
+      (ids, from) => b.orderCategories({ groupId: s.groupId, parentId, ids, from }), `${d.name} moved`, d.id);
+  }
+  /** A row's grip: for the mouse and touch only, so no control at all: it never takes the focus and screen readers skip it. */
+  function grip(id: string, level: Level, name: string) {
+    return (
+      <span className={'grip' + (dragShown?.id === id ? ' held' : '')} role="presentation" aria-hidden="true" data-drag={level} data-id={id}
+        aria-disabled={ordering || undefined} onPointerDown={(e) => gripDown(e, id, level, name)}>{GRIP}</span>
+    );
+  }
+
+  // ---------- the row menu (owner, 21 December 2026) ----------
+  /** Opens row `id`'s menu at the pointer (`at`), or under its ⋯; any Move to or Merge into list closes. */
+  function openMenu(id: string, group: boolean, at?: { x: number; y: number }) {
+    const button = root.current?.querySelector<HTMLElement>(sel('menu', id));
+    if (!at && !button) return;
+    setMoving(null);
+    setMergePick(null);
+    setMenu({ id, group, x: at?.x ?? 0, y: at?.y ?? 0, under: at ? undefined : button?.getBoundingClientRect() });
+  }
+  /** A right-click on a row opens its menu at the pointer (in a box being typed in, the browser's own); the Menu key or Shift+F10 on any of its controls, under its ⋯. */
+  const menuKeys = (id: string, group: boolean) => ({
+    onContextMenu: (e: ReactMouseEvent<HTMLElement>) => {
+      // Already handled: the contextmenu the Menu key sends after its menu opened.
+      if (e.defaultPrevented || e.target instanceof HTMLInputElement || dragRef.current) return;
+      e.preventDefault();
+      openMenu(id, group, { x: e.clientX, y: e.clientY });
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) return;
+      e.preventDefault();
+      if (!e.repeat) openMenu(id, group);
+    },
+  });
+  function moreButton(id: string, group: boolean, label: string) {
+    return (
+      <button type="button" className="btn ghost sm more" aria-label={`More for ${label}`} title="More" aria-haspopup="menu" aria-expanded={menu?.id === id}
+        data-w="menu" data-id={id}
+        onPointerDown={() => {
+          pressedOpen.current = menuRef.current?.id === id ? id : null;
+          // Kept only for the click this press makes: once the release's click has run (or none came), it is forgotten.
+          const forget = () => {
+            window.removeEventListener('pointerup', forget, true);
+            window.removeEventListener('pointercancel', forget, true);
+            window.setTimeout(() => { pressedOpen.current = null; }, 0);
+          };
+          window.addEventListener('pointerup', forget, true);
+          window.addEventListener('pointercancel', forget, true);
+        }}
+        onClick={(e) => {
+          // A click from the keyboard (no press) always opens.
+          const again = e.detail > 0 && pressedOpen.current === id;
+          pressedOpen.current = null;
+          if (!again) openMenu(id, group);
+        }}>⋯</button>
+    );
+  }
+  /** The menu's choices: what each row could do before (owner, 21 December 2026), by the mock-up's letters. */
+  function menuOf(m: RowMenu): { label: string; items: MenuEntry<Go>[] } | null {
+    if (!groups) return null;
+    const del: MenuEntry<Go> = { go: 'delete', label: 'Delete…', key: 'D', off: '', separatorBefore: true };
+    const rename: MenuEntry<Go> = { go: 'rename', label: 'Rename', key: 'R', off: '' };
+    if (m.group) {
+      const g = groups.find((x) => x.id === m.id);
+      // Delete only while the group holds no category at all, and never on the card and loan payment group (owner, 4 December 2026).
+      return g ? { label: `Actions for group ${g.name}`, items: [rename, ...(g.categories.length === 0 && g.systemKind === null ? [del] : [])] } : null;
+    }
+    const item = findItem(groups, m.id);
+    if (!item) return null;
+    const payment = item.kind !== 'normal', child = isLineItem(groups, item.id);
+    const holdsItems = groups.some((g) => g.categories.some((c) => c.id === item.id && c.items.length > 0));
+    return {
+      label: `Actions for ${item.name}`,
+      items: [
+        rename,
+        ...(!child && !payment ? [{ go: 'additem' as const, label: 'Add a line item', key: 'L', off: '' }] : []),
+        { go: 'hide', label: item.isHidden ? 'Show' : 'Hide', key: item.isHidden ? 'S' : 'H', off: '' },
+        { go: 'moveto', label: 'Move to…', key: 'M', off: '' },
+        ...(!payment && !holdsItems ? [{ go: 'mergeinto' as const, label: MERGE_TEXT.button, key: 'I', off: '' }] : []),
+        del,
+      ],
+    };
+  }
+  /** A choice: what its button did; the focus then goes to the row's ⋯ (or Show) unless the choice puts it somewhere itself. */
+  function menuAct(m: RowMenu, go: Go) {
+    setMenu(null);
+    if (!groups) return;
+    focusLater(rowFocus(m.id));
+    if (m.group) {
+      const g = groups.find((x) => x.id === m.id);
+      if (!g) return;
+      if (go === 'rename') startRename(g.id, g.name, true);
+      else if (go === 'delete') { setGroupConfirm(g.id); setErr(null); focusLater(sel('grp-keep', g.id)); }
+      return;
+    }
+    const item = findItem(groups, m.id);
+    if (!item) return;
+    switch (go) {
+      case 'rename': startRename(item.id, item.name, false); break;
+      case 'additem': setAddingTo(item.id); setAsk(null); setErr(null); focusLater(`[data-cw-add="${addKey.item(item.id)}"]`); break;
+      case 'hide':
+        // Show goes once the row is shown: the focus goes to the row's ⋯, which stays.
+        if (item.isHidden) { focusLater(sel('menu', item.id)); void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id); }
+        else void startHide(item);
+        break;
+      case 'moveto': setErr(null); setAsk(null); setMergePick(null); setMoving(item.id); break;
+      case 'mergeinto': setErr(null); setAsk(null); setMoving(null); setMerging(null); setMergePick(item.id); break;
+      case 'delete': setConfirm(item.id); setErr(null); focusLater(sel('cat-keep', item.id)); break;
     }
   }
 
@@ -443,7 +733,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   useEffect(() => {
     if (!goneId) return;
     if (goneError) toast(goneError);
-    if (focusInRow(goneId)) focusNext.current = { q: sel('cat-hide', goneId) };
+    if (focusInRow(goneId)) focusNext.current = { q: rowFocus(goneId) };
     hidingRef.current = null;
     setHidingState(null);
   }, [goneId, goneError, toast]);
@@ -515,7 +805,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (h?.n !== n) return;
     if (sending(h.id)) toast(HIDE_TEXT.stillOnWay(groups ? findItem(groups, h.id)?.name ?? '' : ''));
     setHiding(null);
-    focusLater(sel('cat-hide', h.id));
+    focusLater(rowFocus(h.id));
   }
   /** Closes any question on row `id`, whichever press opened it; the focus moves only if it was in that row. */
   function closeRow(id: string) {
@@ -523,7 +813,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (h?.id !== id) return;
     const inRow = focusInRow(id);
     setHiding(null);
-    if (inRow) focusLater(sel('cat-hide', id));
+    if (inRow) focusLater(rowFocus(id));
   }
   function hideKeys(e: KeyboardEvent<HTMLElement>) {
     // Escape puts the row back with the focus on Hide; the window closes on the next one. A held Enter sends nothing.
@@ -562,17 +852,19 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (mounted.current) closeRow(item.id);
     toast(`${hideReturnedWords(done.answer.returnedCents, done.answer.laterCents)}${item.name} hidden`);
     await done.refreshed;
+    // Drawn hidden now, the row has Show: the focus goes there if it is still in the row.
+    if (mounted.current && focusInRow(item.id) && !hidingRef.current) { focusLater(rowFocus(item.id)); redraw((n) => n + 1); }
   }
 
   // ---------- move ----------
   async function moveTo(item: CategoryItem, d: Destination) {
     setMoving(null);
-    focusLater(sel('moveto', item.id));
+    focusLater(sel('menu', item.id));
     const where = d.kind === 'group' ? `${item.name} is now a category in ${d.label}` : `${item.name} is now a line item under ${d.label}`;
     const history = d.categoryId === null ? undefined : () => askFor({
-      at: item.id, parentId: d.categoryId as string, back: sel('moveto', item.id), done: where,
+      at: item.id, parentId: d.categoryId as string, back: sel('menu', item.id), done: where,
       send: (hold) => b.updateCategory(item.id, { ...moveRequest(d), ...withHold(hold) }),
-      saved: () => { setFound(item.id); return sel('moveto', item.id); },
+      saved: () => { setFound(item.id); return sel('menu', item.id); },
     });
     if (await run(() => b.updateCategory(item.id, moveRequest(d)), where, item.id, undefined, history)) setFound(item.id);
   }
@@ -595,14 +887,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     } catch (e) {
       if (!mounted.current) return;
       setErr({ at: item.id, text: errorText(e) });
-      focusLater(sel('mergeinto', item.id));
+      focusLater(sel('menu', item.id));
     }
   }
   function closeMerge() {
     const m = mergingRef.current;
     if (!m) return;
     setMerging(null);
-    focusLater(sel('mergeinto', m.id));
+    focusLater(sel('menu', m.id));
   }
   /**
    * The merge (SPEC 4.9, "Merging a category"): one write sending the counts the person was asked about, so a row added
@@ -651,12 +943,16 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     const payment = item.kind !== 'normal';
     // One write with the whole list in its new order (SPEC 4.32): the group's top-level categories, or the line items beside this one.
     const reorder = (dir: -1 | 1) => sendOrder(siblings, movedOrder(siblings, index, dir), (ids, from) => b.orderCategories({ groupId, parentId, ids, from }), `${item.name} moved`, item.id);
-    const cls = ['mrow', child && 'child', item.isHidden && 'hidden', found === item.id && 'found'].filter(Boolean).join(' ');
-    const holdsItems = 'items' in item && item.items.length > 0;
+    const cls = ['mrow', child && 'child', item.isHidden && 'hidden', found === item.id && 'found', dragShown?.id === item.id && 'dragsrc'].filter(Boolean).join(' ');
     const askingMerge = merging?.id === item.id ? merging : null;
     return (
-      <li key={item.id} className={cls} id={`cw-row-${item.id}`} tabIndex={-1}>
-        {renaming?.id === item.id ? nameBox(`New name for ${item.name}`) : <span className="mname">{item.name}</span>}
+      <li key={item.id} className={cls} id={`cw-row-${item.id}`} tabIndex={-1} {...menuKeys(item.id, false)}>
+        {grip(item.id, child ? 'item' : 'cat', item.name)}
+        {renaming?.id === item.id ? nameBox(`New name for ${item.name}`) : (
+          // The name is the Rename button (owner, 21 December 2026).
+          <button type="button" className="mname" aria-label={`Rename ${item.name}`} title="Rename" data-w="rename" data-id={item.id}
+            onClick={() => startRename(item.id, item.name, false)}>{item.name}</button>
+        )}
         {item.isHidden && <small>hidden</small>}
         {payment && <small>payment category</small>}
         <span className="acts" onKeyDown={hidingLive?.id === item.id ? hideKeys : askingMerge ? mergeKeys : undefined}>
@@ -686,36 +982,20 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
               <button type="button" className="btn sm" onClick={() => {
                 setConfirm(null);
                 focusLater('#win-title');
-                void run(() => b.deleteCategory(item.id), `${item.name} deleted`, item.id).then((ok) => { if (!ok) focusLater(sel('cat-ask', item.id)); });
+                void run(() => b.deleteCategory(item.id), `${item.name} deleted`, item.id).then((ok) => { if (!ok) focusLater(sel('menu', item.id)); });
               }}>Yes, delete</button>
-              <button type="button" className="btn ghost sm" data-w="cat-keep" data-id={item.id} onClick={() => { setConfirm(null); focusLater(sel('cat-ask', item.id)); }}>Cancel</button>
+              <button type="button" className="btn ghost sm" data-w="cat-keep" data-id={item.id} onClick={() => { setConfirm(null); focusLater(sel('menu', item.id)); }}>Cancel</button>
             </>
           ) : (
             <>
+              {/* A hidden row keeps Show; everything else is in the row menu (owner, 21 December 2026). */}
+              {item.isHidden && (
+                <button type="button" className="btn ghost sm" aria-label={`Show ${item.name}`} data-w="cat-hide" data-id={item.id}
+                  onClick={() => { focusLater(sel('menu', item.id)); void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id); }}>Show</button>
+              )}
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} up`} aria-disabled={ordering || index === 0 || undefined} onClick={() => void reorder(-1)}>↑</button>
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} down`} aria-disabled={ordering || index === siblings.length - 1 || undefined} onClick={() => void reorder(1)}>↓</button>
-              <button type="button" className="btn ghost sm" aria-label={`Rename ${item.name}`} data-w="rename" data-id={item.id} onClick={() => startRename(item.id, item.name, false)}>Rename</button>
-              <button type="button" className="btn ghost sm" aria-label={`${item.isHidden ? 'Show' : 'Hide'} ${item.name}`} data-w="cat-hide" data-id={item.id}
-                onClick={() => {
-                  if (item.isHidden) void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id);
-                  else void startHide(item);
-                }}>
-                {item.isHidden ? 'Show' : 'Hide'}
-              </button>
-              {!child && !payment && (
-                <button type="button" className="btn ghost sm" aria-label={`Add a line item to ${item.name}`} data-w="cat-additem" data-id={item.id}
-                  onClick={() => { setAddingTo(item.id); setAsk(null); setErr(null); focusLater(`[data-cw-add="${addKey.item(item.id)}"]`); }}>+ Line item</button>
-              )}
-              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} to another group or category`} aria-haspopup="dialog"
-                aria-expanded={moving === item.id} data-w="moveto" data-id={item.id}
-                onClick={() => { setErr(null); setAsk(null); setMergePick(null); setMoving(moving === item.id ? null : item.id); }}>Move to…</button>
-              {!payment && !holdsItems && (
-                <button type="button" className="btn ghost sm" aria-label={MERGE_TEXT.buttonLabel(item.name)} aria-haspopup="dialog"
-                  aria-expanded={mergePick === item.id} data-w="mergeinto" data-id={item.id}
-                  onClick={() => { setErr(null); setAsk(null); setMoving(null); setMerging(null); setMergePick(mergePick === item.id ? null : item.id); }}>{MERGE_TEXT.button}</button>
-              )}
-              <button type="button" className="btn ghost sm" aria-label={`Delete ${item.name}`} data-w="cat-ask" data-id={item.id}
-                onClick={() => { setConfirm(item.id); setErr(null); focusLater(sel('cat-keep', item.id)); }}>Delete</button>
+              {moreButton(item.id, false, item.name)}
             </>
           )}
         </span>
@@ -732,34 +1012,38 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     const reorder = (dir: -1 | 1) => sendOrder(all, movedOrder(all, gi, dir), (ids, from) => b.orderCategoryGroups(ids, from), `${g.name} moved`, g.id);
     return (
       // A group of controls, not a landmark.
-      <div key={g.id} className="mgroup" role="group" aria-label={`${L.group} ${g.name}`} id={`cw-grp-${g.id}`}>
-        <div className="mrow head">
-          {renaming?.id === g.id ? nameBox(`New name for ${g.name}`) : <span className="mname">{g.name}</span>}
+      <div key={g.id} className={'mgroup' + (dragShown?.id === g.id ? ' dragsrc' : '')} role="group" aria-label={`${L.group} ${g.name}`} id={`cw-grp-${g.id}`}>
+        <div className="mrow head" {...menuKeys(g.id, true)}>
+          {grip(g.id, 'grp', `${L.group} ${g.name}`)}
+          {renaming?.id === g.id ? nameBox(`New name for ${g.name}`) : (
+            <button type="button" className="mname" aria-label={`Rename group ${g.name}`} title="Rename" data-w="rename" data-id={g.id}
+              onClick={() => startRename(g.id, g.name, true)}>{g.name}</button>
+          )}
           <span className="acts">
-            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} up`} aria-disabled={ordering || gi === 0 || undefined} onClick={() => void reorder(-1)}>↑</button>
-            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} down`} aria-disabled={ordering || gi === all.length - 1 || undefined} onClick={() => void reorder(1)}>↓</button>
-            <button type="button" className="btn ghost sm" aria-label={`Rename group ${g.name}`} data-w="rename" data-id={g.id} onClick={() => startRename(g.id, g.name, true)}>Rename</button>
-            {/* Delete only while the group holds no category at all, and never on the card and loan payment group (owner, 4 December 2026). */}
-            {g.categories.length === 0 && g.systemKind === null && (groupConfirm === g.id ? (
+            {/* Delete is offered only while the group holds no category at all, and never on the card and loan payment group (owner, 4 December 2026). */}
+            {groupConfirm === g.id && g.categories.length === 0 && g.systemKind === null ? (
               <>
                 <span role="alert">{GROUP_TEXT.deleteAsk(g.name)}</span>
                 <button type="button" className="btn sm" onClick={() => {
                   setGroupConfirm(null);
                   focusLater('#win-title');
-                  void run(() => b.deleteCategoryGroup(g.id), GROUP_TEXT.deleted(g.name), g.id).then((ok) => { if (!ok) focusLater(sel('grp-ask', g.id)); });
+                  void run(() => b.deleteCategoryGroup(g.id), GROUP_TEXT.deleted(g.name), g.id).then((ok) => { if (!ok) focusLater(sel('menu', g.id)); });
                 }}>Yes, delete</button>
-                <button type="button" className="btn ghost sm" data-w="grp-keep" data-id={g.id} onClick={() => { setGroupConfirm(null); focusLater(sel('grp-ask', g.id)); }}>Cancel</button>
+                <button type="button" className="btn ghost sm" data-w="grp-keep" data-id={g.id} onClick={() => { setGroupConfirm(null); focusLater(sel('menu', g.id)); }}>Cancel</button>
               </>
             ) : (
-              <button type="button" className="btn ghost sm" aria-label={`Delete group ${g.name}`} data-w="grp-ask" data-id={g.id}
-                onClick={() => { setGroupConfirm(g.id); setErr(null); focusLater(sel('grp-keep', g.id)); }}>Delete</button>
-            ))}
+              <>
+                <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} up`} aria-disabled={ordering || gi === 0 || undefined} onClick={() => void reorder(-1)}>↑</button>
+                <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} down`} aria-disabled={ordering || gi === all.length - 1 || undefined} onClick={() => void reorder(1)}>↓</button>
+                {moreButton(g.id, true, `group ${g.name}`)}
+              </>
+            )}
           </span>
           {errLine(g.id)}
         </div>
         <ul>
           {g.categories.map((c, ci) => (
-            <li key={c.id} className="mcat">
+            <li key={c.id} className="mcat" data-id={c.id}>
               <ul>
                 {line(c, g.categories, ci, false, g.id, null)}
                 {c.items.map((it, ii) => line(it, c.items, ii, true, g.id, c.id))}
@@ -768,16 +1052,16 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
                 (name) => b.createCategory({ groupId: g.id, parentId: c.id, name }), (name) => `${name} added to ${c.name}`,
                 {
                   autoFocus: true,
-                  cancel: () => { setAddingTo(null); setErr(null); focusLater(sel('cat-additem', c.id)); },
-                  after: () => { setAddingTo(null); focusLater(sel('cat-additem', c.id)); },
+                  cancel: () => { setAddingTo(null); setErr(null); focusLater(sel('menu', c.id)); },
+                  after: () => { setAddingTo(null); focusLater(sel('menu', c.id)); },
                   history: (name) => askFor({
                     at: addKey.item(c.id), parentId: c.id, back: `[data-cw-add="${addKey.item(c.id)}"]`, done: `${name} added to ${c.name}`,
                     send: (hold) => b.createCategory({ groupId: g.id, parentId: c.id, name, ...withHold(hold) }),
-                    // The new category holding both takes the old name and place; its own + Line item takes the focus.
+                    // The new category holding both takes the old name and place; its own ⋯ takes the focus.
                     saved: (answer) => {
                       setAdds((x) => ({ ...x, [addKey.item(c.id)]: '' }));
                       setAddingTo(null);
-                      return answer.parentId ? sel('cat-additem', answer.parentId) : '#win-title';
+                      return answer.parentId ? sel('menu', answer.parentId) : '#win-title';
                     },
                   }),
                 })}
@@ -799,6 +1083,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
           <span>Hidden categories leave the budget page and its totals.</span>
           <span>Show brings one back, as does Hidden under the budget table.</span>
         </InfoTip>
+        <InfoTip label="About the order">
+          <span>Drag a row by its grip, or use ↑ and ↓.</span>
+          <span>A drop in another group puts it last there.</span>
+          <span>To make a category a line item, or a line item a category, use Move to… in ⋯.</span>
+        </InfoTip>
       </p>
       {loadError && <p className="err" role="alert">{loadError.message}</p>}
       {!groups && !loadError && <p aria-busy="true">Loading</p>}
@@ -806,18 +1095,99 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       {addLine(addKey.group, 'New group, such as Bills or Living', (name) => b.createCategoryGroup({ name }), (name) => `${name} added`)}
       {movingItem && groups && (
         <MoveToBox key={movingItem.id} groups={groups} item={movingItem}
-          anchor={() => root.current?.querySelector<HTMLElement>(sel('moveto', movingItem.id)) ?? null}
+          anchor={() => root.current?.querySelector<HTMLElement>(sel('menu', movingItem.id)) ?? null}
           onChoose={(d) => void moveTo(movingItem, d)}
-          onClose={(refocus) => { setMoving(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('moveto', movingItem.id))?.focus(); }} />
+          onClose={(refocus) => { setMoving(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('menu', movingItem.id))?.focus(); }} />
       )}
       {mergeItem && groups && (
         <MergeToBox key={mergeItem.id} groups={groups} item={mergeItem}
-          anchor={() => root.current?.querySelector<HTMLElement>(sel('mergeinto', mergeItem.id)) ?? null}
+          anchor={() => root.current?.querySelector<HTMLElement>(sel('menu', mergeItem.id)) ?? null}
           onChoose={(d) => void chooseMerge(mergeItem, d)}
-          onClose={(refocus) => { setMergePick(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('mergeinto', mergeItem.id))?.focus(); }} />
+          onClose={(refocus) => { setMergePick(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('menu', mergeItem.id))?.focus(); }} />
+      )}
+      {menu && (() => {
+        const shown = menuOf(menu);
+        if (!shown) return null;
+        return (
+          // Drawn inside the window, so the window keeps its keys (a menu at the end of the page would be outside it).
+          <ContextMenu items={shown.items} label={shown.label} x={menu.x} y={menu.y} under={menu.under} inPlace
+            onAction={(go) => menuAct(menu, go)} onRefused={(why) => toast(why)}
+            onClose={(refocus) => { setMenu(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('menu', menu.id))?.focus(); }} />
+        );
+      })()}
+      {dragShown && (
+        <>
+          {dragShown.line && (
+            <div className="cw-dropline" aria-hidden="true" style={{ left: dragShown.line.left, top: dragShown.line.top, width: dragShown.line.width }}>
+              <span hidden={!dragShown.line.words}>{dragShown.line.words}</span>
+            </div>
+          )}
+          <div className="cw-dragghost" aria-hidden="true" style={{ left: dragShown.px + 14, top: dragShown.py + 10 }}>{dragShown.name}</div>
+        </>
       )}
     </>
   );
+}
+
+/** Whether `id` is a line item (under a category). */
+function isLineItem(groups: CategoryGroup[], id: string): boolean {
+  return groups.some((g) => g.categories.some((c) => c.items.some((i) => i.id === id)));
+}
+
+/**
+ * Every place a dragged row could land, worked out from the rows as drawn now (so after any scroll), inside the window `root`:
+ * every place in its own list, and the end of every other list of its level (a line item's: only categories that have some).
+ */
+function dragSpots(root: Element | null, groups: CategoryGroup[], d: { id: string; level: Level }): Spot[] {
+  const out: Spot[] = [];
+  if (!root) return out;
+  const rect = (el: Element) => el.getBoundingClientRect();
+  const byId = (id: string) => root.querySelector(`[id="${id}"]`);
+  if (d.level === 'grp') {
+    const els = groups.map((g) => byId(`cw-grp-${g.id}`));
+    const i = groups.findIndex((g) => g.id === d.id);
+    els.forEach((el, k) => {
+      if (!el) return;
+      const r = rect(el);
+      out.push({ key: 'groups', k, mine: true, here: k === i || k === i + 1, ownerId: '', ownerName: '', groupId: '', box: null, y: r.top - 6, x1: r.left, x2: r.right, label: '' });
+      if (k === els.length - 1) {
+        out.push({ key: 'groups', k: k + 1, mine: true, here: k + 1 === i + 1, ownerId: '', ownerName: '', groupId: '', box: null, y: r.bottom + 6, x1: r.left, x2: r.right, label: '' });
+      }
+    });
+    return out;
+  }
+  const lists = d.level === 'cat'
+    ? groups.map((g) => {
+      const box = byId(`cw-grp-${g.id}`);
+      return { owner: g, groupId: g.id, key: `g:${g.id}`, items: g.categories as readonly { id: string }[], box, inset: 0, where: `in ${g.name}`,
+        els: box ? [...box.querySelectorAll(':scope > ul > li.mcat')] : [], head: box?.querySelector(':scope > .mrow.head') ?? null };
+    })
+    : groups.flatMap((g) => g.categories.filter((c) => c.items.length > 0).map((c) => {
+      const box = root.querySelector(`li.mcat[data-id="${c.id}"]`);
+      return { owner: c, groupId: g.id, key: `p:${c.id}`, items: c.items as readonly { id: string }[], box, inset: 24, where: `under ${c.name}`,
+        els: box ? [...box.querySelectorAll(':scope > ul > li.mrow.child')] : [], head: byId(`cw-row-${c.id}`) };
+    }));
+  for (const list of lists) {
+    const i = list.items.findIndex((x) => x.id === d.id), mine = i >= 0, n = list.els.length;
+    const first = n ? list.els[0] : list.head, last = n ? list.els[n - 1] : list.head;
+    if (!first || !last) continue;
+    const span = rect(first), end = rect(last).bottom;
+    for (const k of mine ? Array.from({ length: n + 1 }, (_, j) => j) : [n]) {
+      const at = list.els[k];
+      out.push({
+        key: list.key, k, mine, here: mine && (k === i || k === i + 1), ownerId: list.owner.id, ownerName: list.owner.name, groupId: list.groupId,
+        box: list.box, y: at ? rect(at).top : end, x1: span.left + list.inset, x2: span.right, label: `Last ${list.where}`,
+      });
+    }
+  }
+  return out;
+}
+
+/** The pointer chooses: over a list's box, that list's nearest place (another list offers only its end); elsewhere the nearest of all. */
+function spotAt(spots: Spot[], y: number): Spot | null {
+  const over = spots.find((s) => s.box && ((r) => y >= r.top && y <= r.bottom)(s.box.getBoundingClientRect()));
+  const pool = over ? spots.filter((s) => s.key === over.key) : spots;
+  return pool.reduce<Spot | null>((best, s) => (!best || Math.abs(s.y - y) < Math.abs(best.y - y) ? s : best), null);
 }
 
 function findItem(groups: CategoryGroup[], id: string): CategoryItem | undefined {

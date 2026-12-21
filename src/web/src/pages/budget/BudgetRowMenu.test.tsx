@@ -425,7 +425,9 @@ describe('Hide on a category that holds money', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
     fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
     const win = await screen.findByRole('dialog', { name: 'Categories' });
-    fireEvent.click(await within(win).findByRole('button', { name: 'Hide Household' }));
+    // Hide is in the window's row menu, under the row's ⋯ (owner, 21 December 2026).
+    fireEvent.click(await within(win).findByRole('button', { name: 'More for Household' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Household' })).getByRole('menuitem', { name: 'Hide' }));
     const goWin = await within(win).findByRole('button', { name: 'Return to Unallocated, then hide' });
     fireEvent.click(goWin, { detail: 1 });
     try {

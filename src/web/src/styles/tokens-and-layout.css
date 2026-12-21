@@ -948,6 +948,29 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
   .reg table.allacc thead th:nth-child(10) { width: 132px; }
 }
 
+/* Categories window: the row menu and drag to reorder (owner, 21 December 2026). A row shows its grip, its name (a press
+   renames it), the up and down arrows and ⋯; ⋯ or a right-click opens the rest in the register's .ctx. The grip keeps its
+   room whether shown or not, so nothing moves on hover; it shows on hover and where there is no hover. It is for the mouse
+   and touch only, never a keyboard stop: the keyboard keeps the arrows and Move to….
+   While dragging, the row is dimmed where it is and a line shows where it will land: nothing else on the page moves. */
+.win .mrow > .grip { flex: none; width: 18px; height: 26px; margin-right: -6px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: grab; touch-action: none; opacity: 0; }
+.win .mrow:hover > .grip, .win .mrow > .grip.held { opacity: 1; }
+.win .mrow > .grip:hover { background: var(--paper); color: var(--ink); }
+.win .mrow > .grip[aria-disabled="true"] { cursor: default; color: #b8c4c8; }
+@media (hover: none) { .win .mrow > .grip { opacity: 1; } }
+.win .mrow > button.mname { padding: 2px 0; border: 0; border-radius: 3px; background: none; font: inherit; color: inherit; text-align: left; cursor: text; overflow-wrap: anywhere; }
+.win .mrow > button.mname:hover { text-decoration: underline; }
+.win .mrow.hidden > button.mname:hover { text-decoration: line-through underline; }
+.win .acts .more { min-width: 32px; padding-left: 0; padding-right: 0; font-weight: 700; letter-spacing: .04em; }
+.ctx [role="menuitem"].danger > span:first-child { color: var(--over); }
+body.cw-dragging, body.cw-dragging * { cursor: grabbing !important; user-select: none; }
+.win .dragsrc { opacity: .45; }
+.cw-dropline { position: fixed; z-index: 45; height: 0; border-top: 2px solid var(--mode); pointer-events: none; }
+.cw-dropline[hidden] { display: none; }
+.cw-dropline::before { content: ''; position: absolute; left: -5px; top: -6px; width: 6px; height: 6px; border: 2px solid var(--mode); border-radius: 50%; background: var(--surface); }
+.cw-dropline > span { position: absolute; right: 0; top: 2px; padding: 1px 7px; border-radius: 4px; background: var(--mode); color: #fff; font-size: calc(12px * var(--type-scale)); white-space: nowrap; }
+.cw-dragghost { position: fixed; z-index: 46; pointer-events: none; max-width: 260px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); box-shadow: 0 6px 18px rgba(20, 38, 45, .18); font-size: calc(13.5px * var(--type-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* Category, Income and Payees windows (owner, 2 December 2026). Each opens from the budget menu over whatever page is
    open: about 90% of the main window's height and half its width, never narrower than 720 px (.wide: 70%). It closes only
    by Done, the X or Escape; a click on the dimmed page behind does nothing. Everything inside saves as it is changed,
