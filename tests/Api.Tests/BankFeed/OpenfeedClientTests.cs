@@ -227,14 +227,16 @@ public class OpenfeedClientTests
         StubOpenfeed.Response(HttpStatusCode.OK, "{\"data\":[" + itemJson + "],\"links\":{}}");
 
     [Fact]
-    public async Task A_lone_surrogate_in_any_string_of_an_answer_is_transient_never_an_exception()
+    public async Task A_lone_surrogate_in_one_member_costs_only_that_member_never_the_page()
     {
         await using var app = BankFeedApp.Start();
         using var keys = await app.SigningAsync();
         app.Openfeed.Intercept = uri => uri.AbsolutePath switch
         {
-            AccountsPath => Page("{\"accountId\":\"acct-1\",\"displayName\":\"" + LoneSurrogate + "\"}"),
-            "/v1/banking/accounts/acct-1/transactions" => Page("{\"transactionId\":\"t1\",\"status\":\"POSTED\",\"description\":\"" + LoneSurrogate + "\"}"),
+            AccountsPath => Page("{\"accountId\":\"acct-1\",\"displayName\":\"" + LoneSurrogate + "\",\"providerName\":\"Example Bank\"}"),
+            "/v1/banking/accounts/acct-1/transactions" => Page(
+                "{\"transactionId\":\"t1\",\"status\":\"POSTED\",\"amount\":\"-1.00\",\"description\":\"" + LoneSurrogate + "\"},"
+                + "{\"transactionId\":\"" + LoneSurrogate + "\",\"status\":\"POSTED\",\"amount\":\"-2.00\"}"),
             "/v1/banking/accounts/acct-2/transactions" => StubOpenfeed.Response(HttpStatusCode.BadRequest, "{\"code\":\"" + LoneSurrogate + "\"}"),
             _ => null,
         };
@@ -243,7 +245,14 @@ public class OpenfeedClientTests
         var transactions = await app.WithClientAsync(c => c.TransactionsAsync(keys, StubOpenfeed.AccessToken, "acct-1", new DateOnly(2026, 1, 1), CancellationToken.None));
         var refusal = await app.WithClientAsync(c => c.TransactionsAsync(keys, StubOpenfeed.AccessToken, "acct-2", new DateOnly(2026, 1, 1), CancellationToken.None));
 
-        Assert.Equal((OpenfeedOutcome.Transient, OpenfeedOutcome.Transient, OpenfeedOutcome.Transient), (accounts.Outcome, transactions.Outcome, refusal.Outcome));
+        // The unreadable name is no name; the rest of the account reads.
+        var account = Assert.Single(accounts.Value!);
+        Assert.Equal(("acct-1", "", "Example Bank"), (account.Id, account.Name, account.Institution));
+        // The unreadable description is none; the unreadable id is an empty id, which the mapping skips and counts (NoId).
+        Assert.Equal(OpenfeedOutcome.Ok, transactions.Outcome);
+        Assert.Equal([("t1", (string?)null, "-1.00"), ("", null, "-2.00")], transactions.Value!.Select(t => (t.Id, t.Description, t.Amount)));
+        // A refusal whose code cannot be read is still a refusal.
+        Assert.Equal(OpenfeedOutcome.Transient, refusal.Outcome);
     }
 
     [Fact]

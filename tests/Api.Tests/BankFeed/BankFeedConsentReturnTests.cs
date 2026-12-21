@@ -88,6 +88,85 @@ public class BankFeedConsentReturnTests
     }
 
     [Fact]
+    public async Task Two_loads_of_one_consent_return_refresh_once_and_the_loser_removes_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var refreshes = app.Openfeed.To(TokenPath).Count();
+        HttpResponseMessage? second = null;
+        // The second load runs inside the first one's claim, after both have read the waiting connection.
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Modified),
+            async () => second = await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"));
+
+        var first = await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true");
+
+        Assert.True(app.BeforeSave.Ran);
+        AssertRedirect(second!, ReturnTo + "?bankFeed=connected");
+        // The loser sends nothing and removes nothing: it goes back to the page, where the winner's connection shows.
+        AssertRedirect(first, ReturnTo);
+        Assert.Equal(refreshes + 1, app.Openfeed.To(TokenPath).Count());
+        var connection = Assert.Single(await app.AllConnectionsAsync());
+        Assert.Equal(BankConnectionState.Working, connection.State);
+        Assert.Contains("Bank feed save lost DbUpdateConcurrencyException", app.Logs.All);
+    }
+
+    [Fact]
+    public async Task A_second_load_while_the_first_is_refreshing_sends_nothing_and_removes_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var refreshes = app.Openfeed.To(TokenPath).Count();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Openfeed.RefreshHold = hold;
+
+        var firstTask = app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true");
+        HttpResponseMessage second;
+        try
+        {
+            await app.Openfeed.RefreshReached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            // Only the first refresh is held: a second one, if sent, would answer at once.
+            app.Openfeed.RefreshHold = null;
+            second = await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true");
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+        var first = await firstTask;
+
+        // The claim was made before the refresh: the second load finds no waiting connection and touches nothing.
+        AssertRedirect(second, AccountsPage + "?bankFeedError=declined");
+        AssertRedirect(first, ReturnTo + "?bankFeed=connected");
+        Assert.Equal(refreshes + 1, app.Openfeed.To(TokenPath).Count());
+        Assert.Equal(BankConnectionState.Working, Assert.Single(await app.AllConnectionsAsync()).State);
+    }
+
+    [Fact]
+    public async Task A_refresh_openfeed_does_not_answer_leaves_the_connection_waiting_with_the_same_handle_so_it_can_be_tried_again()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var waiting = Assert.Single(await app.AllConnectionsAsync());
+        app.Openfeed.Answer(TokenPath, HttpStatusCode.ServiceUnavailable);
+
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), ReturnTo + "?bankFeedError=exchange_failed");
+
+        var kept = Assert.Single(await app.AllConnectionsAsync());
+        Assert.Equal((waiting.Id, BankConnectionState.AwaitingConsent, handle, waiting.StateSince, waiting.RefreshTokenProtected),
+            (kept.Id, kept.State, kept.ConsentHandle, kept.StateSince, kept.RefreshTokenProtected));
+
+        // The same address, loaded again, finishes it.
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), ReturnTo + "?bankFeed=connected");
+        Assert.Equal(BankConnectionState.Working, Assert.Single(await app.AllConnectionsAsync()).State);
+    }
+
+    [Fact]
     public async Task A_refresh_that_does_not_carry_the_grant_named_is_declined()
     {
         await using var app = BankFeedApp.Start();

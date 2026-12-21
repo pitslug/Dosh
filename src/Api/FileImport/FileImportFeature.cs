@@ -216,17 +216,15 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
         if (rows.Count > 0)
         {
             var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, matchTyped: true, payments: true, bringBack: restoring);
-            var createdAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
-            var order = 0;
-            foreach (var row in rows)
+            await FedRowsAdding.AddAllAsync(ingest, account, rows, Timestamps.ToMicroseconds(DateTimeOffset.UtcNow), 0, known, (row, status) =>
             {
-                switch (await ingest.AddFedAsync(account, row, createdAt.AddMicroseconds(order++), known))
+                switch (status)
                 {
                     case IngestStatus.Created when restoring.Contains(row.ImportId): restored++; break;
                     case IngestStatus.Created: imported++; break;
                     case IngestStatus.Matched: matched++; break;
                 }
-            }
+            });
         }
         if (read.Format == BankFileFormat.Csv && read.Columns is { } columns)
         {

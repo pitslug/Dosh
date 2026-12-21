@@ -188,7 +188,7 @@ ACCOUNTS.find(a => a.id === 'card').feed = 'sharingStopped';
 ACCOUNTS.find(a => a.id === 'card').feedLink = 'ba-7781';
 /* The account list's bankFeedStopped: the connection or the link is not working. */
 const feedStopped = a => !!a.feed && a.feed !== 'working';
-/* GET /bank-feed/bank-accounts: the bank accounts of working connections not yet linked in this budget, with each live
+/* POST /bank-feed/bank-accounts: the bank accounts of working connections not yet linked in this budget, with each live
    balance as served. The two linked ones are listed here only so the dialog can name an account's own link. */
 const BANK_ACCOUNTS = [
   { connectionId: 'c-1', bankAccountId: 'ba-4410', name: 'Bills Saver', maskedNumber: '••4410', institution: 'Example Bank', currentCents: 295000, availableCents: 295000, limitCents: null, balanceReadAt: 'today, 9:14 am' },

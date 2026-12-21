@@ -42,13 +42,16 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     /// <summary>One limit for a whole exchange, body included.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
-    /// <summary>The largest answer read; anything bigger is <see cref="OpenfeedOutcome.Transient"/>.</summary>
+    /// <summary>
+    /// The largest answer read; anything bigger is <see cref="OpenfeedOutcome.TooMuch"/> on a page of transactions and
+    /// <see cref="OpenfeedOutcome.Transient"/> anywhere else.
+    /// </summary>
     public const int MaxBodyBytes = 16 * 1024 * 1024;
 
-    /// <summary>The most pages one collection read follows (1,000 rows a page).</summary>
+    /// <summary>The most pages one collection read follows (1,000 rows a page); past it a read of transactions is <see cref="OpenfeedOutcome.TooMuch"/>.</summary>
     public const int MaxPages = 200;
 
-    /// <summary>The most rows one collection read keeps; past it the read is <see cref="OpenfeedOutcome.Transient"/>.</summary>
+    /// <summary>The most rows one collection read keeps; past it a read of transactions is <see cref="OpenfeedOutcome.TooMuch"/>.</summary>
     public const int MaxItems = 100_000;
 
     /// <summary>The longest <c>request_uri</c> a PAR answer may give.</summary>
@@ -157,16 +160,14 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
 
         var answer = await SendWithDpopAsync(keys, HttpMethod.Post, discovery.Token, accessToken: null, () => Form(form(discovery)), ct);
         if (Refusal(answer, Path.Token) is { } refused) return Refuse<OpenfeedToken>(refused, answer);
-        var now = time.GetUtcNow();
         var token = Read(answer, root =>
         {
             if (Text(root, "access_token") is not { Length: > 0 } access) return null;
-            var seconds = root.TryGetProperty("expires_in", out var e) && e.ValueKind == JsonValueKind.Number && e.TryGetInt64(out var s) ? s : 3600;
             string? grant = null;
             if (root.TryGetProperty("authorization_details", out var details) && details.ValueKind == JsonValueKind.Array
                 && details.GetArrayLength() > 0 && details[0].ValueKind == JsonValueKind.Object)
                 grant = NoneIfEmpty(Text(details[0], "grant_id"));
-            return new OpenfeedToken(access, NoneIfEmpty(Text(root, "refresh_token")), now.AddSeconds(Math.Clamp(seconds, 0, 86_400)), grant);
+            return new OpenfeedToken(access, NoneIfEmpty(Text(root, "refresh_token")), grant);
         });
         return token is null ? Refuse<OpenfeedToken>(OpenfeedOutcome.Transient, answer) : OpenfeedResult<OpenfeedToken>.Done(token);
     }
@@ -174,7 +175,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     // ---------- banking data ----------
 
     public Task<OpenfeedResult<List<OpenfeedAccount>>> AccountsAsync(BankFeedSigning keys, string accessToken, CancellationToken ct) =>
-        PagesAsync(keys, accessToken, DataUri("/v1/banking/accounts"), Path.Plain, item =>
+        PagesAsync(keys, accessToken, DataUri("/v1/banking/accounts"), Path.Plain, OpenfeedOutcome.Transient, item =>
             Text(item, "accountId") is { Length: > 0 } id
                 ? new OpenfeedAccount(id, FeedRows.Clean(Text(item, "displayName")) ?? "", FeedRows.Clean(Text(item, "maskedNumber")),
                     FeedRows.Clean(Text(item, "providerName")), Text(item, "status"), Text(item, "productCategory"))
@@ -221,7 +222,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             + oldest.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "&limit=1000");
         // Every transaction is kept, a missing id as empty: the mapping skips one with no transaction id and counts it
         // (FeedSkip.NoId), so none disappears uncounted.
-        return PagesAsync<OpenfeedTransaction>(keys, accessToken, url, Path.Account, item =>
+        return PagesAsync<OpenfeedTransaction>(keys, accessToken, url, Path.Account, OpenfeedOutcome.TooMuch, item =>
             new OpenfeedTransaction(Text(item, "transactionId") ?? "", Text(item, "accountId") ?? "", Text(item, "amount"), Text(item, "currency"),
                 Text(item, "status"), Text(item, "postedDateTime"), Text(item, "executionDateTime"), Text(item, "valueDateTime"),
                 Text(item, "transactionDate"), Text(item, "description"), Text(item, "reference"), Text(item, "merchantName")), ct);
@@ -230,20 +231,23 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     /// <summary>
     /// Every page of a collection, joined. <c>links.next</c> is followed only while it is an absolute <c>https</c> address
     /// on the configured data API's host and port; one anywhere else ends the read as <see cref="OpenfeedOutcome.Transient"/>,
-    /// as do a <c>links.next</c> seen before, a read past <see cref="MaxPages"/> and more than <see cref="MaxItems"/> rows.
+    /// as does a <c>links.next</c> seen before. A read past <see cref="MaxPages"/>, more than <see cref="MaxItems"/> rows or a
+    /// page past <see cref="MaxBodyBytes"/> is <paramref name="tooMuch"/>: for transactions <see cref="OpenfeedOutcome.TooMuch"/>
+    /// (asking again brings the same history, so only a later start date helps), for the account list Transient.
     /// A 400 <c>no_records_found_at_offset_limit</c> ends the read with the rows so far. An item missing what its record
     /// needs is left out.
     /// </summary>
-    private async Task<OpenfeedResult<List<T>>> PagesAsync<T>(BankFeedSigning keys, string accessToken, Uri first, Path path, Func<JsonElement, T?> item,
-        CancellationToken ct) where T : class
+    private async Task<OpenfeedResult<List<T>>> PagesAsync<T>(BankFeedSigning keys, string accessToken, Uri first, Path path, OpenfeedOutcome tooMuch,
+        Func<JsonElement, T?> item, CancellationToken ct) where T : class
     {
         var all = new List<T>();
         var visited = new HashSet<string>(StringComparer.Ordinal) { first.AbsoluteUri };
         Uri? url = first;
         for (var page = 0; url is not null; page++)
         {
-            if (page == MaxPages) return Refuse<List<T>>(OpenfeedOutcome.Transient, null);
+            if (page == MaxPages) return Refuse<List<T>>(tooMuch, null);
             var answer = await SendWithDpopAsync(keys, HttpMethod.Get, url, accessToken, null, ct);
+            if (answer.TooLarge) return Refuse<List<T>>(tooMuch, answer);
             // An offset past the end is an empty last page, not a refusal.
             if (answer.Status == 400 && ErrorCode(answer.Body) == NoRecordsCode) break;
             if (Refusal(answer, path) is { } refused) return Refuse<List<T>>(refused, answer);
@@ -261,7 +265,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             });
             if (read is null) return Refuse<List<T>>(OpenfeedOutcome.Transient, answer);
             all.AddRange(read.Items);
-            if (all.Count > MaxItems) return Refuse<List<T>>(OpenfeedOutcome.Transient, answer);
+            if (all.Count > MaxItems) return Refuse<List<T>>(tooMuch, answer);
             if (string.IsNullOrEmpty(read.Next))
             {
                 url = null;
@@ -293,8 +297,8 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
 
     // ---------- sending ----------
 
-    /// <summary>What came back: a status and body, or nothing (<see cref="Status"/> null).</summary>
-    private sealed record Answer(int? Status, string? Body, string? Nonce, bool AsksForNonce);
+    /// <summary>What came back: a status and body, or nothing (<see cref="Status"/> null; <see cref="TooLarge"/> when a body past <see cref="MaxBodyBytes"/> was not read).</summary>
+    private sealed record Answer(int? Status, string? Body, string? Nonce, bool AsksForNonce, bool TooLarge = false);
 
     private string Assertion(BankFeedSigning keys, string clientId, OpenfeedDiscovery discovery) =>
         ClientAssertion.Create(keys.Client, keys.ClientKid, clientId, discovery.Issuer, time.GetUtcNow(), Guid.NewGuid());
@@ -330,13 +334,16 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         }
     }
 
-    /// <summary>One request. No answer (a connection failure, the time limit, an answer too large to read) is a null status.</summary>
+    /// <summary>
+    /// One request, on the one client <see cref="BankFeedHttpHandlerFactory.Client"/> keeps. No answer (a connection failure,
+    /// an address the handler refuses, the time limit, an answer too large to read) is a null status.
+    /// </summary>
     private async Task<Answer> SendAsync(Func<HttpRequestMessage> build, CancellationToken requestAborted)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
         timeout.CancelAfter(Timeout);
         var ct = timeout.Token;
-        using var client = new HttpClient(handlers.Create(), disposeHandler: true) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+        var client = handlers.Client;
         using var request = build();
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         try
@@ -345,13 +352,14 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             var status = (int)response.StatusCode;
             var nonce = response.Headers.TryGetValues(DpopProof.NonceHeaderName, out var values) ? values.FirstOrDefault() : null;
             var body = await ReadBodyAsync(response.Content, ct);
-            if (body is null) return new Answer(null, null, null, false);
+            if (body is null) return new Answer(null, null, null, false, TooLarge: true);
             var asks = (status == 400 && ErrorCode(body) == "use_dpop_nonce")
                 || (status == 401 && response.Headers.TryGetValues("WWW-Authenticate", out var challenges)
                     && challenges.Any(c => c.Contains("use_dpop_nonce", StringComparison.Ordinal)));
             return new Answer(status, body, string.IsNullOrEmpty(nonce) ? null : nonce, asks);
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !requestAborted.IsCancellationRequested))
+        catch (Exception ex) when (ex is HttpRequestException or IOException || Auth.OutboundHttp.IsRefusal(ex)
+            || (ex is OperationCanceledException && !requestAborted.IsCancellationRequested))
         {
             return new Answer(null, null, null, false);
         }
@@ -470,16 +478,30 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         }
     }
 
-    /// <summary>A member as text: a string as it is, a number as its JSON text (never parsed), anything else null.</summary>
-    private static string? Text(JsonElement o, string name) =>
-        o.TryGetProperty(name, out var v)
-            ? v.ValueKind switch
-            {
-                JsonValueKind.String => v.GetString(),
-                JsonValueKind.Number => v.GetRawText(),
-                _ => null,
-            }
-            : null;
+    /// <summary>
+    /// A member as text: a string as it is, a number as its JSON text (never parsed), anything else null. Total: a member no
+    /// string can carry (a lone surrogate escape, which <c>GetString</c> refuses with <see cref="InvalidOperationException"/>,
+    /// as a lookup by name does when one sits in a name beside it) is null, so one unreadable member costs that member only,
+    /// never the page or the link (a transaction whose id is unreadable is counted as <see cref="FeedSkip.NoId"/>).
+    /// </summary>
+    private static string? Text(JsonElement o, string name)
+    {
+        try
+        {
+            return o.TryGetProperty(name, out var v)
+                ? v.ValueKind switch
+                {
+                    JsonValueKind.String => v.GetString(),
+                    JsonValueKind.Number => v.GetRawText(),
+                    _ => null,
+                }
+                : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// An endpoint from discovery: an absolute https address with no user or fragment, and no query unless

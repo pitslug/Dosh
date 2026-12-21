@@ -17,14 +17,19 @@ public static class BankFeedLinkEndpoints
     public sealed record BankAccountView(Guid ConnectionId, string BankAccountId, string Name, string? MaskedNumber, string? Institution, bool Closed,
         long? CurrentCents, long? AvailableCents, long? LimitCents, DateTimeOffset? BalanceReadAt, bool BalanceUnavailable);
 
+    /// <summary>
+    /// The two reads here (the bank accounts list and a loan's figures at its bank) are POSTs, though they change nothing a
+    /// person sees: each takes a connection's lock, renews its token (rotating the refresh token) and spends openfeed's
+    /// credits, and a GET could be started by another site with a link or an image. A read that calls openfeed is never a GET.
+    /// </summary>
     public static void Map(RouteGroupBuilder budget)
     {
-        budget.MapGroup("/bank-feed").AddEndpointFilter<BankFeedAdminFilter>().MapGet("/bank-accounts", BankAccountsAsync);
+        budget.MapGroup("/bank-feed").AddEndpointFilter<BankFeedAdminFilter>().MapPost("/bank-accounts", BankAccountsAsync);
         var account = budget.MapGroup("/accounts/{id:guid}/bank-link").AddEndpointFilter<BankFeedAdminFilter>().AddEndpointFilter<ApiErrorFilter>();
         account.MapPut("", LinkAsync);
         account.MapPatch("", MoveStartAsync);
         account.MapDelete("", UnlinkAsync);
-        account.MapGet("/loan", LoanAsync);
+        account.MapPost("/loan", LoanAsync);
     }
 
     /// <summary>

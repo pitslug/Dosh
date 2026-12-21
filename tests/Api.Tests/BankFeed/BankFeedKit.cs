@@ -45,7 +45,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
         Factory = host.WithWebHostBuilder(b => b.ConfigureServices(s =>
         {
             s.AddSingleton<ILoggerProvider>(Logs);
-            s.AddSingleton<BankFeedHttpHandlerFactory>(new StubOpenfeedFactory(Openfeed));
+            s.AddSingleton<BankFeedHttpHandlerFactory>(Handlers);
             if (clock is not null) s.AddSingleton(clock);
             s.AddSingleton<IStartupFilter>(new AbortWatch(RequestAborted));
             var original = s.Last(d => d.ServiceType == typeof(IDataProtectionProvider));
@@ -57,6 +57,11 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public TestHost Host { get; }
     public WebApplicationFactory<Program> Factory { get; }
     public LogCapture Logs { get; } = new();
+
+    /// <summary>The handler factory the app gets, which hands out <see cref="Openfeed"/>.</summary>
+    public StubOpenfeedFactory Handlers => _handlers ??= new StubOpenfeedFactory(Openfeed);
+
+    private StubOpenfeedFactory? _handlers;
     public UnprotectCounter Unprotects { get; } = new();
     public QueryCounter Queries { get; } = new();
 

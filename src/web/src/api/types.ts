@@ -195,7 +195,7 @@ export interface BankConnection {
   links: { accountId: Id; accountName: string }[];
 }
 
-/** GET /bank-feed/bank-accounts: an unlinked bank account of a working connection, with its live balance as served. */
+/** POST /bank-feed/bank-accounts: an unlinked bank account of a working connection, with its live balance as served. */
 export interface BankAccountChoice {
   connectionId: Id;
   bankAccountId: string;
@@ -349,7 +349,7 @@ export interface LoanTermsRequest {
 /** One of a loan's rates over time (SPEC 4.25), listed oldest first; it holds until the next one starts. */
 export interface LoanRate { id: Id; fromDate: IsoDate; rateBasisPoints: number }
 export type LoanRateRequest = Omit<LoanRate, 'id'>;
-/** GET /accounts/{id}/bank-link/loan: the loan's figures at its bank, each null or empty when the bank gives none. */
+/** POST /accounts/{id}/bank-link/loan: the loan's figures at its bank, each null or empty when the bank gives none. */
 export interface LoanAtBank {
   rates: { rateBasisPoints: number; kind: 'fixed' | 'variable' | null }[];
   minRepaymentCents: Cents | null;

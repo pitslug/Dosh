@@ -405,9 +405,12 @@ const GRANTS_MISSING = 'Say which budgets: budgets is required, and may be empty
 const GRANTS_OLD = 'This page is from before an update. Reload it and try again.';
 const GRANT_INCOMPLETE = 'Each budget needs its id and its access, view or edit.';
 const GRANT_TWICE = 'Name each budget once only.';
-/** A budget's reads (its GETs) and the one write open to someone who may only view it: the simulator's run, which stores nothing. */
+/**
+ * A budget's reads (its GETs) and the one write open to someone who may only view it: the simulator's run, which stores
+ * nothing. The bank accounts list and a loan's figures at its bank are POSTs (each renews a token at openfeed), so not here.
+ */
 const OPEN_TO_VIEWERS: ReadonlySet<string> = new Set<keyof BudgetApi>([
-  'listAccounts', 'listLoanRates', 'getValuations', 'listBankConnections', 'listBankAccounts', 'getAssistant', 'readLoanAtBank', 'listCategories', 'getNeed', 'categoryTransactions',
+  'listAccounts', 'listLoanRates', 'getValuations', 'listBankConnections', 'getAssistant', 'listCategories', 'getNeed', 'categoryTransactions',
   'listScheduledItems', 'getRegister', 'listAllTransactions', 'searchPayees', 'listAllPayees', 'getBudget', 'getRunway', 'categoryMoves',
   'startLoanSimulation', 'listLoanScenarios', 'getLoanScenario', 'getReport', 'getSettings', 'runLoanSimulation',
 ]);

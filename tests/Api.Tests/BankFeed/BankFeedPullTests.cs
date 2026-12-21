@@ -161,7 +161,7 @@ public class BankFeedPullTests
     }
 
     [Fact]
-    public async Task A_lone_surrogate_in_the_banks_answer_is_trouble_for_that_link_and_sync_now_still_answers()
+    public async Task A_lone_surrogate_in_one_field_of_the_banks_answer_costs_that_field_and_the_link_keeps_moving()
     {
         await using var app = BankFeedApp.Start();
         var first = await PullKit.AccountAsync(app);
@@ -172,17 +172,25 @@ public class BankFeedPullTests
         app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
         var lone = "x" + (char)92 + "uD800y";
         app.Openfeed.Intercept = uri => uri.AbsolutePath == PullKit.DataPath("acct-first", "transactions")
-            ? StubOpenfeed.Response(HttpStatusCode.OK, "{\"data\":[{\"transactionId\":\"t1\",\"status\":\"POSTED\",\"description\":\"" + lone + "\"}],\"links\":{}}")
+            ? StubOpenfeed.Response(HttpStatusCode.OK, "{\"data\":["
+                + "{\"transactionId\":\"t1\",\"status\":\"POSTED\",\"amount\":\"-3.00\",\"postedDateTime\":\"2026-11-04T01:00:00Z\",\"merchantName\":\"Invented Cafe\",\"description\":\"" + lone + "\"},"
+                + "{\"transactionId\":\"" + lone + "\",\"status\":\"POSTED\",\"amount\":\"-4.00\",\"postedDateTime\":\"2026-11-05T01:00:00Z\"}"
+                + "],\"links\":{}}")
             : null;
 
         var view = await BankFeedApp.Json(await PullKit.SyncAsync(app, app.Client(), first));
 
-        // Sync now answers (no 500), and the link, linked two days ago and never pulled, shows its trouble.
-        Assert.Equal("notUpdating", (string?)view["state"]);
-        Assert.Empty(await PullKit.RowsAsync(app, first));
+        // The row with the unreadable description lands without a memo; the one with an unreadable id is skipped; the
+        // link is pulled and its newest posted date moves, so the next pull does not stop on the same answer again.
+        Assert.Equal("working", (string?)view["state"]);
+        var row = Assert.Single(await PullKit.RowsAsync(app, first));
+        Assert.Equal(-300L, row.AmountCents);
+        Assert.True(string.IsNullOrEmpty(row.Memo), row.Memo);
         Assert.Single(await PullKit.RowsAsync(app, second));
-        Assert.Null((await PullKit.LinkRowAsync(app, firstLink)).LastPullAt);
-        Assert.NotNull((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
+        var link = await PullKit.LinkRowAsync(app, firstLink);
+        Assert.NotNull(link.LastPullAt);
+        Assert.Equal(new DateOnly(2026, 11, 4), link.NewestPostedDate);
+        Assert.Null((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
     }
 
     [Theory]
