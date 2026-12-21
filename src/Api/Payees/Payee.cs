@@ -61,12 +61,16 @@ public sealed class Payee : IBudgetOwned
     public static string LegacyKey(string name) =>
         string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToUpperInvariant();
 
-    /// <summary>The keys a name is looked up by: its key, then, when it differs, the key it had before cleaning.</summary>
+    /// <summary>
+    /// The keys a name is looked up by: its key, then, when it differs, the key it had before cleaning. A key holding NUL is never
+    /// a lookup key: Postgres refuses NUL in text, even as a query's parameter, so no such key was ever stored there, and sending
+    /// one would fail the whole request.
+    /// </summary>
     public static IReadOnlyList<string> LookupKeys(string name)
     {
         var key = Normalise(name);
         var legacy = LegacyKey(name);
-        return key == legacy ? [key] : [key, legacy];
+        return key == legacy || legacy.Contains('\0') ? [key] : [key, legacy];
     }
 }
 

@@ -87,6 +87,11 @@ public class ControlCharacterTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
+    public void A_name_holding_NUL_is_looked_up_only_by_its_cleaned_key_which_Postgres_can_take() =>
+        // Postgres refuses NUL in text, even as a query's parameter: the key it had before cleaning was never stored there.
+        Assert.Equal(["CC BAKERY"], Budgeting.Api.Payees.Payee.LookupKeys("Cc\u0000Bakery"));
+
+    [Fact]
     public async Task A_payee_name_of_only_control_characters_names_no_payee()
     {
         var cash = await _api.CreateAccount("Cc Empty Payee Cash", openingCents: 10_000);
