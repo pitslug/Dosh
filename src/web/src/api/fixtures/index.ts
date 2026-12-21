@@ -3356,32 +3356,33 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /**
      * The rows a register step would hold for a write from `stored` to the rows now, counted as UndoJournal counts them: every
      * row changed or removed, widened to whole transactions (a split's lines, a transfer's other leg and its lines), and a
-     * tombstone for each removed row that held an import id. The fixtures keep split lines inside their row.
+     * tombstone for each removed row that held an import id, and a BankMatch record for each match removed or changed. The
+     * fixtures keep split lines and a row's match inside the row; a refused bulk action also puts back the payees it confirmed.
      */
     const undoRowsOf = (stored: SeedTransaction[], removed: ReadonlySet<string>): number => {
       const now = new Map(txns.map((t) => [t.id, t]));
-      const legKey = (accountId: string, transferAccountId: string, date: string, amountCents: number) => `${accountId}|${transferAccountId}|${date}|${amountCents}`;
-      const legs = new Map<string, SeedTransaction[]>();
-      for (const t of stored) {
-        if (!t.transferAccountId || t.lone) continue;
-        const key = legKey(t.accountId, t.transferAccountId, t.date, t.amountCents);
-        legs.set(key, [...(legs.get(key) ?? []), t]);
-      }
-      const whole = new Map<string, SeedTransaction>();
-      let tombstoned = 0;
-      for (const t of stored) {
-        const after = now.get(t.id);
-        if (after && same(t, after)) continue;
-        whole.set(t.id, t);
-        if (!after && removed.has(t.id) && importIdOf(t.id)) tombstoned++;
-        if (t.transferAccountId && !t.lone) {
-          const other = legs.get(legKey(t.transferAccountId, t.accountId, t.date, -t.amountCents))?.find((o) => o.id !== t.id);
+      const after = txns;
+      // otherLeg reads txns: judge the other legs on the rows as they were stored.
+      txns = stored;
+      try {
+        const whole = new Map<string, SeedTransaction>();
+        let extra = 0;
+        for (const t of stored) {
+          const changed = now.get(t.id);
+          if (changed && same(t, changed)) continue;
+          whole.set(t.id, t);
+          // A tombstone for a removed row that held an import id, and a BankMatch record removed with its row or changed.
+          if (!changed && removed.has(t.id) && importIdOf(t.id)) extra++;
+          if (t.match && !same(t.match, changed?.match)) extra++;
+          const other = t.transferAccountId ? otherLeg(t) : undefined;
           if (other) whole.set(other.id, other);
         }
+        let rows = extra;
+        for (const t of whole.values()) rows += 1 + t.splits.length;
+        return rows;
+      } finally {
+        txns = after;
       }
-      let rows = tombstoned;
-      for (const t of whole.values()) rows += 1 + t.splits.length;
-      return rows;
     };
     const bulkNow = (body: BulkRequest): BulkResult => {
         // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
@@ -3402,6 +3403,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const { result, undoStepId } = recordRegister(() => withMoves(named.action === 'setCategory' ? body.moveAllocations : undefined, (): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
         const stored = txns.map(clone);
+        const provisional = payees.filter((p) => p.provisional);
         const remove = new Set<string>();
         const deletedIds: string[] = [];
         for (const id of ids) {
@@ -3447,6 +3449,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         txns = txns.filter((x) => !remove.has(x.id));
         if (undoRowsOf(stored, remove) > UNDO_MAX_ROWS) {
           txns = stored;
+          for (const p of provisional) p.provisional = true;
           throw new ApiError(400, body.action === 'delete' ? 'That is too many to delete at once. Delete fewer at a time.'
             : 'That is too many to change at once. Change fewer at a time.', null, 'bulk_too_large');
         }

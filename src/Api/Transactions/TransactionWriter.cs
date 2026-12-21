@@ -197,8 +197,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// </summary>
     private async Task SaveRecordedAsync(BulkAction? bulk = null)
     {
-        await journal.RecordAsync(UndoKind.Register);
-        RefuseTooLargeToUndo(bulk);
+        await journal.RecordAsync(UndoKind.Register, whenTooLarge: TooLargeToUndo(bulk));
         await db.SaveChangesAsync();
         await journal.PruneAsync();
     }
@@ -221,8 +220,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             await budget.MoveWithCategoryChangeAsync(pending.Plan.Shifts);
             // What this write applied, from the plan it used: the answer says it, never the preview or the choice.
             AllocationMoves = await follow.DescribeAsync(pending.Plan, pending.Refused, RefusedForm.Answer);
-            await journal.RecordAsync(UndoKind.Register, withAllocations: true);
-            RefuseTooLargeToUndo(bulk);
+            await journal.RecordAsync(UndoKind.Register, withAllocations: true, whenTooLarge: TooLargeToUndo(bulk));
             if (save is null) await db.SaveChangesAsync();
             else await save();
             return applied;
@@ -742,16 +740,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     /// <summary>
     /// A bulk action whose undo step would hold more rows than the largest step (<see cref="UndoJournal.MaxRows"/>, counted as the
-    /// journal counts them: the rows named, their split lines, transfers' other legs, and tombstones) is refused before its save
+    /// journal counts them: the rows named, their split lines, transfers' other legs, tombstones and bank match records) is refused before its save
     /// (security review, 21 December 2026; docs/SPEC.md 4.4), rather than made with no way to undo it. Ids are capped at the
     /// largest step, but a delete or a clear of transfers or splits touches more rows than it names. A single write is never
     /// refused for its size (<paramref name="bulk"/> null).
     /// </summary>
-    private void RefuseTooLargeToUndo(BulkAction? bulk)
-    {
-        if (bulk is null || !journal.LastTooLarge) return;
-        throw ApiProblem.BadInput(bulk == BulkAction.Delete ? BulkTooLargeToDeleteWords : BulkTooLargeToChangeWords, BulkTooLargeCode);
-    }
+    private static Func<Exception>? TooLargeToUndo(BulkAction? bulk) => bulk is not BulkAction action ? null
+        : () => ApiProblem.BadInput(action == BulkAction.Delete ? BulkTooLargeToDeleteWords : BulkTooLargeToChangeWords, BulkTooLargeCode);
     private const string FingerprintRequired = "fingerprint is required with filter: the fingerprint of the list shown.";
 
     /// <summary>

@@ -45,11 +45,8 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// <summary>The step the last <see cref="RecordAsync"/> in this request added, or null if it recorded none.</summary>
     public Guid? LastStepId { get; private set; }
 
-    /// <summary>
-    /// Whether the last <see cref="RecordAsync"/> in this request recorded nothing because the step would hold more than
-    /// <see cref="MaxRows"/> rows. A bulk action refuses then rather than make a change that cannot be undone (docs/SPEC.md 4.4).
-    /// </summary>
-    public bool LastTooLarge { get; private set; }
+    /// <summary>Set by <see cref="TooLarge"/> while one <see cref="RecordAsync"/> runs.</summary>
+    private bool tooLarge;
 
     /// <summary>The signed-in person, or null when the request has none.</summary>
     public Guid? UserId() => http.HttpContext?.User is { } user ? AuthPrincipal.UserId(user) : null;
@@ -61,17 +58,20 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// with a category change, owner 5 December 2026): a register step that also holds the allocations and moves-list rows the
     /// save changes, so the rows and the allocations are one step, undone and redone together. Any other budget-data change is a
     /// programming error and throws, whoever is signed in. Records nothing when the save changes nothing of the step's kind,
-    /// when the step would hold more than <see cref="MaxRows"/> rows, or when there is no signed-in person.
+    /// when the step would hold more than <see cref="MaxRows"/> rows, or when there is no signed-in person. A bulk action passes
+    /// <paramref name="whenTooLarge"/>: then a step that would hold more than <see cref="MaxRows"/> rows throws it, before the save,
+    /// rather than let a change be made that cannot be undone (docs/SPEC.md 4.4); any other write still saves with no step.
     /// </summary>
-    public async Task RecordAsync(UndoKind kind, bool withAllocations = false)
+    public async Task RecordAsync(UndoKind kind, bool withAllocations = false, Func<Exception>? whenTooLarge = null)
     {
         LastStepId = null;
-        LastTooLarge = false;
+        tooLarge = false;
         if (withAllocations && kind != UndoKind.Register) throw new ArgumentException("Only a register step holds allocations beside its rows.", nameof(withAllocations));
         db.ChangeTracker.DetectChanges();
         RequireOnlyChangesOfKind(kind, withAllocations);
         if (kind == UndoKind.Register) await RequireOpenForBalanceAsync();
         var rows = kind == UndoKind.Register ? await RegisterRowsAsync() : AllocationRows();
+        if (tooLarge && whenTooLarge is not null) throw whenTooLarge();
         if (rows is not null && withAllocations) rows.Allocations = PendingAllocations();
         if (rows is null || UserId() is not Guid userId) return;
 
@@ -253,7 +253,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
 
     private StepRows? TooLarge()
     {
-        LastTooLarge = true;
+        tooLarge = true;
         return null;
     }
 
