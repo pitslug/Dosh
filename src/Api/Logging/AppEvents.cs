@@ -113,6 +113,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Error, Message = "This sqlite database was made by a development build and cannot be upgraded. Move it aside and start again.")]
     public static partial void SqliteMadeByDevelopmentBuild(ILogger logger);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Another server is already using this sqlite database, so start-up stopped. Only one server may use a database file at a time.")]
+    public static partial void SqliteHeldByAnotherServer(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "The sqlite database did not switch to write-ahead logging, so start-up stopped. Keep the database file on a local disk in a folder the app may write to.")]
     public static partial void SqliteJournalModeRefused(ILogger logger);
 

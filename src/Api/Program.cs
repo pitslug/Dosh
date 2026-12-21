@@ -65,7 +65,12 @@ app.Use(async (context, next) =>
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+// On the Windows app it echoes the tray's proof, so the tray knows its own server (docs/SPEC.md 4.34, HealthProof).
+app.MapGet("/api/health", (HttpContext context, Budgeting.Api.About.HealthProof proof) =>
+{
+    proof.Stamp(context.Response);
+    return Results.Ok(new { status = "ok" });
+}).AllowAnonymous();
 
 // Everything under /api needs a signed-in user unless an endpoint opts out.
 var api = app.MapGroup("/api").RequireAuthorization();

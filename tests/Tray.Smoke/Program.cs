@@ -85,7 +85,8 @@ internal static class Program
     private static async Task RunAsync(string serverExe, string dataFolder, bool stdinStopOff, OutputTail output, Action<Server> started)
     {
         var environment = new Dictionary<string, string>(
-            ServerEnvironment.For(dataFolder, ServerPort, Environment.GetEnvironmentVariable, reset: null), StringComparer.Ordinal);
+            ServerEnvironment.For(dataFolder, ServerPort, Environment.GetEnvironmentVariable, reset: null, ServerHealth.NewProof()),
+            StringComparer.Ordinal);
         if (stdinStopOff) environment["STOP_WHEN_STDIN_CLOSES"] = "false";
         // The tray creates the data folder's config folder before it starts the server (it holds the sign-in keys).
         Directory.CreateDirectory(environment["DATA_DIR"]);
@@ -98,7 +99,7 @@ internal static class Program
         // First start: a fresh file.
         var first = Server.Start(serverExe, environment, output);
         started(first);
-        await WaitForHealthAsync(first, baseAddress, planted);
+        await WaitForHealthAsync(first, baseAddress, planted, environment[ServerEnvironment.HealthProofVariable]);
         Step("The server answers on its port.");
 
         using (var setupClient = Client(baseAddress))
@@ -137,7 +138,7 @@ internal static class Program
         // Second start: the same file.
         var second = Server.Start(serverExe, environment, output);
         started(second);
-        await WaitForHealthAsync(second, baseAddress, planted);
+        await WaitForHealthAsync(second, baseAddress, planted, environment[ServerEnvironment.HealthProofVariable]);
         await ReadBudgetAsync(signedIn);
         Step("Started again on the same file; the earlier session read the budget.");
         using (var client = Client(baseAddress))
@@ -189,7 +190,7 @@ internal static class Program
             throw new SmokeFailure("the budget read is not this month's.");
     }
 
-    private static async Task WaitForHealthAsync(Server server, Uri baseAddress, Uri planted)
+    private static async Task WaitForHealthAsync(Server server, Uri baseAddress, Uri planted, string proof)
     {
         var deadline = DateTime.UtcNow + HealthCap;
         while (DateTime.UtcNow < deadline)
@@ -198,20 +199,23 @@ internal static class Program
             // A server that took the starter's environment would answer only there, and never on its own port.
             if (await AnswersAsync(planted))
                 throw new SmokeFailure("the server answers on the port planted in the starter's environment.");
-            if (await AnswersAsync(baseAddress)) return;
+            // As the tray takes it: only an answer carrying the start's proof (docs/SPEC.md 4.34).
+            if (await AnswersAsync(baseAddress, proof)) return;
             await Task.Delay(500);
         }
         throw new SmokeFailure("the server did not answer its health check within 90 seconds.");
     }
 
-    /// <summary>Whether <c>api/health</c> answers 200 at the address.</summary>
-    private static async Task<bool> AnswersAsync(Uri baseAddress)
+    /// <summary>Whether <c>api/health</c> answers 200 at the address, carrying <paramref name="proof"/> when one is given.</summary>
+    private static async Task<bool> AnswersAsync(Uri baseAddress, string? proof = null)
     {
         using var client = new HttpClient { BaseAddress = baseAddress, Timeout = TimeSpan.FromSeconds(3) };
         try
         {
             using var answer = await client.GetAsync("api/health");
-            return answer.StatusCode == HttpStatusCode.OK;
+            if (proof is null) return answer.StatusCode == HttpStatusCode.OK;
+            return ServerHealth.IsOurs((int)answer.StatusCode,
+                answer.Headers.TryGetValues(ServerHealth.ProofHeader, out var values) ? values : null, proof);
         }
         catch (HttpRequestException) { return false; }
         catch (TaskCanceledException) { return false; }

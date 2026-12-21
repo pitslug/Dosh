@@ -78,6 +78,9 @@ internal sealed class ServerProcess : IServerRun
     private void Append(string? line)
     {
         if (line is null) return;
+        // The account's folders by their names, so a pasted log never carries the account's name (an exception's text on
+        // standard error included).
+        line = LogFiles.ForLog(line, Environment.GetEnvironmentVariable);
         lock (LogGate)
         {
             try
@@ -90,13 +93,18 @@ internal sealed class ServerProcess : IServerRun
     }
 
     /// <summary>
-    /// Waits until <c>/api/health</c> answers (true) or the process ends (false). It never gives up while the process is
-    /// alive: the server migrates before it listens, and a server that is still starting is never ended.
-    /// <paramref name="slow"/> is called once, after 30 seconds without an answer.
+    /// Waits until <c>/api/health</c> answers with this start's <paramref name="proof"/> (true) or the process ends (false).
+    /// An answer without it is another program holding the port while the server migrates, and is no answer
+    /// (<see cref="ServerHealth"/>). It never gives up while the process is alive: the server migrates before it listens,
+    /// and a server that is still starting is never ended. <paramref name="slow"/> is called once, after 30 seconds without
+    /// an answer.
     /// </summary>
-    public async Task<bool> WaitForHealthAsync(int port, Action slow)
+    public async Task<bool> WaitForHealthAsync(int port, string proof, Action slow)
     {
-        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(2) };
+        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(2),
+        };
         var url = new Uri("http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + "/api/health");
         var started = Stopwatch.StartNew();
         var saidSlow = false;
@@ -105,7 +113,8 @@ internal sealed class ServerProcess : IServerRun
             try
             {
                 using var answer = await client.GetAsync(url);
-                if (answer.IsSuccessStatusCode) return !HasExited;
+                var carried = answer.Headers.TryGetValues(ServerHealth.ProofHeader, out var values) ? values : null;
+                if (ServerHealth.IsOurs((int)answer.StatusCode, carried, proof)) return !HasExited;
             }
             catch (HttpRequestException) { }
             catch (TaskCanceledException) { }

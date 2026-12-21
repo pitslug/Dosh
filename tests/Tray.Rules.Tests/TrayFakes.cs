@@ -86,6 +86,9 @@ public sealed class FakeRun(int id, IReadOnlyDictionary<string, string> environm
 
     public int Port { get; private set; }
 
+    /// <summary>The health proof the tray waits for (<see cref="ServerEnvironment.HealthProofVariable"/>).</summary>
+    public string? Proof { get; private set; }
+
     /// <summary>The waits of the stops asked off the tray's thread (Quit, Restart to update, a reset's).</summary>
     public List<TimeSpan> Stops { get; } = [];
 
@@ -95,9 +98,10 @@ public sealed class FakeRun(int id, IReadOnlyDictionary<string, string> environm
     /// <summary>A stop is held until <see cref="ReleaseStops"/>.</summary>
     public bool HoldStops { get; set; }
 
-    public Task<bool> WaitForHealthAsync(int port, Action slow)
+    public Task<bool> WaitForHealthAsync(int port, string proof, Action slow)
     {
         Port = port;
+        Proof = proof;
         this.slow = slow;
         return health.Task;
     }
@@ -346,6 +350,11 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
     public bool PortIsFree(int port) => !Taken.Contains(port);
 
     public void Close() => Closed = true;
+
+    /// <summary>Each call of <see cref="ITrayDesktop.TakeOpenRequests"/>, in order.</summary>
+    public List<bool> OpenRequests { get; } = [];
+
+    public void TakeOpenRequests(bool take) => OpenRequests.Add(take);
 }
 
 public sealed class FakeCopier : IBackupCopier

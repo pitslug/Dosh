@@ -39,11 +39,16 @@ internal sealed class SqliteStop(IHostApplicationLifetime lifetime, IServiceProv
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-/// <summary>Registers <see cref="SqliteStop"/> on sqlite; Postgres needs no stop of its own.</summary>
+/// <summary>
+/// Registers <see cref="SqliteStop"/> on sqlite, and the file's lock start-up takes (<see cref="SqliteServerLock"/>); Postgres
+/// needs neither.
+/// </summary>
 public sealed class SqliteStopFeature : IFeature
 {
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
+        // Always there, so start-up finds it whatever decided the provider; it holds nothing until start-up takes it.
+        services.AddSingleton<SqliteServerLock>();
         if (DatabaseSetup.IsSqlite(configuration)) services.AddHostedService<SqliteStop>();
     }
 

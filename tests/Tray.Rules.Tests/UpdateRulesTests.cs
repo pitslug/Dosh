@@ -62,16 +62,39 @@ public class UpdateRulesTests
         Assert.Equal(expected, UpdateRules.SkipsCheck(value));
     }
 
+    private const string TestBuild = "1.0.1-test.4+abc";
+
     [Fact]
     public void A_local_source_is_taken_only_as_a_full_path()
     {
         Assert.Equal("DOSH_UPDATE_SOURCE", UpdateRules.LocalSourceVariable as object);
         var full = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "releases"));
-        Assert.Equal(full, UpdateRules.LocalSource(full));
-        Assert.Null(UpdateRules.LocalSource(null));
-        Assert.Null(UpdateRules.LocalSource(""));
-        Assert.Null(UpdateRules.LocalSource("releases"));
-        Assert.Null(UpdateRules.LocalSource("https://example.com/releases"));
+        Assert.Equal(full, UpdateRules.LocalSource(full, TestBuild));
+        Assert.Null(UpdateRules.LocalSource(null, TestBuild));
+        Assert.Null(UpdateRules.LocalSource("", TestBuild));
+        Assert.Null(UpdateRules.LocalSource("releases", TestBuild));
+        Assert.Null(UpdateRules.LocalSource("https://example.com/releases", TestBuild));
+    }
+
+    [Theory]
+    [InlineData("1.0.1")]
+    [InlineData("1.0.1+abc")]
+    [InlineData("1.0.2-dev.3+abc")]
+    [InlineData(null)]
+    public void A_local_source_is_ignored_by_any_build_but_a_test_build(string? informational)
+    {
+        var full = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "releases"));
+        Assert.Null(UpdateRules.LocalSource(full, informational));
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\releases")]
+    [InlineData("//server/share/releases")]
+    [InlineData(@"\\?\UNC\server\share\releases")]
+    [InlineData(@"\\.\C:\releases")]
+    public void A_local_source_on_another_machine_is_refused(string value)
+    {
+        Assert.Null(UpdateRules.LocalSource(value, TestBuild));
     }
 
     [Fact]
@@ -169,14 +192,20 @@ public class UpdateRulesTests
     [Fact]
     public async Task A_check_that_never_answers_ends_at_its_deadline_as_a_failure()
     {
+        var clock = new StepClock(new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
         var never = new TaskCompletionSource<string>().Task;
-        await Assert.ThrowsAsync<TimeoutException>(() => UpdateRules.Within(never, TimeSpan.FromMilliseconds(50)));
+        var waiting = UpdateRules.Within(never, UpdateRules.CheckDeadline, clock);
+        clock.Advance(UpdateRules.CheckDeadline - TimeSpan.FromSeconds(1));
+        Assert.False(waiting.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<TimeoutException>(() => waiting);
     }
 
     [Fact]
     public async Task A_check_that_answers_in_time_gives_its_answer()
     {
-        Assert.Equal("1.0.1", await UpdateRules.Within(Task.FromResult("1.0.1"), TimeSpan.FromMinutes(2)));
+        var clock = new StepClock(new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+        Assert.Equal("1.0.1", await UpdateRules.Within(Task.FromResult("1.0.1"), UpdateRules.CheckDeadline, clock));
     }
 
     [Fact]

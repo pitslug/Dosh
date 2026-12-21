@@ -32,6 +32,13 @@ public static class StdinStopSetting
 /// </summary>
 public sealed class StdinStop(StandardInput input, IHostApplicationLifetime lifetime, ILoggerFactory loggers) : BackgroundService
 {
+    /// <summary>
+    /// How long the host's stop may take while this is on (<c>HostOptions.ShutdownTimeout</c>, 30 seconds by default): within
+    /// the 15 seconds the tray waits after closing standard input before it ends the server (<c>ServerStops.QuitWait</c>,
+    /// pinned by Tray.Rules' <c>ServerStopsTests</c>), so the stop's checkpoint (<c>SqliteStop</c>) still runs.
+    /// </summary>
+    public static readonly TimeSpan ShutdownAllowance = TimeSpan.FromSeconds(10);
+
     private readonly ILogger _logger = loggers.CreateLogger<StdinStop>();
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
@@ -102,6 +109,7 @@ public sealed class StdinStopFeature : IFeature
             case true:
                 services.AddSingleton(StandardInput.Console);
                 services.AddHostedService<StdinStop>();
+                services.Configure<HostOptions>(o => o.ShutdownTimeout = StdinStop.ShutdownAllowance);
                 break;
         }
     }
