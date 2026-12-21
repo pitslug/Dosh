@@ -2896,7 +2896,7 @@ The key's hold makes turning it off final: a change on its way when the key is t
 - *Learning:* the payee's next bank row and its suggestions do not take a category the assistant chose that is not checked, and do once it is; a person's own pick that the assistant approved is learned at once.
 - *Text from the bank:* a payee and a note written as instructions come back as data and change nothing the table does not allow.
 
-### 4.43 A new budget from another (owner, 21 December 2026: asked for; design waiting for his yes)
+### 4.43 A new budget from another (owner, 21 December 2026: approved, being built)
 
 An administrator making a budget may start it from another, keeping that budget's categories and needs, its payees and payee rules, or both (owner, 21 December 2026). Accounts never come across: each starts with its own balance and its own bank feed link, so they are added in the new budget. No money, allocation, transaction or history comes across.
 
