@@ -101,14 +101,14 @@ describe('signing in on the web', () => {
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Full site' }));
     expect(window.localStorage.getItem('phone-site')).toBe('full');
-    expect(page.open).toHaveBeenCalledWith('/');
+    expect(page.open).toHaveBeenCalledWith('/budget'); // never `/`, which would move a phone straight back
   });
   it('offers the full site beneath the form', async () => {
     render(<App />);
     await screen.findByLabelText('Password');
     fireEvent.click(screen.getByRole('button', { name: 'Full site' }));
     expect(window.localStorage.getItem('phone-site')).toBe('full');
-    expect(page.open).toHaveBeenCalledWith('/');
+    expect(page.open).toHaveBeenCalledWith('/budget'); // never `/`, which would move a phone straight back
   });
   it('shows the password only while its eye is pressed, and starts hidden on a fresh draw', async () => {
     const { unmount } = render(<App />);

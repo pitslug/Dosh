@@ -79,7 +79,7 @@ describe('the menu on the web', () => {
     await menu();
     fireEvent.click(button('Full site'));
     expect(window.localStorage.getItem('phone-site')).toBe('full');
-    expect(page.open).toHaveBeenCalledWith('/');
+    expect(page.open).toHaveBeenCalledWith('/budget'); // never `/`, which would move a phone straight back
   });
 });
 
