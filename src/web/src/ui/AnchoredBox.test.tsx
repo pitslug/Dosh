@@ -18,9 +18,9 @@ function open(at: HTMLElement, props: Partial<Parameters<typeof AnchoredBox>[0]>
   render(
     <AnchoredBox at={at} label="Box" focusFirst={() => screen.getByLabelText('Name').focus()} onAway={away} onEscape={escape} {...props}>
       <input aria-label="Name" />
-      <button type="button" disabled>Off</button>
       <button type="button">OK</button>
       <a href="#more">More</a>
+      <button type="button" disabled>Off</button>
     </AnchoredBox>,
   );
   return { box: screen.getByRole('dialog', { name: 'Box' }), away, escape };

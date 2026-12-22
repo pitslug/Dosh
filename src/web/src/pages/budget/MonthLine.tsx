@@ -117,8 +117,8 @@ export function MonthLine({ month, current, onMonth }: { month: IsoMonth; curren
         <h1 aria-live="polite">
           <button type="button" className="mpick" ref={name} aria-haspopup="dialog" aria-expanded={open} title="Choose a month"
             onKeyDown={(e) => {
-              if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-              else if (e.key === 'Escape' && pick) { e.preventDefault(); close(true); }
+              holdRepeat(e);
+              if (e.key === 'Escape' && pick) { e.preventDefault(); close(true); }
             }}
             onClick={(e) => { if (e.detail > 1) return; toggle(); }}>
             <span aria-hidden="true">{monthShortTitle(month)}</span><span className="sr-only">{monthTitle(month)}</span>
