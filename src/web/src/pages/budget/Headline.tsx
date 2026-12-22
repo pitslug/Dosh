@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, errorText } from '../../api';
 import type { BudgetMonth, IsoMonth, Mode } from '../../api/types';
@@ -23,11 +23,7 @@ import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
 import { LAYOUTS, type BudgetView } from './useBudgetView';
 import { FundBox } from './FundBox';
-
-/** A held Enter or Space on Fund it neither opens the box again nor funds again; stopping its default stops the click. */
-function holdRepeat(e: KeyboardEvent<HTMLElement>) {
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-}
+import { holdRepeat } from '../../ui/heldKeys';
 
 const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (readonly [Mode, string])[];
 

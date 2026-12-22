@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Budgeting.Api.Auth;
+using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
@@ -112,6 +113,9 @@ internal sealed class BankFeedSetup : IDisposable
 /// </summary>
 public static class BankFeedConnectEndpoints
 {
+    /// <summary>On every bank feed endpoint of a budget but the two the browser is sent to, which check and redirect themselves.</summary>
+    internal static readonly BudgetAdminFilter AdminOnly = new("Only an administrator can manage bank feeds.");
+
     public const string NotSetUpCode = "bank_feed_not_set_up";
     public const string ReturnInvalidCode = "bank_feed_return_invalid";
     public const string UnreachableCode = "bank_feed_unreachable";
@@ -144,7 +148,7 @@ public static class BankFeedConnectEndpoints
     public static void Map(RouteGroupBuilder budget)
     {
         // Admin only, judged in a filter after the budget's access filter, so a non-member gets that filter's 404.
-        var admin = budget.MapGroup("/bank-feed").AddEndpointFilter<BankFeedAdminFilter>();
+        var admin = budget.MapGroup("/bank-feed").AddEndpointFilter(AdminOnly);
         admin.MapPost("/connect", ConnectAsync);
         admin.MapGet("/connections", BankFeedConnections.ListAsync);
         admin.MapDelete("/connections/{id:guid}", BankFeedConnections.RemoveAsync);
@@ -435,17 +439,4 @@ public static class BankFeedConnectEndpoints
     internal static IResult Problem(int status, string detail, string code) =>
         Results.Problem(title: status == StatusCodes.Status400BadRequest ? "Check the details" : "Not allowed", detail: detail, statusCode: status,
             extensions: new Dictionary<string, object?> { ["code"] = code });
-}
-
-/// <summary>Lets a request on only if <see cref="AuthNames.AdminPolicy"/> passes; runs after the budget's access filter.</summary>
-internal sealed class BankFeedAdminFilter : IEndpointFilter
-{
-    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        var http = context.HttpContext;
-        var authorization = http.RequestServices.GetRequiredService<IAuthorizationService>();
-        if (!(await authorization.AuthorizeAsync(http.User, AuthNames.AdminPolicy)).Succeeded)
-            return Results.Problem(title: "Forbidden", detail: "Only an administrator can manage bank feeds.", statusCode: StatusCodes.Status403Forbidden);
-        return await next(context);
-    }
 }

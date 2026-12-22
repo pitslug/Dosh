@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { BudgetBuffer, BudgetCategory, BudgetMonth, IsoMonth } from '../../api/types';
 import { findCategory } from '../../budget/logic';
 import { monthName, monthTitle, weekdayPlural } from '../../dates';
@@ -11,6 +11,7 @@ import { ChangesThisMonth } from './ChangesThisMonth';
 import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
 import type { Mover } from './useMove';
+import { holdRepeat } from '../../ui/heldKeys';
 
 /** The quiet mark beside the buffer's name: two small arrows, put in and draw out. Its words are a description elsewhere. */
 export function BufferMark() {
@@ -27,11 +28,6 @@ export function BufferMark() {
 const signed = (cents: number) => `${cents < 0 ? '−' : '+'}${formatMoney(Math.abs(cents))}`;
 /** "Dec 2026" */
 const shortMonth = (m: IsoMonth) => `${monthName(m).slice(0, 3)} ${m.slice(0, 4)}`;
-
-/** A held key repeats; a repeat never presses a button here again. */
-function holdRepeat(e: KeyboardEvent<HTMLButtonElement>) {
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); }
-}
 
 function Fold({ title, total, children }: { title: string; total: string; children: ReactNode }) {
   return (

@@ -1,9 +1,9 @@
 using Budgeting.Api.Auth;
+using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Budgeting.Api.Scheduled;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Assistant;
@@ -42,7 +42,7 @@ internal static class AssistantEndpoints
 
     public static void Map(RouteGroupBuilder budget)
     {
-        var group = budget.MapGroup("/assistant").AddEndpointFilter<ApiErrorFilter>().AddEndpointFilter<AssistantAdminFilter>();
+        var group = budget.MapGroup("/assistant").AddEndpointFilter<ApiErrorFilter>().AddEndpointFilter(new BudgetAdminFilter("Only an administrator can manage the AI assistant."));
         group.MapGet("", async (HttpContext http, AppDbContext db, CurrentBudget current, CancellationToken ct) => await ViewAsync(http, db, current, ct));
         group.MapPost("/key", MakeAsync);
         group.MapPut("/payees", SetPayeesAsync);
@@ -212,19 +212,4 @@ internal static class AssistantEndpoints
     private static IResult Changed() =>
         Results.Problem(title: "Not saved", detail: ChangedWords, statusCode: StatusCodes.Status409Conflict,
             extensions: new Dictionary<string, object?> { ["code"] = ChangedCode });
-}
-
-/// <summary>Administrators only, judged after <c>BudgetAccessFilter</c> so a non-member still gets the 404 of a budget that does not exist.</summary>
-internal sealed class AssistantAdminFilter : IEndpointFilter
-{
-    public const string Words = "Only an administrator can manage the AI assistant.";
-
-    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        var http = context.HttpContext;
-        var authorization = http.RequestServices.GetRequiredService<IAuthorizationService>();
-        if (!(await authorization.AuthorizeAsync(http.User, AuthNames.AdminPolicy)).Succeeded)
-            return Results.Problem(title: "Forbidden", detail: Words, statusCode: StatusCodes.Status403Forbidden);
-        return await next(context);
-    }
 }

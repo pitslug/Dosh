@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { findCategory, isHiddenIn } from '../../budget/logic';
 import { monthName } from '../../dates';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
+import { AnchoredBox } from '../../ui/AnchoredBox';
+import { holdRepeat } from '../../ui/heldKeys';
 import { UNALLOCATED_SIDE, type MoveSide, type Mover } from './useMove';
 
 /** The words a figure's button is named by: what clicking it does, and the figure. */
@@ -32,18 +33,6 @@ export function MoveFigure({ category: c, mover, mayEdit, className, children }:
       {children}
     </button>
   );
-}
-
-/**
- * A held Enter or Space repeats. A repeat never opens, advances or sends anything: holding Enter on a figure would
- * otherwise open the box, go to the list and move the whole Available to the first choice. Stopping the key's default
- * also stops the click a button would make of it.
- */
-function isRepeat(e: KeyboardEvent<HTMLElement>): boolean {
-  return e.repeat && (e.key === 'Enter' || e.key === ' ');
-}
-function holdRepeat(e: KeyboardEvent<HTMLElement>) {
-  if (isRepeat(e)) { e.preventDefault(); e.stopPropagation(); }
 }
 
 interface Choice extends MoveSide { key: string; availableCents: number; item: boolean }
@@ -92,8 +81,6 @@ function filtered(lines: Line[], text: string): Line[] {
   return out;
 }
 
-const FOCUSABLE = 'input, button:not(:disabled), [tabindex="0"]';
-
 /**
  * The move box (SPEC 4.6, "Move"): opened from a category's Available figure. Positive or zero: Move, the whole
  * Available, To. Overspent: Cover, the overspend, From, judged when the box opens. One request; a refusal shows the
@@ -118,7 +105,6 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   const prefill = Math.max(0, cover ? -c.figures.availableCents : c.figures.availableCents);
   const title = cover ? 'Cover' : 'Move';
   const id = useId();
-  const box = useRef<HTMLDivElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const chooserRef = useRef<HTMLInputElement>(null);
   // Follows the prefill until the person types, so an allocation that lands just after the box opens shows in it.
@@ -136,33 +122,6 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   const choices = lines.flatMap((l) => (l.kind === 'choice' ? [l.choice] : []));
   const chosen = choices[Math.min(active, choices.length - 1)];
 
-  // Below the figure, its right edge at the figure's, kept on screen; above it when there is no room below. Placed
-  // before it is shown, then the amount takes focus: a box still hidden cannot be focused.
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const r = anchor.getBoundingClientRect(), b = el.getBoundingClientRect();
-    // Above, it hangs from its bottom edge, so a shorter list after filtering stays against the figure.
-    const below = r.bottom + 6;
-    if (below + b.height > window.innerHeight && r.top - 6 - b.height > 0) el.style.bottom = `${window.innerHeight - r.top + 6}px`;
-    else el.style.top = `${below}px`;
-    el.style.left = `${Math.max(8, Math.min(r.right - b.width, window.innerWidth - b.width - 8))}px`;
-    el.style.visibility = 'visible';
-    amountRef.current?.focus();
-    amountRef.current?.select();
-  }, [anchor]);
-
-  // A click anywhere else closes the box; focus stays where that click put it.
-  useEffect(() => {
-    const down = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (box.current?.contains(t) || anchor.contains(t)) return;
-      mover.close(true);
-    };
-    document.addEventListener('mousedown', down);
-    return () => document.removeEventListener('mousedown', down);
-  }, [anchor, mover]);
-
   async function submit(choice: Choice | undefined) {
     if (sending.current) return;
     const cents = parseAmountEntry(amount, prefill);
@@ -176,16 +135,6 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
     if (refused !== null) { sending.current = false; setBusy(false); setError(refused); }
   }
 
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); mover.close(); return; }
-    if (e.key !== 'Tab') return;
-    const stops = Array.from(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
-    const first = stops[0], last = stops[stops.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-  }
-
   function onChooserKey(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => Math.min(i + 1, choices.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
@@ -194,10 +143,9 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
 
   const optionId = (choice: Choice) => `${id}-o-${choice.key}`;
   const side = cover ? 'From' : 'To';
-  return createPortal(
-    <div ref={box} className="move-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown}
-      onKeyDownCapture={(e) => { if (isRepeat(e) && (e.key === 'Enter' || e.target instanceof HTMLButtonElement)) { e.preventDefault(); e.stopPropagation(); } }}
-      style={{ visibility: 'hidden' }}>
+  return (
+    <AnchoredBox at={anchor} align="right" labelledBy={`${id}-t`} focusFirst={() => { amountRef.current?.focus(); amountRef.current?.select(); }}
+      ownButton={() => anchor} onEscape={() => mover.close()} onAway={() => mover.close(true)}>
       <h2 id={`${id}-t`}>{title}</h2>
       <p className="sub">{c.name}, {monthName(data.month)}</p>
       <label htmlFor={`${id}-a`}>Amount</label>
@@ -226,7 +174,6 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
         <button type="button" className="btn" disabled={busy} onClick={() => void submit(chosen)}>{title}</button>
         <button type="button" className="btn ghost" onClick={() => mover.close()}>Cancel</button>
       </div>
-    </div>,
-    document.body,
+    </AnchoredBox>
   );
 }

@@ -1,4 +1,3 @@
-using System.Data;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
@@ -296,9 +295,8 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     private async Task InSerialisableAsync(Account account, bool accountIsNew, Func<Task> stage, CancellationToken ct)
     {
         using var gate = await fileGates.EnterAsync(account.Id, ct);
-        try
+        await Serialisable.RunAsync(db, async () =>
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             if (!accountIsNew)
             {
                 var fresh = await db.Set<Account>().AsNoTracking().Where(a => a.Id == account.Id).Select(a => new { a.Group, a.IsClosed }).SingleOrDefaultAsync(ct)
@@ -310,18 +308,11 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             }
             await stage();
             await SaveAsync(ct);
-            await transaction.CommitAsync(ct);
-        }
-        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-        {
-            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-            throw ApiProblem.DatabaseBusy();
-        }
-        catch (Exception e) when (Budget.BudgetService.IsSerialisationClash(e))
+        }, answer: e =>
         {
             AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
-            throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
-        }
+            return ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+        }, ct: ct);
     }
 
     /// <summary>
@@ -514,7 +505,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
             throw e.Entries.Any(x => x.Entity is BankConnection or BankLink)
                 ? ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode)
-                : ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
+                : ApiProblem.Conflict(Serialisable.ClashText);
         }
         catch (DbUpdateException e) when (IsLinkClash(e))
         {

@@ -228,7 +228,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     {
         db.ChangeTracker.Clear();
         if (await db.Set<Account>().AsNoTracking().AnyAsync(a => a.Id == id && a.IsClosed == closed)) return;
-        throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
+        throw ApiProblem.Conflict(Serialisable.ClashText);
     }
 
     /// <summary>

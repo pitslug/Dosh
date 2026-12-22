@@ -1,7 +1,5 @@
-using System.Data;
 using System.Globalization;
 using Budgeting.Api.Accounts;
-using Budgeting.Api.Budget;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Engine;
@@ -170,32 +168,8 @@ public sealed class ValuationService(AppDbContext db, TimeProvider time)
     /// Runs the one-a-day check and the save in one serialisable transaction. A serialisation clash is tried once more, from
     /// a cleared change tracker; a second one is answered as the date being taken (docs/SPEC.md 4.29).
     /// </summary>
-    private async Task<T> OneADayAsync<T>(Func<DateOnly?> date, Func<Task<T>> work)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-                var result = await work();
-                await transaction.CommitAsync();
-                return result;
-            }
-            catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-            {
-                // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-                throw ApiProblem.DatabaseBusy();
-            }
-            catch (Exception e) when (BudgetService.IsSerialisationClash(e))
-            {
-                db.ChangeTracker.Clear();
-                if (attempt == 2)
-                    throw date() is DateOnly taken
-                        ? ApiProblem.Conflict(DateTakenText(taken), DateTakenCode)
-                        : ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
-            }
-        }
-    }
+    private Task<T> OneADayAsync<T>(Func<DateOnly?> date, Func<Task<T>> work) => Serialisable.RunAsync(db, work, retryOnce: true,
+        answer: _ => date() is DateOnly taken ? ApiProblem.Conflict(DateTakenText(taken), DateTakenCode) : ApiProblem.Conflict(Serialisable.ClashText));
 
     private async Task RequireDateFreeAsync(Guid accountId, DateOnly date, Guid? self)
     {
