@@ -97,7 +97,8 @@ const MARKERS = [
   'not Australian dollars.', 'The columns could not be worked out from this file.', 'Choose which column is the Amount, or which are Out and In.',
   'Each column can be chosen for one thing only.', 'This account changed since the preview.', 'Reopen it before importing a file.',
   'A bank file goes into a cash account', 'Preview the file first: planHash is required.', 'A file can be read with 2 to 50 columns.'];
-const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+// The website's build by default; the phone version's export when a folder is named (docs/SPEC.md 4.44).
+const dist = process.argv[2] ?? new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {
   return readdirSync(dir).flatMap((name) => {
