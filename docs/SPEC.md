@@ -3044,6 +3044,75 @@ An administrator making a budget may start it from another, keeping that budget'
 - Isolation: after the copy no row of the new budget names an id of the source, and the source's rows and figures are unchanged (read without the filter).
 - A source with many categories, needs and payees is copied with a fixed number of queries (counted, two sizes differing in every kind of row).
 
+### 4.44 The phone version on the web (owner, 22 December 2026: asked for, for 1.5.0; a phone at the bare address moves to it)
+
+The Android app (4.41), also served by the server itself at `/phone/`, so that an iPhone, or an Android phone whose owner does not want to install an APK, opens the server's address in its browser and adds it to the home screen. No app store, no Apple account, no download: it comes with the server and is always the server's own version. The Android app stays as it is and remains the choice for anyone who wants it.
+
+A spike on 22 December 2026 (thrown away) exported the app with Expo for the web and served it from Dosh's own server, under its security headers unchanged: it signed in, kept its session across a reload, opened a category, added a transaction, and listed accounts and transactions, after two one-line changes. What it found is below.
+
+**What it is.** The same code in `src/phone`, built a second time by `npx expo export --platform web` with `experiments.baseUrl` `/phone` and single-page output (one HTML page and hashed scripts). React Native for Web draws it. `app.json`'s `platforms` gains `web`. Every rule of 4.41 holds unless this section says otherwise. No service worker and nothing offline (brief A2 is unchanged): a home-screen icon needs only the manifest below. The Windows app answers only on its own computer (4.34), so no phone can reach it: it carries no phone version, and `/phone/` there is a 404.
+
+#### Where the web version differs
+
+- **No address page.** The server is the page's own origin (`window.location.origin`); the web version never asks for or stores an address. The "only HTTPS" rule of 4.41 is the app's, for an address it is given: the web version is as safe as the website on the same address, and single sign-on still refuses plain HTTP (`oidc_needs_https`).
+- **Password sign-in** is `POST /auth/login`, as on the website. The cookie is the browser's, exactly the website's session (4.1d); nothing new.
+- **Single sign-on** is the website's own round trip, not the app's handover: the button goes to `GET /api/auth/oidc/start?returnUrl=/phone/` (a full-page move, never a form, as the website does), and a successful round trip lands there (`OidcFlow`'s `RedirectUri` is the `ReturnUrl.MakeSafe` value). The `App` mode, the confirm page and the code swap are not used. A refusal returns to `/phone/?error=<code>`: `OidcSetup.FailureTarget` sends a `SignIn` refusal there instead of to `/login` when the `MakeSafe` value is exactly `/phone` or starts with `/phone/` (never `/phonebook`; one predicate, `PhoneVersion.Owns(path)`, used by every place that asks). The start, which answers a JSON problem when single sign-on is off (`OidcNotSetUp`), redirects such a request to `/phone/?error=oidc_settings_changed` instead, because the phone page reached it by a full-page move and would show raw JSON. The web version shows the same words for the same codes as `/login` (`signInErrorText`, moved into a file the phone may import, and joining 4.41's list), then removes `error` from the address (`replaceState`).
+- **Signing out** calls `POST /auth/logout` and shows the sign-in page. The cookie is HttpOnly: only the server's answer clears it. So the mark that 4.41 keeps against Android writing a cleared cookie late, and clearing cookies itself (`Networking.clearCookies`, which never answers on the web), are not used, and "signing out holds whenever the app is closed" cannot be promised on the web: with no answer the page reads `GET /auth/me`, shows the sign-in page only on 401, and otherwise says "Your server didn't answer. You may still be signed in." with Try again. The AGENTS rule on signing out names this exception in the same change.
+- **What is kept in the browser:** the id of the last budget chosen, under its own key (`phone-last-budget`), and the full-site choice (below). Nothing else: no figure, name or transaction, as 4.41's "Nothing about the budget is written to the phone". `expo-secure-store` has no web version; the stored values go through one module (`src/phone/src/store.ts`) that uses it on Android and the browser's storage on the web.
+- **Nothing about updating the app.** No Update, no APK check, no download, no "App {version}" in the menu, and none of the app-and-server version checks (`oldestApp`, `SERVER_NEEDED`), because the web version is always the server's own build. The menu shows "Version 1.5.0" (the server's) with Check for updates, which keeps its meaning (the server's check, 4.36), and "{app} 1.5.1 is out. Update your server." when the server has one waiting.
+- **Back.** On Android the back gesture in a home-screen app moves back in the page's history, and with none left closes it. So every place 4.41 handles Android's back (a sheet, the transactions screen, the Accounts tab back to Budget) is a layer on one stack kept by one helper (`src/phone/src/back.ts`): opening a layer pushes a history entry; going back (`popstate`) closes the top layer only; closing a layer any other way (its X, a save) calls `history.back()` and the helper ignores the `popstate` that it caused, so the layer beneath stays. On load the helper `replaceState`s the page's own entry, so entries left by a reload belong to nothing and going back over them closes nothing. `BackHandler` stays on Android.
+- **The keyboard.** React Native for Web has no `Keyboard.metrics` (the spike's crash) and reports no keyboard height. On the web a sheet lifts itself by what `window.visualViewport` says the keyboard covers, so a box typed in on an iPhone is not hidden. Amounts use the app's own keypad, as on Android.
+- **Fonts.** The Android build embeds them; the web build loads the same files with `expo-font` before the first screen is drawn, as part of the bundle (served from `/phone/`, never another site).
+- **The edges of the screen.** The page sets `viewport-fit=cover`, and `react-native-safe-area-context` reads the browser's safe-area insets, so the notch and the home bar cover nothing.
+- **The page itself** is Expo's HTML template, kept as `src/phone/public/index.html`: the manifest link, `viewport-fit=cover`, `theme-color`, `apple-mobile-web-app-capable` and the `apple-touch-icon`. It names no app (ground rule 6): its `<title>` is empty, and the page sets `document.title` and `apple-mobile-web-app-title` from `/auth/config`'s `appName` before it draws anything else. It holds no inline `<script>` (the server's policy allows none; a build check reads the exported page).
+- **Leaving for the website.** "Transfers are changed on the website" and the like stay as they are. The menu, and the sign-in page beneath its form, gain **Full site**, which sets the full-site choice (below) and opens `/` in the same window.
+
+Every check in the code is `Platform.OS === 'web'`; Android's behaviour does not change, and its tests stay as they are.
+
+#### What the server serves
+
+- `wwwroot/phone/` holds the export. The phone feature's `MapPublicEndpoints` maps `/phone/{*path:nonfile}` and `/phone` to `phone/index.html` with `MapFallbackToFile(pattern, file)`, the overload that takes no options of its own, so `WebClientFeature`'s apply to it as to the website's (no edit to `Program.cs`). A missing file under `/phone/` is a 404, never the website. `PublicRoutesTests`: the manifest joins `Allowed` and the phone fallback joins `Fallbacks`; `ClientRoots` mirrors only the website's own roots and is unchanged, and a test holds that `App.tsx` has no `/phone` route. The request log names these by their route patterns (6.1).
+- Caching is `WebClientFeature`'s, changed: `Apply` keeps a year (`immutable`) for `/assets/` and also for `/phone/_expo/` and `/phone/assets/`, where Expo names every file by its content; everything else under `/phone/` is `no-cache`. AGENTS' rule against unhashed files under `src/web/public/assets` gains its twin: nothing unhashed under `src/phone/public/assets` or `src/phone/public/_expo`. `WebClientCachingTests` covers each.
+- The security headers are `SecurityHeadersFeature`'s, unchanged: inline styles are allowed, scripts only from the server. Nothing is loaded from another origin.
+- **The manifest** is `GET /phone/manifest.webmanifest`, mapped through `MapPublicEndpoints` (anonymous, GET and HEAD, its own 404 rules as 4.17's), `application/manifest+json`, `no-cache`: `name` and `short_name` are the server's app name (`APP_NAME`, so ground rule 6 holds), `start_url` and `scope` `/phone/`, `display` `standalone`, the app's colours, and icons of 192 and 512 pixels. iOS reads its own tags (above). The icons are made once from the Android icon's art and kept in `src/phone/public/`, which Expo copies into the export.
+
+#### Getting phones there (owner, 22 December 2026: move, not a line)
+
+The website at phone width is not optimised (owner, 5 December 2026), so a phone is sent to `/phone/`, but only on its first arrival at the bare address, so nothing the phone version links to bounces back:
+
+- The check runs once, as the website's page loads, above `AppShell` and before the router: when the address loaded is exactly `/`, `/auth/config` has answered with `needsSetup` false, the screen matches `(max-width: 760px) and (pointer: coarse)` (a phone's touch screen; a narrow or zoomed desktop window is not moved), and this browser has not chosen the full site, it replaces the address with `/phone/` (so Back does not return to it). Signed in or not makes no difference: the phone version has its own sign-in.
+- Nothing else moves: not a fresh server waiting for its first account (setup is on the website), not `/login?error=`, `/join`, a budget's page, an unknown address the router later sends to `/`, nor anything after the first load.
+- The full-site choice is one key (`phone-site`, the value `full`), read and written only through one shared file (`src/web/src/phoneSite.ts`, joining 4.41's list, taking the storage as an option), set by the phone version's Full site and cleared by **Phone version** in the website's budget menu, shown only where the move could happen (the phone media query above).
+
+A line on the website at phone width ("Open the phone version") with no move was the alternative; the owner chose the move, because a phone that adds the bare address to its home screen should get the phone version.
+
+#### Building and shipping
+
+- `src/phone` gains the web packages Expo names (`react-dom`, `react-native-web`, `@expo/metro-runtime`) and a script, `npm run export:web`.
+- The Docker image gets a stage that runs `npm ci` in `src/phone` with `src/web/src` beside it (Metro reads the shared files there), exports, and copies the output into `src/Api/wwwroot/phone/`. The image grows by the size of the export (about 1 MB of script before compression, plus the fonts and icons). The Windows pack is unchanged.
+- The phone job in CI also runs the export and checks it: no website fixtures in the bundle (as 4.41's APK), no inline `<script>` in `index.html`, and no unhashed file under `_expo/` or `assets/`.
+- The release notes and the README say how: open your Dosh address in the phone's browser, then Add to Home Screen (Safari's Share menu on an iPhone, the menu in Chrome on Android).
+- `docs/PRIVACY.md`: the web version keeps no more than the website does, so no change is proposed. The owner confirms.
+- 4.41's "Left for later" loses "iPhone".
+
+#### Tests required
+
+- *Server:* `/phone`, `/phone/` and a deep path answer the phone page; a missing file under `/phone/_expo/` is 404; caching of hashed and unhashed files under `/phone/`; the manifest's fields, its name following `APP_NAME`, HEAD, and its 404s; a single sign-on refusal with `returnUrl=/phone/` returns to `/phone/?error=`, one with `/phonebook` and one with none still to `/login?error=`; the start with single sign-on off and `returnUrl=/phone/` redirects; `PublicRoutesTests` as above.
+- *Phone, web:* a second Jest project on the web preset runs the web branches: no address page, the origin as the server, sign-out with an answer, with none and a 401 after, with none and still signed in; the error words from `?error=` (then removed from the address); no Update or app version in the menu; Full site from the menu and from the sign-in page; the store module (only the budget id kept); Back over a sheet on the transactions screen, the sheet closed by its X leaving the screen open, and a reload; the keyboard lift; the page title from `appName`. Android's tests run as before.
+- *Website:* `/` on a phone moves to `/phone/`, signed in and signed out; not with the full-site choice; not on a narrow desktop window (no coarse pointer); not while `needsSetup`; not from an unknown address sent to `/`; Phone version clears the choice.
+- *Build:* the image contains `wwwroot/phone/index.html`; the export checks above.
+- *By hand:* Chrome on the owner's Android phone and Safari on an iPhone: add to home screen, open from the icon full-screen, sign in with a password and with the owner's provider, stay signed in after the phone restarts, add and approve a transaction, a sheet with the keyboard up, the notch and home bar, Back on Android.
+
+#### Order of building
+
+1. **Prove the risky part.** Single sign-on from a home-screen app on an iPhone: the round trip leaves the app for the provider, and iOS has kept a home-screen app's cookies apart from Safari's. Built first (the return to `/phone/` and the button), tried on a real iPhone over HTTPS before anything else. If it cannot return signed in, stop and bring the choice back to the owner (password only on the web, or a handover like the app's).
+2. The phone code's web branches, with the web Jest project.
+3. The server: route, fallback, caching, manifest.
+4. The build: Docker, CI, release notes and README.
+5. The website's move to `/phone/`.
+
+When built, `AGENTS.md` gains: a client the server serves under its own root (`/phone/`) is a server route, listed in `PublicRoutesTests.Allowed` and `Fallbacks`, never `ClientRoots`; a width query chooses layout, never where a page goes, except the one move from `/` to `/phone/` (`phoneSite.ts`); the signing-out exception above; the caching twin.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
