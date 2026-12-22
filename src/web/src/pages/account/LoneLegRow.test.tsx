@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import type { FixtureOptions } from '../../api/fixtures';
 import { recording } from '../../testApi';
 
@@ -16,7 +16,7 @@ const { openApp } = await import('../../testApp');
 
 interface Write { method: string; args: unknown[] }
 let writes: Write[] = [];
-const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction', 'bulkTransactions']);
 
 let unrecorded: Api;
 function serve(loneLegs: NonNullable<FixtureOptions['loneLegs']>) {

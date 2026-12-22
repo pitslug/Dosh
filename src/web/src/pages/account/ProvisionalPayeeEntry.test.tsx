@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import { recording } from '../../testApi';
 
 // A row the bank feed brought in names a provisional payee (SPEC 4.12), which neither payee list offers. The edit row still
@@ -14,7 +14,7 @@ const { openApp } = await import('../../testApp');
 
 interface Write { method: string; args: unknown[] }
 let writes: Write[] = [];
-const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction', 'bulkTransactions']);
 
 function open(account = 'everyday') {
   openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import { MISSING_CATEGORY } from '../../register/entry';
 import { recording } from '../../testApi';
 
@@ -14,7 +14,7 @@ const { openApp } = await import('../../testApp');
 
 interface Write { method: string; args: unknown[] }
 let writes: Write[] = [];
-const WRITES = new Set(['createTransaction', 'updateTransaction']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction']);
 
 function open(account: string) {
   openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);

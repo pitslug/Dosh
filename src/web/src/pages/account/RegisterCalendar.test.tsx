@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import { numericDate, toIso } from '../../dates';
 import { today } from '../../clock';
 import { recording } from '../../testApi';
@@ -16,7 +16,7 @@ const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures
 const { openApp } = await import('../../testApp');
 
 let writes: { method: string; args: unknown[] }[] = [];
-const WRITES = new Set(['createTransaction', 'updateTransaction']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction']);
 
 function open() {
   openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);

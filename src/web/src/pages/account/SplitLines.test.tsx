@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import { replacing } from '../../testApi';
 
 // The whole app against the invented server, fresh for each test. Writes are recorded with the budget they went to.
@@ -15,7 +15,7 @@ interface Write { budgetId: string; method: string; args: unknown[] }
 let writes: Write[] = [];
 /** The next write is refused with this, as the server would refuse it, after being recorded. */
 let refuseNext: Error | null = null;
-const WRITES = new Set(['createTransaction', 'updateTransaction', 'deleteTransaction']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction', 'deleteTransaction']);
 
 const recording = (api: Api) => replacing(api, (method, real, budgetId) => WRITES.has(method)
   ? (...args) => {

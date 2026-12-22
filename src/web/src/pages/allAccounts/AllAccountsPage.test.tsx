@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useLocation } from 'react-router-dom';
 import type { QueryClient } from '@tanstack/react-query';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import type { AllAccountsList, AllAccountsQuery } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 import { replacing } from '../../testApi';
@@ -20,7 +20,7 @@ const { focusHome } = await import('../../shell/focusHome');
 
 interface Call { method: string; args: unknown[] }
 let calls: Call[] = [];
-const RECORDED = new Set(['listAllTransactions', 'createTransaction', 'updateTransaction', 'bulkTransactions', 'previewBulkMoves']);
+const RECORDED = new Set<keyof BudgetApi>(['listAllTransactions', 'createTransaction', 'updateTransaction', 'bulkTransactions', 'previewBulkMoves']);
 /** While set, every write waits for it before it reaches the server: the write is sent, but not yet made. */
 let writeHold: Promise<void> | null = null;
 let answer: (q: AllAccountsQuery, real: (q: AllAccountsQuery) => Promise<AllAccountsList>) => Promise<AllAccountsList> = (q, real) => real(q);

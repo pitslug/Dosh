@@ -28,13 +28,13 @@ export async function servedApi(importOriginal: <T>() => Promise<T>, server: { a
  * `api` with some of its budget calls replaced. `replace` is asked each time the page reads a call, with its name and the
  * real call, and gives what the page gets instead, or undefined to leave the call alone.
  */
-export function replacing(api: Api, replace: (method: string, real: Call, budgetId: string) => Call | undefined): Api {
+export function replacing(api: Api, replace: (method: keyof BudgetApi, real: Call, budgetId: string) => Call | undefined): Api {
   return new Proxy(api, {
     get(target, key: string) {
       if (key !== 'forBudget') return (target as unknown as Calls)[key];
       return (budgetId: string): BudgetApi => new Proxy(target.forBudget(budgetId), {
-        get(t, method: string) {
-          const fn = (t as unknown as Calls)[method];
+        get(t, method: keyof BudgetApi) {
+          const fn: unknown = t[method];
           if (typeof fn !== 'function') return fn;
           return replace(method, (...args) => (fn as Call).apply(t, args), budgetId) ?? fn;
         },
@@ -44,7 +44,7 @@ export function replacing(api: Api, replace: (method: string, real: Call, budget
 }
 
 /** `api` with the budget calls named in `methods` told to `record` before each reaches the server. */
-export function recording(api: Api, methods: ReadonlySet<string>, record: (call: { method: string; args: unknown[] }) => void): Api {
+export function recording(api: Api, methods: ReadonlySet<keyof BudgetApi>, record: (call: { method: keyof BudgetApi; args: unknown[] }) => void): Api {
   return replacing(api, (method, real) => methods.has(method)
     ? (...args) => { record({ method, args }); return real(...args); }
     : undefined);

@@ -10,6 +10,16 @@ const sources = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,t
 const ALLOWED = ['./api/index.ts', './dev/preview.tsx', './dev/FixturePreview.tsx'];
 const IMPORTS_FIXTURES = /(?:from\s+|import\s*\(\s*|import\s+)['"](?:[^'"]*\/)?fixtures(?:\/[^'"]*)?['"]/;
 
+/** The web tests' own set-up (`testApi.ts`, `testApp.tsx`, `testSetup.ts`), which brings the testing library with it. */
+const IMPORTS_TEST_HELPERS = /(?:from\s+|import\s*\(\s*|import\s+)['"](?:[^'"]*\/)?(?:testApi|testApp|testSetup)['"]/;
+
+describe('imports of the test set-up', () => {
+  it('come from tests alone, so none of it is ever sent to a browser', () => {
+    expect(Object.entries(sources).filter(([, text]) => IMPORTS_TEST_HELPERS.test(text)).map(([path]) => path)).toEqual([]);
+    expect(IMPORTS_TEST_HELPERS.test("import { openApp } from '../../testApp';")).toBe(true);
+  });
+});
+
 describe('imports of the fixtures', () => {
   it('come only from src/api/index.ts and the dev preview', () => {
     const files = Object.entries(sources);

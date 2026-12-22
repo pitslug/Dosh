@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import { recording, replacing } from '../../testApi';
 
 // The edit row's keyboard flow (owner, 1 December 2026; mockups/register.html): Enter or Tab moves to the next box, Enter
@@ -17,7 +17,7 @@ interface Write { method: string; args: unknown[] }
 let writes: Write[] = [];
 /** What payee searches have been answered, in this test: a payee's suggestions arrive with the search. */
 let searched: string[] = [];
-const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions', 'deleteTransaction']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction', 'bulkTransactions', 'deleteTransaction']);
 const recordingWithSearches = (api: Api) => replacing(recording(api, WRITES, (w) => writes.push(w)), (method, real) => method === 'searchPayees'
   ? async (...args) => { const list = searched; const r = await real(...args); list.push(String(args[0])); return r; }
   : undefined);

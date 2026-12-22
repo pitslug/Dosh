@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import type { Register, RegisterQuery } from '../../api/types';
 import { ApiError } from '../../api/api';
 import { replacing } from '../../testApi';
@@ -18,7 +18,7 @@ const { App } = await import('../../App');
 let writes: { method: string; args: unknown[] }[] = [];
 let writeHold: Promise<void> | null = null;
 let register: (accountId: string, q: RegisterQuery, real: () => Promise<Register>) => Promise<Register> = (_a, _q, real) => real();
-const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction', 'bulkTransactions']);
 
 const recording = (api: Api) => replacing(api, (method, real) => {
   if (method === 'getRegister') return (id, q) => register(id as string, q as RegisterQuery, () => real(id, q) as Promise<Register>);
