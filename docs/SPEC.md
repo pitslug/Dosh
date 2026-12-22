@@ -3086,6 +3086,10 @@ The website at phone width is not optimised (owner, 5 December 2026), so a phone
 
 A line on the website at phone width ("Open the phone version") with no move was the alternative; the owner chose the move, because a phone that adds the bare address to its home screen should get the phone version.
 
+#### Showing a password (owner, 22 December 2026: on every version, in 1.5.0)
+
+Every box a person types a password into has an eye at its right edge, on the website, the Android app and the web version alike: sign-in, first set-up, joining from an invite, changing your password (each of its boxes), an administrator's new password for someone and temporary password for a new user, and the fresh sign-in proof. Pressing it shows the password as text; pressing again hides it. It is a real button (website: `type="button"`, named "Show password" or "Hide password", `aria-pressed`; app: `accessibilityRole` button with the same names and `accessibilityState` checked), the focus stays in the box when it is pressed with a pointer, and each box has its own. A box starts hidden whenever it is drawn afresh. Pasted secrets keep no eye: the YNAB token and the single sign-on client secret. On the website every such box is one component (`src/web/src/ui/PasswordInput.tsx`), and a source test fails on any other `type="password"` but those two secrets; in the app it is the text box's `secret` option. The mock-ups (`login.html`, `settings.html` and the phone sign-in) show it first.
+
 #### Building and shipping
 
 - `src/phone` gains the web packages Expo names (`react-dom`, `react-native-web`, `@expo/metro-runtime`) and a script, `npm run export:web`.

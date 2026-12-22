@@ -4,7 +4,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Open
 
-Nothing open.
+- **Fewer password prompts (owner, 22 December 2026).** The owner thinks the app asks for a password too often. Review which actions take `FreshSignIn.RequireAsync` and how long a fresh sign-in lasts, and propose fewer asks without weakening the invariant that a stolen session cookie alone cannot become lasting access. **owner**
 
 ## Settled (owner, 21 December 2026: agreed or accepted; listed only when the owner asks)
 
