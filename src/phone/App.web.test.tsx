@@ -186,12 +186,16 @@ describe('signing out on the web', () => {
     expect(await screen.findByLabelText('Username')).toBeTruthy();
     expect(server.signedIn).toBe(false);
   });
-  it('refused by the server while it still knows the person, never draws the budget again silently', async () => {
+  it('refused by the server while it still knows the person, says the server\'s words and never draws the budget again silently', async () => {
     await signedIn();
-    server.logout = async () => json({ status: 500, title: 'Something went wrong', detail: 'Something went wrong.' }, 500);
+    server.logout = async () => json({ status: 500, title: 'Something went wrong', detail: 'The server could not sign you out.' }, 500);
     fireEvent.click(screen.getByText('Sign out'));
-    expect(await screen.findByText("Your server didn't answer. You may still be signed in.")).toBeTruthy();
+    expect(await screen.findByText('The server could not sign you out. You may still be signed in.')).toBeTruthy();
+    expect(screen.queryByText(/didn't answer/)).toBeNull(); // it did answer
     expect(screen.queryByText('Signed in as Alex')).toBeNull();
+    server.logout = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
   });
   it('refused by the server, with nobody signed in after, shows the sign-in page', async () => {
     await signedIn();

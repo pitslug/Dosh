@@ -1,7 +1,7 @@
 import { Networking, Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { createHttpApi, type HttpOptions } from '../../web/src/api/http';
-import { ApiError, type Api } from '../../web/src/api/api';
+import { ApiError, errorText, type Api } from '../../web/src/api/api';
 import type { AuthConfig, Me } from '../../web/src/api/types';
 import { base64Url, startAddress, type Trip } from './handover';
 import { wasRefused } from './refused';
@@ -105,19 +105,21 @@ export async function signOut(api: Api): Promise<void> {
 /**
  * The web version's sign-out (docs/SPEC.md 4.44): only the server's answer clears the cookie, so there is no mark. Answers 'out'
  * once the sign-out has worked, or, when it did not (no answer, or a refusal), when the server says nobody is signed in;
- * otherwise 'unsure', so that a refused sign-out never quietly draws the budget again.
+ * otherwise 'unsure', so that a refused sign-out never quietly draws the budget again, with the server's words when it refused
+ * (empty when it did not answer).
  */
-export async function signOutOnWeb(api: Api): Promise<'out' | 'unsure'> {
+export async function signOutOnWeb(api: Api): Promise<{ at: 'out' } | { at: 'unsure'; refused: string }> {
+  let refused = '';
   try {
     await api.logout();
-    return 'out';
-  } catch {
-    // who is signed in decides
+    return { at: 'out' };
+  } catch (e) {
+    if (wasRefused(e)) refused = errorText(e);
   }
   try {
-    return (await whoIs(api)) === null ? 'out' : 'unsure';
+    return (await whoIs(api)) === null ? { at: 'out' } : { at: 'unsure', refused };
   } catch {
-    return 'unsure';
+    return { at: 'unsure', refused };
   }
 }
 

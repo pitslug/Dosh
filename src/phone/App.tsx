@@ -23,14 +23,15 @@ import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies,
 type Screen =
   | { at: 'starting' }
   | { at: 'unreachable'; server: string }
-  | { at: 'stillIn'; server: string }
+  | { at: 'stillIn'; server: string; refused: string }
   | { at: 'address' }
   | { at: 'signIn'; server: string; config: AuthConfig }
   | { at: 'waiting'; server: string; config: AuthConfig }
   | { at: 'in'; server: string; me: Me };
 
 const NOT_FINISHED = 'That sign-in did not finish. Start again.';
-const STILL_IN = "Your server didn't answer. You may still be signed in.";
+/** A sign-out that may not have worked: with no answer, or with the server's own words when it refused (docs/SPEC.md 4.44). */
+const stillIn = (refused: string) => (refused ? `${refused} You may still be signed in.` : "Your server didn't answer. You may still be signed in.");
 const web = Platform.OS === 'web';
 const SIGN_IN_FAILED = 'Single sign-on did not complete. Try again.';
 
@@ -181,7 +182,8 @@ export default function App() {
     const end = step(true);
     if (web) {
       // Only the server's answer clears the browser's cookie (docs/SPEC.md 4.44): with none, who is signed in decides.
-      const now = (await signOutOnWeb(api)) === 'out' ? await look(server) : { at: 'stillIn' as const, server };
+      const out = await signOutOnWeb(api);
+      const now: Screen = out.at === 'out' ? await look(server) : { at: 'stillIn', server, refused: out.refused };
       setVisit((n) => n + 1);
       end(now);
       return;
@@ -218,7 +220,7 @@ export default function App() {
             {!web && <Button dark ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />}
           </>}
           {screen.at === 'stillIn' && <>
-            <Title>{STILL_IN}</Title>
+            <Title>{stillIn(screen.refused)}</Title>
             <Button dark label="Try again" onPress={() => void leave(() => undefined)} />
           </>}
           {screen.at === 'address' && <>
