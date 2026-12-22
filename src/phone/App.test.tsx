@@ -247,6 +247,16 @@ describe('a password', () => {
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
     expect(server.calls.filter((c) => c === 'POST /auth/login')).toHaveLength(1);
   });
+  it('shown, is hidden again when the sign-in is sent, even when it is refused (docs/SPEC.md 4.44)', async () => {
+    server.login = () => json({ status: 401, detail: 'That username and password did not match an account.' }, 401);
+    await fill();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show password' }));
+    expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(false);
+    await press();
+    expect(await screen.findByText('That username and password did not match an account.')).toBeTruthy();
+    expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(true);
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeTruthy();
+  });
   it('refused shows the server\'s words, and is emptied from the box', async () => {
     server.login = () => json({ status: 401, detail: 'That username and password did not match an account.' }, 401);
     await fill(); await press();

@@ -41,6 +41,8 @@ export default function App() {
   const [address, setAddress] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  // Raised by each sign-in sent: the password box is drawn afresh, so its eye goes back to hidden (docs/SPEC.md 4.44).
+  const [sent, setSent] = useState(0);
   // Raised by a sign-out or an ended session: should the server still know the person, what they see starts afresh all the same.
   const [visit, setVisit] = useState(0);
   const server = 'server' in screen ? screen.server : '';
@@ -147,6 +149,7 @@ export default function App() {
     if (working.current) return;
     const typed = password;
     setPassword('');
+    setSent((n) => n + 1);
     const end = step(true);
     try {
       const me = await signInWith(api, username.trim(), typed);
@@ -229,7 +232,7 @@ export default function App() {
             {!web && <Pressable accessibilityRole="button" onPress={() => step(false, { at: 'address' })}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>}
             {screen.config.passwordEnabled && <>
               <Box label="Username" value={username} onChangeText={setUsername} autoComplete="username" />
-              <Box label="Password" value={password} onChangeText={setPassword} secret autoComplete="current-password" onSubmitEditing={() => void signIn()} />
+              <Box key={sent} label="Password" value={password} onChangeText={setPassword} secret autoComplete="current-password" onSubmitEditing={() => void signIn()} />
             </>}
             {web && !screen.config.passwordEnabled && <Text style={styles.note}>{`This server signs in with ${screen.config.oidcLabel}. Use the full site.`}</Text>}
             {said}

@@ -92,7 +92,8 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   const news = !!update;
   // The app follows its server, so an update the server itself has waiting is the one to say (docs/SPEC.md 4.41).
   const waits = version.data && !update ? version.data.latest : null;
-  const waitsWords = web ? `${pageName() || 'Dosh'} ${waits} is out. Update your server.` : `Dosh ${waits} is out. Update your server first.`;
+  // The web version names no app of its own (ground rule 6): the server's name, or none while it is not known.
+  const waitsWords = web ? `${pageName() ? `${pageName()} ${waits}` : `Version ${waits}`} is out. Update your server.` : `Dosh ${waits} is out. Update your server first.`;
   const versionWords = checking.busy ? checking.said : waits ? waitsWords : checking.said;
   const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn, keep, news } : null), [api, budget, free, going, hold, inTurn, keep, me, month, news, say, saving]);
   if (apart !== 'ok') {

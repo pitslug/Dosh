@@ -5,8 +5,9 @@ import { BackHandler, Platform } from 'react-native';
  * Going back (docs/SPEC.md 4.41, 4.44). On Android: Android's Back, through `BackHandler`, the newest listener first, as before.
  * On the web the back gesture of a home-screen app moves back in the page's history, and with none left closes it, so every
  * place that takes Back is a layer on one stack: opening a layer pushes a history entry, going back (`popstate`) closes the top
- * layer only, and a layer closed any other way (its X, a save) goes back itself, ignoring the `popstate` that causes. On load
- * the page's own entry is replaced, so entries a reload left belong to nothing and going back over them closes nothing.
+ * layer only, and a layer closed any other way (its X, a save) goes back itself, ignoring the `popstate` that causes. Only how
+ * many layers are open counts, never an entry's state: entries a reload left belong to nothing, and going back over them, with
+ * no layer open, closes nothing.
  */
 interface Layer { back: () => void }
 const stack: Layer[] = [];
@@ -25,7 +26,6 @@ function onPop() {
 export function startBack(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
-  window.history.replaceState({ layer: 0 }, '');
   window.addEventListener('popstate', onPop);
 }
 

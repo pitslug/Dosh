@@ -18,9 +18,13 @@ function useAndroidKeyboard(): number {
   return height;
 }
 
-/** How much of the page the keyboard covers: the browser reports no keyboard, only what is left visible (docs/SPEC.md 4.44). */
-export function keyboardOver(view: Pick<VisualViewport, 'height' | 'offsetTop'> | null | undefined, page: number): number {
-  return view ? Math.max(0, Math.round(page - view.height - view.offsetTop)) : 0;
+/**
+ * How much of the page the keyboard covers: the browser reports no keyboard, only what is left visible (docs/SPEC.md 4.44). A
+ * page zoomed in with two fingers also leaves less visible, with no keyboard at all, so while it is zoomed nothing is lifted.
+ */
+export function keyboardOver(view: Pick<VisualViewport, 'height' | 'offsetTop'> & { scale?: number } | null | undefined, page: number): number {
+  if (!view || Math.abs((view.scale ?? 1) - 1) > 0.01) return 0;
+  return Math.max(0, Math.round(page - view.height - view.offsetTop));
 }
 function useWebKeyboard(): number {
   const [height, setHeight] = useState(() => keyboardOver(window.visualViewport, window.innerHeight));

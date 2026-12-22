@@ -119,6 +119,7 @@ describe('Back on the web', () => {
   it('closes nothing going back over the entries a reload left', async () => {
     window.history.pushState({ left: 1 }, '');
     window.history.pushState({ left: 2 }, ''); // what the page held before it was loaded again
+    const replaced = jest.spyOn(window.history, 'replaceState');
     await open();
     fireEvent.click(screen.getByRole('tab', { name: /^Accounts/ }));
     await screen.findByText('All transactions');
@@ -128,6 +129,7 @@ describe('Back on the web', () => {
     await back();
     expect(screen.getByText('Groceries')).toBeTruthy();
     expect(screen.queryByText('All transactions')).toBeNull();
+    expect(replaced).not.toHaveBeenCalled(); // nothing reads an entry's state: only how many layers are open counts
   });
 });
 

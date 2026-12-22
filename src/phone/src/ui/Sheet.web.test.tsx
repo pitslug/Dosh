@@ -25,6 +25,10 @@ describe('a sheet with the keyboard up on the web', () => {
     act(() => { view.height = 800; heard.resize!(); });
     expect(sheet.style.paddingBottom).toBe('12px');
   });
+  it('takes a page zoomed in with two fingers for no keyboard', () => {
+    expect(keyboardOver({ height: 400, offsetTop: 0, scale: 2 }, 800)).toBe(0);
+    expect(keyboardOver({ height: 500, offsetTop: 0, scale: 1 }, 800)).toBe(300);
+  });
   it('follows the page scrolled under the keyboard', () => {
     expect(keyboardOver({ height: 500, offsetTop: 100 }, 800)).toBe(200);
     expect(keyboardOver({ height: 900, offsetTop: 0 }, 800)).toBe(0);

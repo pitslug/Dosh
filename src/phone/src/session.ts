@@ -5,6 +5,7 @@ import { ApiError, type Api } from '../../web/src/api/api';
 import type { AuthConfig, Me } from '../../web/src/api/types';
 import { base64Url, startAddress, type Trip } from './handover';
 import { wasRefused } from './refused';
+import { namePage } from './pageName';
 import { read, remove, write } from './store';
 
 /**
@@ -51,6 +52,8 @@ export async function configOf(api: Api): Promise<AuthConfig> {
   const answer: unknown = await api.getAuthConfig();
   const c = record(answer);
   if (!c || typeof c.passwordEnabled !== 'boolean' || typeof c.oidcEnabled !== 'boolean' || typeof c.oidcLabel !== 'string') throw new Error('not a server of ours');
+  // The web version names its page from every read that brings the server's name, a late one included (docs/SPEC.md 4.44).
+  if (web && typeof c.appName === 'string') namePage(c.appName);
   return answer as AuthConfig;
 }
 
@@ -100,15 +103,16 @@ export async function signOut(api: Api): Promise<void> {
 }
 
 /**
- * The web version's sign-out (docs/SPEC.md 4.44): the server's answer is what clears the cookie, so there is no mark. Answers
- * 'out' once the server has answered, or with no answer when the server says nobody is signed in; otherwise 'unsure'.
+ * The web version's sign-out (docs/SPEC.md 4.44): only the server's answer clears the cookie, so there is no mark. Answers 'out'
+ * once the sign-out has worked, or, when it did not (no answer, or a refusal), when the server says nobody is signed in;
+ * otherwise 'unsure', so that a refused sign-out never quietly draws the budget again.
  */
 export async function signOutOnWeb(api: Api): Promise<'out' | 'unsure'> {
   try {
     await api.logout();
     return 'out';
-  } catch (e) {
-    if (wasRefused(e)) return 'out';
+  } catch {
+    // who is signed in decides
   }
   try {
     return (await whoIs(api)) === null ? 'out' : 'unsure';

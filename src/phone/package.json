@@ -42,7 +42,7 @@
     "android": "expo run:android",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "test": "jest",
-    "export:web": "npx expo export --platform web --output-dir dist-web"
+    "export:web": "node scripts/export-web.js"
   },
   "private": true,
   "jest": {
