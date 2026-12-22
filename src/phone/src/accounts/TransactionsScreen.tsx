@@ -1,8 +1,9 @@
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { BackHandler, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AllAccountsRow } from '../../../web/src/api/types';
 import { formatMoney } from '../../../web/src/money';
+import { useBack } from '../back';
 import { categoryOf, sideName, type Side } from '../budget/sides';
 import { PickSheet } from '../budget/sheets';
 import { STILL_SAVING, useAccounts, useMonth, usePayees, useRows, useSigned, type Done } from '../data';
@@ -31,10 +32,7 @@ export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: str
   const add = (ids: string[], ask: () => Promise<Done>) => inTurn(budget.id, ids, ask);
   const close = () => setOpen(null);
 
-  useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { onBack(); return true; });
-    return () => back.remove();
-  }, [onBack]);
+  useBack(onBack);
 
   const items = useMemo(() => itemsOf(waiting.data?.transactions ?? [], rows.data?.transactions ?? [], waiting.isError), [rows.data, waiting.data, waiting.isError]);
   const grow = () => {

@@ -5,6 +5,7 @@
   "dependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.2",
     "@expo-google-fonts/instrument-sans": "^0.4.2",
+    "@expo/metro-runtime": "~58.0.19",
     "@tanstack/react-query": "^5.108.9",
     "expo": "~58.1.4",
     "expo-crypto": "~58.0.9",
@@ -16,15 +17,20 @@
     "expo-status-bar": "~58.0.6",
     "expo-web-browser": "~58.1.0",
     "react": "19.3.0",
+    "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-safe-area-context": "~5.11.1",
-    "react-native-svg": "15.16.0"
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.4"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@testing-library/react-native": "^14.1.1",
     "@types/jest": "^29.5.14",
     "@types/node": "^24.19.5",
     "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
     "jest": "^29.7.0",
     "jest-expo": "~58.0.0",
     "test-renderer": "^1.3.3",
@@ -35,21 +41,52 @@
     "prebuild": "expo prebuild --platform android --clean",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
-    "test": "jest"
+    "test": "jest",
+    "export:web": "npx expo export --platform web --output-dir dist-web"
   },
   "private": true,
   "jest": {
-    "preset": "jest-expo",
-    "testPathIgnorePatterns": [
-      "/node_modules/",
-      "/android/"
-    ],
-    "modulePaths": [
-      "<rootDir>/node_modules"
-    ],
-    "setupFilesAfterEnv": [
-      "<rootDir>/jest.setup.js"
-    ],
-    "testTimeout": 30000
+    "testTimeout": 30000,
+    "projects": [
+      {
+        "displayName": "android",
+        "preset": "jest-expo",
+        "testPathIgnorePatterns": [
+          "/node_modules/",
+          "/android/",
+          "/dist-web/",
+          "\\.web\\.test\\.tsx?$"
+        ],
+        "modulePaths": [
+          "<rootDir>/node_modules"
+        ],
+        "setupFilesAfterEnv": [
+          "<rootDir>/jest.setup.js"
+        ]
+      },
+      {
+        "displayName": "web",
+        "preset": "jest-expo/web",
+        "moduleNameMapper": {
+          "^react-native$": "react-native-web",
+          "^@react-native/assets-registry/registry$": "react-native-web/dist/cjs/modules/AssetRegistry"
+        },
+        "testEnvironment": "<rootDir>/jest.web.env.js",
+        "testMatch": [
+          "**/*.web.test.ts?(x)"
+        ],
+        "testPathIgnorePatterns": [
+          "/node_modules/",
+          "/android/",
+          "/dist-web/"
+        ],
+        "modulePaths": [
+          "<rootDir>/node_modules"
+        ],
+        "setupFilesAfterEnv": [
+          "<rootDir>/jest.web.setup.js"
+        ]
+      }
+    ]
   }
 }

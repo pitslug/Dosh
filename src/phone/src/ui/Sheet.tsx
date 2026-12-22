@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, BackHandler, Easing, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useBack } from '../back';
 import { Icon, T } from './parts';
 import { C } from './theme';
 
@@ -8,7 +9,7 @@ import { C } from './theme';
 export const SheetsContext = createContext<(open: 1 | -1) => void>(() => undefined);
 
 /** How much of the screen the phone's own keyboard covers, above the bar at the foot. */
-export function useKeyboard(): number {
+function useAndroidKeyboard(): number {
   const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0); // it may be up already
   useEffect(() => {
     const on = [Keyboard.addListener('keyboardDidShow', (e) => setHeight(e.endCoordinates.height)), Keyboard.addListener('keyboardDidHide', () => setHeight(0))];
@@ -17,8 +18,29 @@ export function useKeyboard(): number {
   return height;
 }
 
+/** How much of the page the keyboard covers: the browser reports no keyboard, only what is left visible (docs/SPEC.md 4.44). */
+export function keyboardOver(view: Pick<VisualViewport, 'height' | 'offsetTop'> | null | undefined, page: number): number {
+  return view ? Math.max(0, Math.round(page - view.height - view.offsetTop)) : 0;
+}
+function useWebKeyboard(): number {
+  const [height, setHeight] = useState(() => keyboardOver(window.visualViewport, window.innerHeight));
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    const on = () => setHeight(keyboardOver(view, window.innerHeight));
+    on();
+    view.addEventListener('resize', on);
+    view.addEventListener('scroll', on);
+    return () => { view.removeEventListener('resize', on); view.removeEventListener('scroll', on); };
+  }, []);
+  return height;
+}
+
+/** Android has `Keyboard.metrics`; the web has none (it threw there), and lifts by the visual viewport. */
+export const useKeyboard: () => number = Platform.OS === 'web' ? useWebKeyboard : useAndroidKeyboard;
+
 /**
- * A page drawn over the one behind. Android's Back, the X and a press outside close it. `tall` keeps one height whatever it
+ * A page drawn over the one behind. Back (`useBack`), the X and a press outside close it. `tall` keeps one height whatever it
  * holds (every category's card, owner 20 December 2026); `full` covers the screen.
  */
 export function Sheet({ title, onClose, size = 'fit', children }: { title: string; onClose: () => void; size?: 'fit' | 'card' | 'tall' | 'full'; children: ReactNode }) {
@@ -26,12 +48,7 @@ export function Sheet({ title, onClose, size = 'fit', children }: { title: strin
   const edges = useSafeAreaInsets();
   const count = useContext(SheetsContext);
   useEffect(() => { count(1); return () => count(-1); }, [count]);
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { close.current(); return true; });
-    return () => back.remove();
-  }, []);
+  useBack(onClose);
   const keyboard = useKeyboard();
   const up = useRef(new Animated.Value(60)).current;
   useEffect(() => {

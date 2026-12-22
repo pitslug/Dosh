@@ -16,7 +16,7 @@ export const VERSION = ['version'];
  * asks, only the server's version is read again, and the words claim no more than that. `said` is empty until it is pressed, and again
  * when what it found speaks for itself.
  */
-export function useVersionCheck(api: Api): { said: string; busy: boolean; check: () => void; forget: () => void } {
+export function useVersionCheck(api: Api, offersApp = true): { said: string; busy: boolean; check: () => void; forget: () => void } {
   const qc = useQueryClient();
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
@@ -25,7 +25,8 @@ export function useVersionCheck(api: Api): { said: string; busy: boolean; check:
 
   const ask = useCallback(async (): Promise<string> => {
     const read = () => qc.fetchQuery({ queryKey: VERSION, queryFn: () => api.getVersion(), staleTime: 0 });
-    const offered = (v: VersionView) => older(APP_VERSION, v.version); // the Update box says it
+    // the Update box says it; the web version is the server's own build and is offered none (docs/SPEC.md 4.44)
+    const offered = (v: VersionView) => offersApp && older(APP_VERSION, v.version);
     const now: VersionView = await read();
     if (!now.canCheck) return now.latest || offered(now) ? '' : 'Nothing newer on your server';
     if (!here.current) return '';
@@ -40,7 +41,7 @@ export function useVersionCheck(api: Api): { said: string; busy: boolean; check:
       if (last) return L.checkFailed; // whose fault it was is not known
       await new Promise((done) => setTimeout(done, POLL_MS));
     }
-  }, [api, qc]);
+  }, [api, offersApp, qc]);
 
   const check = useCallback(() => {
     if (running.current) return;

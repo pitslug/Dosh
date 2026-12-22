@@ -19,6 +19,8 @@ const ICONS = {
   link: 'M10 14l4-4M9 8l2-2a4 4 0 0 1 6 6l-2 2M15 16l-2 2a4 4 0 0 1-6-6l2-2',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
   swap: 'M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4', list: 'M4 6h16M4 12h16M4 18h10', plus: 'M12 5v14M5 12h14',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z',
+  eyeOff: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM4 4l16 16',
 } as const;
 export function Icon({ name, size = 24, color = C.ink, width = 2 }: { name: keyof typeof ICONS | 'card'; size?: number; color?: string; width?: number }) {
   const line = { stroke: color, strokeWidth: width, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const;
