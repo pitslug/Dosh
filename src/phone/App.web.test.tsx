@@ -1,0 +1,235 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import App from './App';
+import { page } from './src/fullSite';
+import { WebRoot } from './src/WebRoot';
+
+// The phone version on the web (docs/SPEC.md 4.44): the same App, run by React Native for Web.
+jest.mock('./src/SignedIn', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return { SignedIn: ({ me, onSignOut }: { me: { displayName: string }; onSignOut: (going: () => void) => void }) => (
+    <><Text>{`Signed in as ${me.displayName}`}</Text><Text accessibilityRole="button" onPress={() => onSignOut(() => undefined)}>Sign out</Text></>) };
+});
+jest.mock('expo-font', () => ({ useFonts: jest.fn(() => [true, null]) }));
+
+const ORIGIN = window.location.origin;
+const ME = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, hasPassword: true, hasOidc: true, lastSignedInAt: null };
+const CONFIG = { appName: 'Budgie', passwordEnabled: true, oidcEnabled: true, oidcLabel: 'Single sign-on', needsSetup: false, oidcIconUrl: null, appSignIn: true };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+const server = {
+  signedIn: false, config: CONFIG as Partial<typeof CONFIG>, calls: [] as string[],
+  me: null as null | (() => Promise<Response>), logout: null as null | (() => Promise<Response>), configAnswer: null as null | (() => Promise<Response>),
+};
+
+beforeEach(() => {
+  window.localStorage.clear();
+  document.title = '';
+  Object.assign(server, { signedIn: false, config: CONFIG, calls: [], me: null, logout: null, configAnswer: null });
+  jest.spyOn(page, 'open').mockImplementation(() => undefined);
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    server.calls.push(`${init?.method} ${url}`);
+    const path = url.replace(`${ORIGIN}/api`, '');
+    if (path === '/auth/me') return server.me ? server.me() : server.signedIn ? json(ME) : json({ status: 401 }, 401);
+    if (path === '/auth/config') return server.configAnswer ? server.configAnswer() : json(server.config);
+    if (path === '/auth/login') { server.signedIn = true; return new Response(null, { status: 204 }); }
+    if (path === '/auth/logout') { if (server.logout) return server.logout(); server.signedIn = false; return new Response(null, { status: 204 }); }
+    throw new Error(`no answer for ${url}`);
+  }) as typeof fetch;
+});
+afterEach(() => jest.restoreAllMocks());
+
+const noAnswer = () => Promise.reject(new TypeError('Failed to fetch'));
+
+describe('opening the phone version', () => {
+  it('asks for no address: the server is the page\'s own origin', async () => {
+    render(<App />);
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(screen.queryByText('Connect to your Dosh')).toBeNull();
+    expect(screen.queryByLabelText('Server address')).toBeNull();
+    expect(server.calls).toContain(`GET ${ORIGIN}/api/auth/me`);
+    expect(server.calls.every((c) => c.includes(`${ORIGIN}/api/`))).toBe(true);
+  });
+  it('goes straight in while the browser\'s session works', async () => {
+    server.signedIn = true;
+    render(<App />);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('offers no other address when the server cannot be reached', async () => {
+    server.me = noAnswer;
+    render(<App />);
+    expect(await screen.findByText("Can't reach your server.")).toBeTruthy();
+    expect(screen.queryByText('Use another address')).toBeNull();
+  });
+  it('names the page from the server\'s app name before drawing anything', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    server.configAnswer = () => new Promise<Response>((done) => { answer = done; });
+    const { container } = render(<WebRoot />);
+    await waitFor(() => expect(server.calls).toContain(`GET ${ORIGIN}/api/auth/config`));
+    expect(container.textContent).toBe('');
+    server.configAnswer = null; // the sign-in page reads it again
+    await act(async () => { answer(json(CONFIG)); });
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(document.title).toBe('Budgie');
+    expect(document.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute('content')).toBe('Budgie');
+  });
+  it('still opens when the server\'s name cannot be read, and leaves the title empty', async () => {
+    server.configAnswer = noAnswer; server.me = noAnswer;
+    render(<WebRoot />);
+    expect(await screen.findByText("Can't reach your server.")).toBeTruthy();
+    expect(document.title).toBe('');
+  });
+});
+
+describe('signing in on the web', () => {
+  it('is a password only: no single sign-on button', async () => {
+    render(<App />);
+    expect(await screen.findByLabelText('Password')).toBeTruthy();
+    expect(screen.queryByText('Single sign-on')).toBeNull();
+    expect(screen.queryByText('Update your server to use single sign-on here.')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alex' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('with passwords off says to use the full site, with no form', async () => {
+    server.config = { ...CONFIG, passwordEnabled: false, oidcLabel: 'Hill Sign-in' };
+    render(<App />);
+    expect(await screen.findByText('This server signs in with Hill Sign-in. Use the full site.')).toBeTruthy();
+    expect(screen.queryByLabelText('Username')).toBeNull();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Full site' }));
+    expect(window.localStorage.getItem('phone-site')).toBe('full');
+    expect(page.open).toHaveBeenCalledWith('/budget'); // never `/`, which would move a phone straight back
+  });
+  it('hides the password again when the sign-in is sent, even when it is refused', async () => {
+    const real = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('/auth/login')
+      ? json({ status: 401, detail: 'That username and password did not match an account.' }, 401) : real(input, init))) as typeof fetch;
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'alex' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    const box = screen.getByLabelText('Password') as HTMLInputElement;
+    expect(box.type).toBe('text');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('That username and password did not match an account.')).toBeTruthy();
+    expect(box.type).toBe('password');
+    expect(screen.getByLabelText('Password')).toBe(box); // the same box, so the focus and the keyboard stay
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeTruthy();
+  });
+  it('offers the full site beneath the form', async () => {
+    render(<App />);
+    await screen.findByLabelText('Password');
+    fireEvent.click(screen.getByRole('button', { name: 'Full site' }));
+    expect(window.localStorage.getItem('phone-site')).toBe('full');
+    expect(page.open).toHaveBeenCalledWith('/budget'); // never `/`, which would move a phone straight back
+  });
+  it('shows the password only while its eye is pressed, and starts hidden on a fresh draw', async () => {
+    const { unmount } = render(<App />);
+    const box = await screen.findByLabelText('Password') as HTMLInputElement;
+    expect(box.type).toBe('password');
+    box.focus();
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Show password' }))).toBe(false); // the focus stays in the box
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(box.type).toBe('text');
+    const eye = screen.getByRole('button', { name: 'Hide password' });
+    expect(eye.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(eye);
+    expect(box.type).toBe('password');
+    expect(screen.getByRole('button', { name: 'Show password' }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(box.type).toBe('text');
+    unmount();
+    render(<App />);
+    expect((await screen.findByLabelText('Password') as HTMLInputElement).type).toBe('password');
+  });
+});
+
+describe('the page\'s name', () => {
+  it('draws the app after a short wait when the server\'s name is slow, and names the page when it comes', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    let first = true;
+    server.configAnswer = () => { if (!first) return Promise.resolve(json(CONFIG)); first = false; return new Promise<Response>((done) => { answer = done; }); };
+    server.signedIn = true; // so nothing else reads the name meanwhile
+    render(<WebRoot />);
+    expect(await screen.findByText('Signed in as Alex', undefined, { timeout: 6000 })).toBeTruthy();
+    expect(document.title).toBe('');
+    await act(async () => { answer(json(CONFIG)); });
+    await waitFor(() => expect(document.title).toBe('Budgie'));
+    expect(document.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute('content')).toBe('Budgie');
+  });
+});
+
+describe('signing out on the web', () => {
+  async function signedIn() { server.signedIn = true; render(<App />); await screen.findByText('Signed in as Alex'); }
+  it('tells the server and shows the sign-in page, keeping no mark', async () => {
+    await signedIn();
+    fireEvent.click(screen.getByText('Sign out'));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(server.calls).toContain(`POST ${ORIGIN}/api/auth/logout`);
+    expect(Object.keys(window.localStorage)).toEqual([]);
+  });
+  it('with no answer reads who is signed in, and shows the sign-in page on a 401', async () => {
+    await signedIn();
+    server.logout = () => { server.signedIn = false; return noAnswer(); };
+    fireEvent.click(screen.getByText('Sign out'));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+  });
+  it('with no answer and the server still knowing the person, says so and tries again', async () => {
+    await signedIn();
+    server.logout = noAnswer;
+    fireEvent.click(screen.getByText('Sign out'));
+    expect(await screen.findByText("Your server didn't answer. You may still be signed in.")).toBeTruthy();
+    expect(screen.queryByText('Signed in as Alex')).toBeNull();
+    server.logout = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(server.signedIn).toBe(false);
+  });
+  it('with the server still knowing the person, offers the way back to the budget', async () => {
+    await signedIn();
+    server.logout = noAnswer;
+    fireEvent.click(screen.getByText('Sign out'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to the budget' }));
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('goes nowhere on Back to the budget while a second sign-out is on its way', async () => {
+    await signedIn();
+    server.logout = noAnswer;
+    fireEvent.click(screen.getByText('Sign out'));
+    await screen.findByRole('button', { name: 'Back to the budget' });
+    let answer: () => void = () => undefined;
+    server.logout = () => new Promise<Response>((done) => { answer = () => { server.signedIn = false; done(new Response(null, { status: 204 })); }; });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the budget' }));
+    expect(screen.queryByText('Signed in as Alex')).toBeNull();
+    await act(async () => { answer(); });
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+  });
+  it('refused by the server while it still knows the person, says the server\'s words and never draws the budget again silently', async () => {
+    await signedIn();
+    server.logout = async () => json({ status: 500, title: 'Something went wrong', detail: 'The server could not sign you out.' }, 500);
+    fireEvent.click(screen.getByText('Sign out'));
+    expect(await screen.findByText('The server could not sign you out. You may still be signed in.')).toBeTruthy();
+    expect(screen.queryByText(/didn't answer/)).toBeNull(); // it did answer
+    expect(screen.queryByText('Signed in as Alex')).toBeNull();
+    server.logout = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+  });
+  it('refused by the server, with nobody signed in after, shows the sign-in page', async () => {
+    await signedIn();
+    server.logout = async () => { server.signedIn = false; return json({ status: 500, detail: 'Something went wrong.' }, 500); };
+    fireEvent.click(screen.getByText('Sign out'));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+  });
+  it('with no answer at all, not even to who is signed in, says the same', async () => {
+    await signedIn();
+    server.logout = noAnswer; server.me = noAnswer;
+    fireEvent.click(screen.getByText('Sign out'));
+    expect(await screen.findByText("Your server didn't answer. You may still be signed in.")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back to the budget' })).toBeNull(); // nobody is known to be signed in
+  });
+});

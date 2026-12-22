@@ -85,7 +85,8 @@ const MARKERS = [
   'app.openfeed.au', 'Stop the feed before changing its kind.', 'The start date can only move earlier.',
   'so the start date cannot move earlier.', 'cannot reach its bank account just now.',
   // The AI assistant (SPEC 4.40): the invented key and address, and the server's words the client only ever shows from an answer.
-  'sample_', 'opens_nothing', '192.168.1.20', 'so this address must work away from home.', 'This address only works on',
+  // The invented key is caught by 'opens_nothing': its prefix 'sample_' is also React Native's list code (sample_count).
+  'opens_nothing', '192.168.1.20', 'so this address must work away from home.', 'This address only works on',
   'need an HTTPS address with no port', 'Only an administrator can manage the AI assistant.', 'This was changed while you were looking at it.',
   'includePayees is required: true or false.', 'includePayees is not taken with replaces',
   // A loan's rates and its bank's figures (SPEC 4.25): refusals the client only ever shows from an answer.
@@ -97,7 +98,8 @@ const MARKERS = [
   'not Australian dollars.', 'The columns could not be worked out from this file.', 'Choose which column is the Amount, or which are Out and In.',
   'Each column can be chosen for one thing only.', 'This account changed since the preview.', 'Reopen it before importing a file.',
   'A bank file goes into a cash account', 'Preview the file first: planHash is required.', 'A file can be read with 2 to 50 columns.'];
-const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+// The website's build by default; the phone version's export when a folder is named (docs/SPEC.md 4.44).
+const dist = process.argv[2] ?? new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {
   return readdirSync(dir).flatMap((name) => {

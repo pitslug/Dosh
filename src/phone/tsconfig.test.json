@@ -17,6 +17,7 @@
     "index.ts",
     "App.tsx",
     "App.test.tsx",
+    "App.web.test.tsx",
     "src"
   ]
 }

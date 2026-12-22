@@ -6,7 +6,7 @@ import { amountShown } from '../amount';
 import { categoryOf, sideName, type Side } from '../budget/sides';
 import { PickSheet } from '../budget/sheets';
 import { Keypad } from '../ui/Keypad';
-import { Button, Icon, T } from '../ui/parts';
+import { Button, Icon, T, stateOf } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
 import { C } from '../ui/theme';
 import { leftOf, lineCents, newLine, overOf, splitFits, without, type Line } from './split';
@@ -69,7 +69,7 @@ export function SplitSheet({ title, total, way, data, start, suggested, onDone, 
                 {about ? <T size={14} color={C.muted}>{about}</T> : null}
                 {l.memo ? <T size={14} color={C.muted} numberOfLines={1}>{l.memo}</T> : null}
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Amount for ${called}, ${formatMoney(cents)}`} accessibilityState={{ expanded: mine }} onPress={() => select(mine ? null : l.key)} style={s.amount}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Amount for ${called}, ${formatMoney(cents)}`} {...stateOf({ expanded: mine })} onPress={() => select(mine ? null : l.key)} style={s.amount}>
                 <T face={l.text === null && !mine ? 'medium' : 'bold'} size={18} color={cents < 0 ? C.over : l.text === null && !mine ? C.muted : C.ink} numberOfLines={1}>{mine && l.text !== null && !fresh ? amountShown(l.text) : formatMoney(cents)}</T>
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${called}`} onPress={() => remove(i)} style={s.remove}><Icon name="close" size={18} color={C.muted} /></Pressable>

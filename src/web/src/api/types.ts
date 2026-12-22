@@ -62,6 +62,8 @@ export interface AuthConfig {
   oidcIconUrl: string | null;
   /** The server can hand a single sign-on to the phone app (SPEC 4.41). Left out by an older server. */
   appSignIn?: boolean;
+  /** The server holds the phone version on the web at `/phone/` (SPEC 4.44); the Windows app never does. Left out by an older server, which holds none. */
+  phoneVersion?: boolean;
 }
 
 export interface SetupRequest { username: string; displayName: string; password: string }

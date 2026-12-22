@@ -6,6 +6,7 @@ import { useMe } from '../../queries';
 import { sectionOf, type SettingsSection } from '../../settings/logic';
 import { BankFeedSection } from './BankFeedSection';
 import { BudgetSection } from './BudgetSection';
+import { DeviceSwitch } from './DeviceSwitch';
 import { PeopleSection } from './PeopleSection';
 import type { SectionProps } from './SectionHead';
 import { SsoSection } from './SsoSection';
@@ -69,6 +70,7 @@ export function SettingsPage() {
             );
           })}
         </nav>
+        <DeviceSwitch />
         <SettingsViewerPreview />
       </aside>
       <div className={'pane setpane' + (section === 'people' ? ' fill' : '')}>

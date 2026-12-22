@@ -78,6 +78,11 @@ jobs:
       - if: ${{ !inputs.publish }}
         run: npm run typecheck && npm test
         working-directory: src/phone
+      # The phone version on the web (docs/SPEC.md 4.44): exported as the image does, then checked for inline scripts,
+      # files not named by their content, and the website's fixtures.
+      - if: ${{ !inputs.publish }}
+        run: npm run export:web && bash ../../.github/scripts/phone-web-check.sh dist-web
+        working-directory: src/phone
       - name: Build the APK
         if: ${{ steps.key.outputs.go == 'true' }}
         env:

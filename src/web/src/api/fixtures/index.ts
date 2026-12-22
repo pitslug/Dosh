@@ -4557,6 +4557,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const c = getSignInCase();
       const config: AuthConfig = {
         appName: 'Dosh', passwordEnabled: c !== 'sso', oidcEnabled: c === 'both' || c === 'sso', oidcLabel: 'Single sign-on', needsSetup: c === 'setup',
+        // The dev server has no /phone/, so the fixtures never move a phone or offer Phone version (SPEC 4.44).
+        phoneVersion: false,
         oidcIconUrl: storedIcon(),
       };
       return wait(config);

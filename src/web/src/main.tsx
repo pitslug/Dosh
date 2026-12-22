@@ -10,6 +10,7 @@ import './styles/tokens-and-layout.css';
 import './styles/app.css';
 import { App } from './App';
 import { ApiError } from './api';
+import { PhoneMove } from './shell/PhoneMove';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,9 +28,12 @@ if (!root) throw new Error('Missing #app element');
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
+      {/* A phone at the bare address moves to the phone version, before the router sees the address (SPEC 4.44). */}
+      <PhoneMove>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </PhoneMove>
     </QueryClientProvider>
   </StrictMode>,
 );

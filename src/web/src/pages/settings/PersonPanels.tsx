@@ -9,6 +9,7 @@ import { gainWords, grantsText, inviteExpiryLine, inviteLink, isLastAdmin, lastS
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
 import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
+import { PasswordInput } from '../../ui/PasswordInput';
 import { now } from '../../clock';
 import { useToast } from '../../ui/Toast';
 import { useFocusTarget } from '../../ui/useFocusTarget';
@@ -345,13 +346,13 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
       <form onSubmit={(e) => void savePassword(e)} onKeyDown={(e) => { if (e.key === 'Escape') cancelPw(); }}>
         {me.hasPassword && (
           <div className="field sm"><label htmlFor="pw-cur">Current password</label>
-            <input id="pw-cur" type="password" autoComplete="current-password" value={f.current} autoFocus onChange={(e) => editPw({ current: e.target.value })} /></div>
+            <PasswordInput id="pw-cur" autoComplete="current-password" value={f.current} autoFocus onChange={(e) => editPw({ current: e.target.value })} /></div>
         )}
         <div className="field sm"><label htmlFor="pw-new">New password</label>
-          <input id="pw-new" type="password" autoComplete="new-password" value={f.next} autoFocus={!me.hasPassword} onChange={(e) => editPw({ next: e.target.value })} />
+          <PasswordInput id="pw-new" autoComplete="new-password" value={f.next} autoFocus={!me.hasPassword} onChange={(e) => editPw({ next: e.target.value })} />
           <small>At least 10 characters.</small></div>
         <div className="field sm"><label htmlFor="pw-new2">New password again</label>
-          <input id="pw-new2" type="password" autoComplete="new-password" value={f.again} onChange={(e) => editPw({ again: e.target.value })} /></div>
+          <PasswordInput id="pw-new2" autoComplete="new-password" value={f.again} onChange={(e) => editPw({ again: e.target.value })} /></div>
         {pwProblem && <p className="err" role="alert">{pwProblem}</p>}
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button className="btn blue sm" type="submit" disabled={!f.next || pw.fresh.busy}>{me.hasPassword ? 'Change password' : 'Set password'}</button>
@@ -475,7 +476,7 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
             <form onSubmit={(e) => void reset(e)}>
               <div className="field sm">
                 <label htmlFor={`reset-${u.id}`}>New password for {u.displayName}</label>
-                <input id={`reset-${u.id}`} type="password" autoComplete="new-password" value={password} autoFocus onChange={(e) => { g.drop(); setPassword(e.target.value); }}
+                <PasswordInput id={`reset-${u.id}`} autoComplete="new-password" value={password} autoFocus onChange={(e) => { g.drop(); setPassword(e.target.value); }}
                   onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelReset(); } }} />
                 <small>At least 10 characters. They can change it after signing in.</small>
               </div>
@@ -652,7 +653,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
             <div className="field sm"><label htmlFor="add-user">Username</label>
               <input id="add-user" autoComplete="off" value={f.username} onChange={(e) => edit({ username: e.target.value })} /></div>
             <div className="field sm"><label htmlFor="add-temp">Temporary password</label>
-              <input id="add-temp" type="password" autoComplete="new-password" value={f.password} onChange={(e) => edit({ password: e.target.value })} />
+              <PasswordInput id="add-temp" autoComplete="new-password" value={f.password} onChange={(e) => edit({ password: e.target.value })} />
               <small>At least 10 characters.</small></div>
           </div>
         )}

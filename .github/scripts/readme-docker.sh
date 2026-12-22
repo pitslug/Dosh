@@ -36,6 +36,8 @@ echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env
 docker compose up -d
 answers
 [ "$(setup_needed)" = '"needsSetup":true' ] || { echo "::error::A new install did not offer the set-up screen."; exit 1; }
+# Only a built image shows whether every file of the phone version reached it (docs/SPEC.md 4.44).
+bash "$root/.github/scripts/phone-served-check.sh" http://localhost:8080
 
 # A row of our own in the database shows that the restore brings back what the backup held, not an empty database.
 marker() { docker compose exec -T db psql -qtA -U dosh dosh -c "$1"; }

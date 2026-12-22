@@ -12,12 +12,14 @@ There are two ways to run it. The app is the same either way.
 | You need | Windows and five minutes | A home server that runs Docker |
 | Your budget is kept | In a file on that PC | In a Postgres database on your server |
 | [Android app](#use-it-on-an-android-phone) | No | Yes, over HTTPS |
+| [In a phone's browser](#use-it-in-a-phones-browser), iPhone included | No | Yes |
 
 **Contents**
 
 - [Run it on Windows](#run-it-on-windows)
 - [Deploy with Docker](#deploy-with-docker)
 - [Use it on an Android phone](#use-it-on-an-android-phone)
+- [Use it in a phone's browser](#use-it-in-a-phones-browser)
 - Using Dosh, the same for both
   - [Your first budget](#your-first-budget)
   - [The budget page](#the-budget-page)
@@ -190,6 +192,22 @@ You need a phone on Android 10 or later, and a Dosh server your phone can open i
 **Updates.** Update your server first. The app then shows a dot beside the budget's name: press the name, then **Update**, and Android asks you to confirm. To look straight away, press the circular arrow beside the version there. The first time it also asks whether Dosh may install apps.
 
 **Google Play Protect** may say it hasn't seen the app before, when you install or update. Press **Scan app** to have Google check it, or **More details**, then **Install without scanning**.
+
+---
+
+# Use it in a phone's browser
+
+The same screens as the Android app, served by your Dosh server: nothing to download, on an iPhone or an Android phone. It always matches your server's version.
+
+1. Open your Dosh address in the phone's browser. A phone is taken to the phone version.
+2. Add it to the home screen: on an iPhone, Safari's **Share** button, then **Add to Home Screen**; on Android, Chrome's menu, then **Add to home screen**.
+3. Open it from the icon and sign in with your username and password.
+
+The phone version signs in with a password only. If your server signs in only with single sign-on, use the full site in the phone's browser instead.
+
+**Full site** in the menu opens the website, and this browser stays on it. **Phone version** in the website's budget menu brings it back.
+
+On a tablet, or if Dosh opens the wrong one, choose **App** or **Web** under **This device** in the website's **Settings**. That browser remembers it.
 
 ---
 

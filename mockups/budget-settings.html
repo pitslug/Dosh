@@ -363,7 +363,7 @@ function aiProof(where) {
   if (AI.pending?.where !== where) return '';
   return `<form class="proof" data-aiform="proof" aria-labelledby="ai-proof-msg"><p id="ai-proof-msg"><b>Confirm it is you.</b> ${AI.pending.why}</p>
     ${AI.problem ? `<p class="err" role="alert">${AI.problem}</p>` : ''}
-    <div class="field sm"><label for="ai-pw">Your current password</label><input id="ai-pw" type="password" autocomplete="current-password"></div>
+    <div class="field sm"><label for="ai-pw">Your current password</label>${pwInput('id="ai-pw" autocomplete="current-password"')}</div>
     <div class="btnrow" style="margin-top:0"><button type="submit" class="btn blue sm">Confirm</button>${aiBtn('proof-cancel', 'Cancel')}</div></form>`;
 }
 const aiPayees = () => `<label class="check"><input type="checkbox" id="ai-payees" data-aipayees="1" ${AI.payees || AI.pending?.where === 'payees' ? 'checked' : ''}><span>Include payees and notes<small class="note" style="display:block">Off, it can't see them, or the names of your pays.</small></span></label>

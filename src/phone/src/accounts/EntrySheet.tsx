@@ -12,7 +12,7 @@ import { categoryOf, sideName, type Side } from '../budget/sides';
 import { PickSheet, Problem } from '../budget/sheets';
 import { NO_ANSWER_ROWS, useAccounts, useMonth, usePayees, useSigned, useWrite } from '../data';
 import { Amount, Keypad } from '../ui/Keypad';
-import { Button, Icon, Row, Rows, T } from '../ui/parts';
+import { Button, Icon, Row, Rows, T, stateOf } from '../ui/parts';
 import { Sheet, useKeyboard } from '../ui/Sheet';
 import { C, F } from '../ui/theme';
 import { DateSheet } from './DateSheet';
@@ -127,14 +127,14 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
       {typing && (
         <View style={s.seg}>
           {([['Money out', false], ['Money in', true]] as const).map(([words, way]) => (
-            <Pressable key={words} accessibilityRole="radio" accessibilityState={{ checked: f.in === way, disabled: busy }} disabled={busy} onPress={() => set({ in: way })} style={[s.way, f.in === way && s.wayOn]}>
+            <Pressable key={words} accessibilityRole="radio" {...stateOf({ checked: f.in === way, disabled: busy })} disabled={busy} onPress={() => set({ in: way })} style={[s.way, f.in === way && s.wayOn]}>
               <T face={f.in === way ? 'bold' : 'medium'} color={f.in === way ? C.ink : C.muted}>{words}</T>
             </Pressable>
           ))}
         </View>
       )}
       {opened && !locked
-        ? <Pressable accessibilityRole="button" accessibilityLabel={`Amount, ${amountShown(f.text)}, ${f.in ? 'money in' : 'money out'}`} accessibilityState={{ expanded: typing, disabled: busy }} disabled={busy} onPress={() => { Keyboard.dismiss(); setTyping(!typing); }}><Amount text={f.text} way={f.in ? 'in' : 'out'} signed={!typing} /></Pressable>
+        ? <Pressable accessibilityRole="button" accessibilityLabel={`Amount, ${amountShown(f.text)}, ${f.in ? 'money in' : 'money out'}`} {...stateOf({ expanded: typing, disabled: busy })} disabled={busy} onPress={() => { Keyboard.dismiss(); setTyping(!typing); }}><Amount text={f.text} way={f.in ? 'in' : 'out'} signed={!typing} /></Pressable>
         : <Amount text={f.text} way={f.in ? 'in' : 'out'} signed={locked} />}
       <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {field('Payee', f.payee || (locked ? 'No payee' : ''), 'payee', locked)}

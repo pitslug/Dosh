@@ -84,6 +84,10 @@ function set(path, v) { const [a, b] = path.split('.'); S[a][b] = v; }
 function fld(id, text, bind, attrs = '', note = '') {
   return `<div class="field sm"><label for="${id}">${text}</label><input id="${id}" data-bind="${bind}" value="${esc(get(bind) ?? '')}" ${attrs}>${note}</div>`;
 }
+/* A box a person types a password into: the eye at its right edge (pwInput, SPEC 4.44). The client secret is pasted and keeps none. */
+function pwFld(id, text, bind, attrs = '', note = '') {
+  return `<div class="field sm"><label for="${id}">${text}</label>${pwInput(`id="${id}" data-bind="${bind}" value="${esc(get(bind) ?? '')}" ${attrs}`)}${note}</div>`;
+}
 function chk(id, text, bind, attrs = '') {
   return `<label class="check" for="${id}"><input type="checkbox" id="${id}" data-bind="${bind}" ${get(bind) ? 'checked' : ''} ${attrs}><span>${text}</span></label>`;
 }
@@ -103,7 +107,7 @@ function proofHtml(where) {
   const p = S.pending; if (!p || p.where !== where) return '';
   const usePw = passwordsOn() && me().hasPassword;
   return `<div class="proof" role="group" aria-labelledby="proof-msg"><p id="proof-msg"><b>Confirm it is you.</b> ${p.why}</p>` + (usePw
-    ? `<div class="field sm"><label for="proof-pw">Your current password</label><input id="proof-pw" type="password" autocomplete="current-password" data-enter="proof-ok"></div>
+    ? `<div class="field sm"><label for="proof-pw">Your current password</label>${pwInput('id="proof-pw" autocomplete="current-password" data-enter="proof-ok"')}</div>
        <div class="btnrow" style="margin-top:0">${btn('proof-ok', 'Confirm', 'blue sm')}${btn('proof-cancel', 'Cancel')}</div>`
     : `<p class="note">You come back here afterwards.</p>
        <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue sm" id="proof-sso" data-go="proof-sso">Confirm with ${esc(label())}</button>${btn('proof-cancel', 'Cancel')}</div>`) + '</div>';
@@ -222,9 +226,9 @@ function selfBody(p) {
   let pw;
   if (!passwordsOn()) pw = `<p class="note">Password sign-in is turned off.</p>`;
   else if (S.edit[id] === 'pw') pw = `<form data-form="pw-save" data-id="${id}">
-      ${p.hasPassword ? fld('pw-cur', 'Current password', 'draft.pwcur', 'type="password" autocomplete="current-password"') : ''}
-      ${fld('pw-new', 'New password', 'draft.pwnew', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}
-      ${fld('pw-new2', 'New password again', 'draft.pwnew2', 'type="password" autocomplete="new-password"')}
+      ${p.hasPassword ? pwFld('pw-cur', 'Current password', 'draft.pwcur', 'autocomplete="current-password"') : ''}
+      ${pwFld('pw-new', 'New password', 'draft.pwnew', 'autocomplete="new-password"', '<small>At least 10 characters.</small>')}
+      ${pwFld('pw-new2', 'New password again', 'draft.pwnew2', 'autocomplete="new-password"')}
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">${p.hasPassword ? 'Change password' : 'Set password'}</button>${btn('pw-cancel', 'Cancel', 'ghost sm', id)}</div>
       ${p.hasPassword ? '' : proofHtml('pw-' + id)}</form>`;
   else pw = `<p>${p.hasPassword ? 'You have a password.' : 'You have no password.'}</p>
@@ -276,7 +280,7 @@ function otherBody(p) {
       : `<p>Can sign in.</p><div class="btnrow">${btn('turn-off', 'Turn off', 'ghost sm', id, lastAdmin(p) ? 'disabled' : '')}</div><small>Turning off signs them out everywhere. Their history stays.</small>`}</div></div>`;
   let pw;
   if (!passwordsOn()) pw = `<p class="note">Password sign-in is turned off.</p>`;
-  else if (S.edit[id] === 'reset') pw = `<form data-form="reset-save" data-id="${id}">${fld('reset-' + id, `New password for ${esc(p.name)}`, 'draft.reset', 'type="password" autocomplete="new-password"', '<small>At least 10 characters. They can change it after signing in.</small>')}
+  else if (S.edit[id] === 'reset') pw = `<form data-form="reset-save" data-id="${id}">${pwFld('reset-' + id, `New password for ${esc(p.name)}`, 'draft.reset', 'autocomplete="new-password"', '<small>At least 10 characters. They can change it after signing in.</small>')}
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">Set password</button>${btn('reset-cancel', 'Cancel', 'ghost sm', id)}</div></form>`;
   else pw = `<p>${p.hasPassword ? 'Has a password.' : 'Has no password.'}</p><div class="btnrow">${btn('reset-open', p.hasPassword ? 'Reset password' : 'Give them a password', 'ghost sm', id)}</div>`;
   const pwRow = `<div class="prow"><span class="lbl">Password</span><div>${pw}</div></div>`;
@@ -313,7 +317,7 @@ function addHtml() {
       <label><input type="radio" name="add-mode" value="invite" data-bind="draft.add-mode" ${!pwOnly ? 'checked' : ''}><span><b>Send them an invite link</b><small>They choose ${waysIn()} themselves.</small></span></label>
       <label><input type="radio" name="add-mode" value="password" data-bind="draft.add-mode" ${pwOnly ? 'checked' : ''} ${passwordsOn() ? '' : 'disabled'}><span><b>Give them a username and temporary password</b><small>${passwordsOn() ? 'For someone beside you. They change it after signing in.' : 'Not available while password sign-in is off.'}</small></span></label>
     </fieldset>
-    ${pwOnly ? `<div class="two">${fld('add-user', 'Username', 'draft.add-user', 'autocomplete="off"')}${fld('add-temp', 'Temporary password', 'draft.add-temp', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}</div>` : ''}
+    ${pwOnly ? `<div class="two">${fld('add-user', 'Username', 'draft.add-user', 'autocomplete="off"')}${pwFld('add-temp', 'Temporary password', 'draft.add-temp', 'autocomplete="new-password"', '<small>At least 10 characters.</small>')}</div>` : ''}
     ${addAdmin() ? '<p class="note">Every budget, as an administrator.</p>'
       : pwOnly ? '<p class="note">Give them budgets from their row once they are added.</p>'
       : accessHtml('add-b', 'draft.add-budgets', 'Budgets they can use')}
@@ -504,7 +508,7 @@ function landingHtml() {
     /* The name and username are asked whichever way they sign in; the username starts as the server's suggestion. */
     if (L.username === undefined) { L.username = inv.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '') || 'user'; L.name = inv.name; }
     const who = `${fld('lj-name', 'Your name', 'landing.name', 'autocomplete="name"')}${fld('lj-user', 'Choose a username', 'landing.username', 'autocomplete="username"')}`;
-    const pw = passwordsOn() ? `${fld('lj-pw', 'Choose a password', 'landing.pw', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}${fld('lj-pw2', 'Password again', 'landing.pw2', 'type="password" autocomplete="new-password" data-enter="landing-pw"')}
+    const pw = passwordsOn() ? `${pwFld('lj-pw', 'Choose a password', 'landing.pw', 'autocomplete="new-password"', '<small>At least 10 characters.</small>')}${pwFld('lj-pw2', 'Password again', 'landing.pw2', 'autocomplete="new-password" data-enter="landing-pw"')}
       <button class="btn blue" data-go="landing-pw">Create my sign-in</button>` : '';
     body = `<h1>You are invited</h1><p>Check your name, choose a username, then choose how to sign in.</p>
       ${L.error ? `<div class="error" role="alert">${esc(L.error)}</div>` : ''}
@@ -530,7 +534,9 @@ function mockStrip() {
 function sideNav() {
   const secs = SECTIONS.filter(([s]) => s === 'people' || isAdmin());
   return `<nav class="setnav" aria-label="Settings sections"><h2>Settings</h2>${secs.map(([s, t]) =>
-    `<button type="button" data-sec="${s}" ${s === S.section ? 'aria-current="page"' : ''}><span>${s === 'people' && !isAdmin() ? 'Your account' : t}</span></button>`).join('')}</nav>`;
+    `<button type="button" data-sec="${s}" ${s === S.section ? 'aria-current="page"' : ''}><span>${s === 'people' && !isAdmin() ? 'Your account' : t}</span></button>`).join('')}</nav>
+    <div class="setdevice"><h2>This device</h2><div class="seg" role="group" aria-label="This device">${[['phone', 'App'], ['full', 'Web']].map(([v, t]) =>
+      `<button type="button" data-device="${v}" aria-pressed="${v === 'full'}">${t}</button>`).join('')}</div></div>`;
 }
 function render() {
   const active = document.activeElement && document.activeElement.id;
@@ -743,7 +749,7 @@ function finishJoin(how) {
 
 /* ---------- wiring ---------- */
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-go],[data-sec],[data-pick],[data-viewer],[data-ssostate],[data-budgets],[data-bfstate]');
+  const t = e.target.closest('[data-go],[data-sec],[data-pick],[data-viewer],[data-ssostate],[data-budgets],[data-bfstate],[data-device]');
   if (!t || t.disabled) return;
   const d = t.dataset;
   if (d.go) { e.preventDefault(); if (GO[d.go](d.id, t) === false) return; }
@@ -752,6 +758,7 @@ document.addEventListener('click', e => {
   else if (d.viewer) { S.viewer = d.viewer; setMockViewer(d.viewer); seed(); }
   else if (d.ssostate) { S.sso = d.ssostate; seed(); }
   else if (d.budgets) { S.budgets = d.budgets; seed(); }
+  else if (d.device) { toast(d.device === 'phone' ? 'Opens the phone version' : 'This browser stays on the website.'); return; }
   else if (d.bfstate) {
     S.bfstate = d.bfstate; S.pending = null;
     const ids = d.bfstate === 'connect' ? { clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' } : { clientId: '', appId: '' };

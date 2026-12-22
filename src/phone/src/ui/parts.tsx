@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { errorText } from '../../../web/src/api/api';
 import type { Figures } from '../../../web/src/api/types';
@@ -11,7 +11,32 @@ import { C, F } from './theme';
 type Face = keyof typeof F;
 /** Every word in the app. The phone's own text size applies, up to a half again, so a figure still fits its row. */
 export function T({ face = 'body', size = 16, color = C.ink, style, ...rest }: TextProps & { face?: Face; size?: number; color?: string }) {
-  return <Text maxFontSizeMultiplier={1.5} {...rest} style={[{ fontFamily: F[face], fontSize: size, color, fontVariant: ['tabular-nums'] }, style]} />;
+  const Words = Platform.OS === 'web' && rest.adjustsFontSizeToFit ? FitText : Text;
+  return <Words maxFontSizeMultiplier={1.5} {...rest} style={[{ fontFamily: F[face], fontSize: size, color, fontVariant: ['tabular-nums'] }, style]} />;
+}
+
+/** `adjustsFontSizeToFit` on the web, which React Native for Web leaves out: a long figure is drawn smaller, never cut short. */
+function FitText(props: TextProps) {
+  const box = useRef<never>(null);
+  useWindowDimensions(); // drawn again, and so measured again, when the page is turned
+  useLayoutEffect(() => {
+    const el = box.current as HTMLElement | null;
+    const size = StyleSheet.flatten(props.style)?.fontSize;
+    if (!el || !size) return;
+    let now = size;
+    el.style.fontSize = `${now}px`;
+    while (el.scrollWidth > el.clientWidth && now > 12) { now -= 1; el.style.fontSize = `${now}px`; }
+  });
+  return <Text {...props} ref={box} />;
+}
+
+/**
+ * A control's state in the words each platform takes: React Native for Web drops `accessibilityState`. On the web a button that
+ * is the chosen one is `pressed`; `selected` belongs to a tab.
+ */
+export function stateOf(state: AccessibilityState, chosen: 'aria-selected' | 'aria-pressed' = 'aria-selected'): object {
+  if (Platform.OS !== 'web') return { accessibilityState: state };
+  return { 'aria-expanded': state.expanded, 'aria-checked': state.checked, 'aria-busy': state.busy, [chosen]: state.selected };
 }
 
 const ICONS = {
@@ -19,6 +44,8 @@ const ICONS = {
   link: 'M10 14l4-4M9 8l2-2a4 4 0 0 1 6 6l-2 2M15 16l-2 2a4 4 0 0 1-6-6l2-2',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
   swap: 'M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4', list: 'M4 6h16M4 12h16M4 18h10', plus: 'M12 5v14M5 12h14',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z',
+  eyeOff: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM4 4l16 16',
 } as const;
 export function Icon({ name, size = 24, color = C.ink, width = 2 }: { name: keyof typeof ICONS | 'card'; size?: number; color?: string; width?: number }) {
   const line = { stroke: color, strokeWidth: width, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const;
@@ -32,7 +59,7 @@ export function Icon({ name, size = 24, color = C.ink, width = 2 }: { name: keyo
 /** A button of words: filled, or an outline. While `busy` it waits and takes no press. `dark`: on the ink of the sign-in pages. */
 export function Button({ label, onPress, ghost = false, busy = false, off = false, dark = false, style }: { label: string; onPress: () => void; ghost?: boolean; busy?: boolean; off?: boolean; dark?: boolean; style?: StyleProp<ViewStyle> }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled: busy || off }} disabled={busy || off} onPress={onPress}
+    <Pressable accessibilityRole="button" {...stateOf({ busy, disabled: busy || off })} disabled={busy || off} onPress={onPress}
       style={({ pressed }) => [s.button, dark && s.dark, ghost && (dark ? s.darkGhost : s.ghost), off && s.off, (pressed || busy) && s.dim, style]}>
       <T face="bold" size={dark ? 17 : 16} color={off ? '#52636a' : ghost === dark ? '#fff' : C.ink}>{label}</T>
     </Pressable>
@@ -70,7 +97,7 @@ export function Row({ name, sub, right, onPress, inset = 0, first = false, label
   );
   if (!onPress) return <View>{inside}</View>;
   return (
-    <Pressable accessibilityRole={checked === undefined ? 'button' : 'radio'} accessibilityLabel={label} accessibilityState={{ expanded, checked }} onPress={onPress}
+    <Pressable accessibilityRole={checked === undefined ? 'button' : 'radio'} accessibilityLabel={label} {...stateOf({ expanded, checked })} onPress={onPress}
       style={({ pressed }) => pressed && { backgroundColor: '#f1f6f4' }}>{inside}</Pressable>
   );
 }
