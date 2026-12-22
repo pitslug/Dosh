@@ -21,8 +21,10 @@ public static class AuthEndpoints
     /// <summary>
     /// <c>oidcIconUrl</c> is the single sign-on button's icon (4.1c), shown whether or not single sign-on is on yet.
     /// <c>appSignIn</c> is always true: a server too old to hand a single sign-on to the phone app does not send it (4.41).
+    /// <c>phoneVersion</c> is true when the web root holds the phone version's page (4.44); the website reads it.
     /// </summary>
-    public sealed record ConfigResponse(string AppName, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, bool NeedsSetup, string? OidcIconUrl, bool AppSignIn);
+    public sealed record ConfigResponse(string AppName, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, bool NeedsSetup, string? OidcIconUrl, bool AppSignIn,
+        bool PhoneVersion);
     /// <summary><c>hasOidc</c> is true only for a link under the current issuer, as in <c>GET /users</c>.</summary>
     public sealed record MeResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool HasPassword, bool HasOidc, DateTimeOffset? LastSignedInAt)
     {
@@ -52,11 +54,12 @@ public static class AuthEndpoints
     }
 
     private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> environment, SignInSettingsService settings, FirstUserSetup firstUser,
-        AppDbContext db, CancellationToken ct)
+        AppDbContext db, IWebHostEnvironment host, CancellationToken ct)
     {
         var s = settings.Current;
         return new ConfigResponse(environment.Value.AppName, s.PasswordEnabled.Value, s.OidcEnabled, s.Label.Value,
-            NeedsSetup: !await firstUser.IsCompleteAsync(ct), OidcIconUrl: await SignInIconEndpoints.UrlAsync(db, ct), AppSignIn: true);
+            NeedsSetup: !await firstUser.IsCompleteAsync(ct), OidcIconUrl: await SignInIconEndpoints.UrlAsync(db, ct), AppSignIn: true,
+            PhoneVersion: PhoneWeb.PhoneWebFeature.Holds(host));
     }
 
     private static async Task<IResult> SetupAsync(SetupRequest body, HttpContext http, SignInSettingsService settings,

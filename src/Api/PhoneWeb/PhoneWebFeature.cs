@@ -29,7 +29,15 @@ public sealed class PhoneWebFeature : IFeature
     /// <summary>The phone app's colour, copied from <c>src/phone/app.json</c> (<c>backgroundColor</c>).</summary>
     public const string Colour = "#14262d";
 
+    private const string NoPhoneVersion = "There is no phone version here.";
+
     private static readonly string[] GetAndHead = [HttpMethods.Get, HttpMethods.Head];
+
+    /// <summary>
+    /// Whether this server holds a phone version: its page is in the web root (the Windows app ships none). Read on every
+    /// call, by the routes here and by <c>GET /auth/config</c>'s <c>phoneVersion</c>.
+    /// </summary>
+    public static bool Holds(IWebHostEnvironment environment) => environment.WebRootFileProvider.GetFileInfo(PageFile).Exists;
 
     public void AddServices(IServiceCollection services, IConfiguration configuration) { }
 
@@ -41,11 +49,15 @@ public sealed class PhoneWebFeature : IFeature
         // Routing ignores a trailing slash, so this endpoint takes /phone/ as well as /phone: the slashed form is the page,
         // served exactly as the fallback serves it; the bare form is sent on to it.
         var page = PageDelegate(root);
-        root.MapMethods(PagePath, GetAndHead, http =>
+        // With no phone version it writes the route's own 404 (4.17), as the manifest does.
+        root.MapMethods(PagePath, GetAndHead, (HttpContext http, IWebHostEnvironment environment) =>
         {
-            if (http.Request.Path.Value?.EndsWith('/') == true) return page(http);
-            http.Response.Redirect(http.Request.PathBase + PagePath + "/" + http.Request.QueryString, permanent: false);
-            return Task.CompletedTask;
+            if (http.Request.Path.Value?.EndsWith('/') != true)
+            {
+                http.Response.Redirect(http.Request.PathBase + PagePath + "/" + http.Request.QueryString, permanent: false);
+                return Task.CompletedTask;
+            }
+            return Holds(environment) ? page(http) : BankFeedPublicEndpoints.NotFoundAsync(http, NoPhoneVersion);
         }).AllowAnonymous();
         root.MapFallbackToFile(PagePath + "/{*path:nonfile}", PageFile).AllowAnonymous();
     }
@@ -69,10 +81,10 @@ public sealed class PhoneWebFeature : IFeature
 
     private static async Task ManifestAsync(HttpContext http, IWebHostEnvironment environment, IOptions<AuthSettings> settings)
     {
-        if (!environment.WebRootFileProvider.GetFileInfo(PageFile).Exists)
+        if (!Holds(environment))
         {
             http.Response.Headers.CacheControl = "no-store";
-            await BankFeedPublicEndpoints.NotFoundAsync(http, "There is no phone version here.");
+            await BankFeedPublicEndpoints.NotFoundAsync(http, NoPhoneVersion);
             return;
         }
 

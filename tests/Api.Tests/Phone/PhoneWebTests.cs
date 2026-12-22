@@ -228,6 +228,42 @@ public sealed class PhoneWebTests : IDisposable
         Assert.Empty(await response.Content.ReadAsByteArrayAsync());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_sign_in_config_says_whether_this_server_holds_a_phone_version(bool withPhoneVersion)
+    {
+        // The website moves a phone to /phone/ only where there is one: never on the Windows app, which ships none.
+        if (withPhoneVersion) AddPhoneVersion();
+        using var host = Host();
+        using var client = host.CreateClient();
+        using var json = JsonDocument.Parse(await client.GetStringAsync("/api/auth/config"));
+        Assert.Equal(withPhoneVersion, json.RootElement.GetProperty("phoneVersion").GetBoolean());
+    }
+
+    [Fact]
+    public async Task With_no_phone_version_GET_on_the_phone_address_is_the_routes_own_not_found_with_a_problem_body()
+    {
+        using var host = Host();
+        using var client = host.CreateClient();
+        using var response = await client.GetAsync("/phone/");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.DoesNotContain(WebsiteMarker, await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task With_no_phone_version_HEAD_on_the_phone_address_is_not_found_with_no_body()
+    {
+        using var host = Host();
+        using var client = host.CreateClient();
+        using var response = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/phone/"));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
