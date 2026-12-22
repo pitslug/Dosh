@@ -2920,7 +2920,7 @@ Until now the website always came with its server. The app does not, so some of 
 
 #### Order of building
 
-1. **Prove the risky part.** A bare app that signs in with a password against a local server and stays signed in after it is closed and the emulator restarted; then the handover on the server, and the same through it. If Android loses the cookie, stop and bring the choice back to the owner.
+1. The phone code's web branches, with the web Jest project.
 2. Budget, Allocate and the category card.
 3. Accounts, transactions, Add and Edit.
 4. Signing, the release jobs and the install guide. (The contract file and its tests grow with steps 1 to 3.)
@@ -3054,9 +3054,9 @@ A spike on 22 December 2026 (thrown away) exported the app with Expo for the web
 
 #### Where the web version differs
 
-- **No address page.** The server is the page's own origin (`window.location.origin`); the web version never asks for or stores an address. The "only HTTPS" rule of 4.41 is the app's, for an address it is given: the web version is as safe as the website on the same address, and single sign-on still refuses plain HTTP (`oidc_needs_https`).
+- **No address page.** The server is the page's own origin (`window.location.origin`); the web version never asks for or stores an address. The "only HTTPS" rule of 4.41 is the app's, for an address it is given: the web version is as safe as the website on the same address.
 - **Password sign-in** is `POST /auth/login`, as on the website. The cookie is the browser's, exactly the website's session (4.1d); nothing new.
-- **Single sign-on** is the website's own round trip, not the app's handover: the button goes to `GET /api/auth/oidc/start?returnUrl=/phone/` (a full-page move, never a form, as the website does), and a successful round trip lands there (`OidcFlow`'s `RedirectUri` is the `ReturnUrl.MakeSafe` value). The `App` mode, the confirm page and the code swap are not used. A refusal returns to `/phone/?error=<code>`: `OidcSetup.FailureTarget` sends a `SignIn` refusal there instead of to `/login` when the `MakeSafe` value is exactly `/phone` or starts with `/phone/` (never `/phonebook`; one predicate, `PhoneVersion.Owns(path)`, used by every place that asks). The start, which answers a JSON problem when single sign-on is off (`OidcNotSetUp`), redirects such a request to `/phone/?error=oidc_settings_changed` instead, because the phone page reached it by a full-page move and would show raw JSON. The web version shows the same words for the same codes as `/login` (`signInErrorText`, moved into a file the phone may import, and joining 4.41's list), then removes `error` from the address (`replaceState`).
+- **No single sign-on** (owner, 22 December 2026). On 22 December 2026 the website, added to an iPhone's home screen, could not leave for the provider: the button did nothing, while the same button in Safari signed in. The web version therefore signs in with a password only, on every phone, and has no single sign-on button. When `/auth/config` says passwords are off (`passwordEnabled` false) the sign-in page says "This server signs in with {oidcLabel}. Use the full site." with Full site, and no form. In a browser tab the full site's single sign-on signs the phone version in too (one cookie); a home-screen app on an iPhone keeps its own, so there it cannot. Signing in through the browser and handing the session to the home-screen app is left for later: it is a new trust boundary (the server would let in whoever holds a secret, not the phone that signed in) and needs its own section. The server is unchanged for sign-in: no new return path, no new refusal target.
 - **Signing out** calls `POST /auth/logout` and shows the sign-in page. The cookie is HttpOnly: only the server's answer clears it. So the mark that 4.41 keeps against Android writing a cleared cookie late, and clearing cookies itself (`Networking.clearCookies`, which never answers on the web), are not used, and "signing out holds whenever the app is closed" cannot be promised on the web: with no answer the page reads `GET /auth/me`, shows the sign-in page only on 401, and otherwise says "Your server didn't answer. You may still be signed in." with Try again. The AGENTS rule on signing out names this exception in the same change.
 - **What is kept in the browser:** the id of the last budget chosen, under its own key (`phone-last-budget`), and the full-site choice (below). Nothing else: no figure, name or transaction, as 4.41's "Nothing about the budget is written to the phone". `expo-secure-store` has no web version; the stored values go through one module (`src/phone/src/store.ts`) that uses it on Android and the browser's storage on the web.
 - **Nothing about updating the app.** No Update, no APK check, no download, no "App {version}" in the menu, and none of the app-and-server version checks (`oldestApp`, `SERVER_NEEDED`), because the web version is always the server's own build. The menu shows "Version 1.5.0" (the server's) with Check for updates, which keeps its meaning (the server's check, 4.36), and "{app} 1.5.1 is out. Update your server." when the server has one waiting.
@@ -3097,19 +3097,18 @@ A line on the website at phone width ("Open the phone version") with no move was
 
 #### Tests required
 
-- *Server:* `/phone`, `/phone/` and a deep path answer the phone page; a missing file under `/phone/_expo/` is 404; caching of hashed and unhashed files under `/phone/`; the manifest's fields, its name following `APP_NAME`, HEAD, and its 404s; a single sign-on refusal with `returnUrl=/phone/` returns to `/phone/?error=`, one with `/phonebook` and one with none still to `/login?error=`; the start with single sign-on off and `returnUrl=/phone/` redirects; `PublicRoutesTests` as above.
-- *Phone, web:* a second Jest project on the web preset runs the web branches: no address page, the origin as the server, sign-out with an answer, with none and a 401 after, with none and still signed in; the error words from `?error=` (then removed from the address); no Update or app version in the menu; Full site from the menu and from the sign-in page; the store module (only the budget id kept); Back over a sheet on the transactions screen, the sheet closed by its X leaving the screen open, and a reload; the keyboard lift; the page title from `appName`. Android's tests run as before.
+- *Server:* `/phone`, `/phone/` and a deep path answer the phone page; a missing file under `/phone/_expo/` is 404; caching of hashed and unhashed files under `/phone/`; the manifest's fields, its name following `APP_NAME`, HEAD, and its 404s; `PublicRoutesTests` as above.
+- *Phone, web:* a second Jest project on the web preset runs the web branches: no address page, the origin as the server, sign-out with an answer, with none and a 401 after, with none and still signed in; the sign-in page with passwords off (the words and Full site, no form); no Update or app version in the menu; Full site from the menu and from the sign-in page; the store module (only the budget id kept); Back over a sheet on the transactions screen, the sheet closed by its X leaving the screen open, and a reload; the keyboard lift; the page title from `appName`. Android's tests run as before.
 - *Website:* `/` on a phone moves to `/phone/`, signed in and signed out; not with the full-site choice; not on a narrow desktop window (no coarse pointer); not while `needsSetup`; not from an unknown address sent to `/`; Phone version clears the choice.
 - *Build:* the image contains `wwwroot/phone/index.html`; the export checks above.
-- *By hand:* Chrome on the owner's Android phone and Safari on an iPhone: add to home screen, open from the icon full-screen, sign in with a password and with the owner's provider, stay signed in after the phone restarts, add and approve a transaction, a sheet with the keyboard up, the notch and home bar, Back on Android.
+- *By hand:* Chrome on the owner's Android phone and Safari on an iPhone: add to home screen, open from the icon full-screen, sign in with a password, stay signed in after the phone restarts, add and approve a transaction, a sheet with the keyboard up, the notch and home bar, Back on Android.
 
 #### Order of building
 
-1. **Prove the risky part.** Single sign-on from a home-screen app on an iPhone: the round trip leaves the app for the provider, and iOS has kept a home-screen app's cookies apart from Safari's. Built first (the return to `/phone/` and the button), tried on a real iPhone over HTTPS before anything else. If it cannot return signed in, stop and bring the choice back to the owner (password only on the web, or a handover like the app's).
-2. The phone code's web branches, with the web Jest project.
-3. The server: route, fallback, caching, manifest.
-4. The build: Docker, CI, release notes and README.
-5. The website's move to `/phone/`.
+1. The phone code's web branches, with the web Jest project.
+2. The server: route, fallback, caching, manifest.
+3. The build: Docker, CI, release notes and README.
+4. The website's move to `/phone/`.
 
 When built, `AGENTS.md` gains: a client the server serves under its own root (`/phone/`) is a server route, listed in `PublicRoutesTests.Allowed` and `Fallbacks`, never `ClientRoots`; a width query chooses layout, never where a page goes, except the one move from `/` to `/phone/` (`phoneSite.ts`); the signing-out exception above; the caching twin.
 
