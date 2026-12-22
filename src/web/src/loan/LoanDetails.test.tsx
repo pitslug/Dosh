@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
 import { ApiError, type Api, type BudgetApi } from '../api/api';
 import type { LoanAtBank, UpdateAccountRequest } from '../api/types';
 import type { FixtureOptions } from '../api/fixtures';
@@ -9,14 +8,10 @@ import type { FixtureOptions } from '../api/fixtures';
 // Loan details and its rate history (docs/SPEC.md 4.25; mockups/loan-details.html), in the whole app against the invented
 // server, fresh for each test. The household's home loan has four rates, the last 5.50% from 1 October 2026.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api, fixtureToday: '2026-12-10' };
-});
+vi.mock('../api', async (importOriginal) => ({ ...await (await import('../testApi')).servedApi(importOriginal, server), fixtureToday: '2026-12-10' }));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../api/fixtures');
-const { App } = await import('../App');
+const { openApp } = await import('../testApp');
 const { keys } = await import('../queries');
 
 const B = FIXTURE_BUDGET_ID;
@@ -39,10 +34,7 @@ async function link() {
   await b.linkBank('mortgage', { connectionId: choice.connectionId, bankAccountId: choice.bankAccountId, startDate: '2026-12-01' });
 }
 async function page(id = 'mortgage') {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/b/${B}/accounts/${id}`]}><App /></MemoryRouter></QueryClientProvider>,
-  );
+  qc = openApp(`/b/${B}/accounts/${id}`);
   await waitFor(() => { if (!document.querySelector('.acct-head h1')) throw new Error('no account yet'); });
 }
 /** The item, failing the test when it is missing. */

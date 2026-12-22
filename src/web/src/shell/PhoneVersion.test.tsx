@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../api/api';
 
 // Phone version in the website's budget menu (SPEC 4.44): it chooses the phone version for this browser and goes to /phone/, and is
@@ -19,7 +17,7 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../api/fixtures');
-const { App } = await import('../App');
+const { openApp } = await import('../testApp');
 const { PHONE_SCREEN_QUERY, PHONE_SITE_KEY, chooseFullSite } = await import('../phoneSite');
 
 /** A screen on which only the listed queries match. */
@@ -32,11 +30,7 @@ function screenMatches(...queries: string[]) {
 
 function open(viewer: 'admin' | 'viewer' = 'admin') {
   server.api = createFixtureApi({ signedIn: true, viewer });
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget`]}><App /></MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/budget`);
 }
 async function openMenu() {
   const names = await screen.findAllByRole('button', { name: /budget menu/ });

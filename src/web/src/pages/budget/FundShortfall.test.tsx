@@ -1,20 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../../api/api';
 import { budgetViewKey } from '../../budgets/paths';
 
 // The whole app against the invented server (owner, 2 December 2026: Fund shortfall in the category panel).
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
@@ -23,13 +17,7 @@ const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 
 function open(month = '2026-12') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout: 'list' }));
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`);
 }
 async function select(name: string) {
   const cell = await screen.findByText(name, { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement);

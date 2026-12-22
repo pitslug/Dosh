@@ -1,23 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { Api, BudgetApi } from '../api/api';
 import type { SimulationInputs, SimulationResult, ValuationHistory } from '../api/types';
 
 // The whole app against the invented server, fresh for each test.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../api', async (importOriginal) => (await import('../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../api/fixtures');
 const { exampleInputs, SCENARIO_CHANGED_TEXT, SCENARIO_BUSY_TEXT, SCENARIO_LIMIT_TEXT } = await import('../api/fixtures/loanSimulator');
 const { reportBudgetGone } = await import('../api/budgetGone');
 const { ApiError } = await import('../api/api');
-const { App } = await import('../App');
+const { openApp } = await import('../testApp');
 const { formatMoney } = await import('../money');
 const simple = (await import('../api/fixtures/loanSimulation.example.json')).default as unknown as SimulationResult;
 
@@ -36,17 +31,7 @@ function Back() {
 }
 
 function open(url: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}>
-        <App />
-        <Where />
-        <Back />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-  return qc;
+  return openApp(url, <><Where /><Back /></>);
 }
 
 type Options = Parameters<typeof createFixtureApi>[0];

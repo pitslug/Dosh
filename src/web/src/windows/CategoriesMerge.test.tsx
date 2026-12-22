@@ -1,21 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../api/api';
 
 // Merge into… and a group's Delete in the Categories window (owner, 4 December 2026; mockups/assets/windows.js). The whole
 // app runs against the invented server, fresh for each test.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../api', async (importOriginal) => (await import('../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../api/fixtures');
 const { reportBudgetGone } = await import('../api/budgetGone');
-const { App } = await import('../App');
+const { openApp } = await import('../testApp');
 const { FIXTURE_MONTH } = await import('../api/fixtures/seed');
 
 const must = <T,>(v: T | null | undefined): T => { if (v === null || v === undefined) throw new Error('missing'); return v; };
@@ -25,8 +19,7 @@ const row = (name: string) => within(must([...screen.getByRole('dialog', { name:
   .find((li) => li.querySelector('.mname')?.textContent === name)));
 
 async function categories() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget`]}><App /></MemoryRouter></QueryClientProvider>);
+  openApp(`/b/${FIXTURE_BUDGET_ID}/budget`);
   fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
   fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
   await win().findByRole('group', { name: 'Group Bills' });

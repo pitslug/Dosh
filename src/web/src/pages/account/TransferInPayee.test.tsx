@@ -1,58 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Api, BudgetApi } from '../../api/api';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { Api } from '../../api/api';
 import { MISSING_CATEGORY } from '../../register/entry';
+import { recording } from '../../testApi';
 
 // A transfer is chosen in the Payee box (owner, 1 December 2026; mockups/register.html). The whole app against the
 // invented server, fresh for each test. Writes are recorded with the budget they went to.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 interface Write { method: string; args: unknown[] }
 let writes: Write[] = [];
 const WRITES = new Set(['createTransaction', 'updateTransaction']);
 
-function recording(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k];
-            if (!WRITES.has(k) || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => { writes.push({ method: k, args }); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
-          },
-        });
-      };
-    },
-  });
-}
-
 function open(account: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);
 }
 
 let unrecorded: Api;
-beforeEach(() => { sessionStorage.clear(); writes = []; unrecorded = createFixtureApi({ signedIn: true }); server.api = recording(unrecorded); });
+beforeEach(() => { sessionStorage.clear(); writes = []; unrecorded = createFixtureApi({ signedIn: true }); server.api = recording(unrecorded, WRITES, (w) => writes.push(w)); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 const budget = () => unrecorded.forBudget(FIXTURE_BUDGET_ID);
@@ -404,7 +373,7 @@ describe('the Category box beside a stored transfer', () => {
         { budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'super-a', date: '2026-12-11', amountCents: -30000 },
       ],
     });
-    server.api = recording(unrecorded);
+    server.api = recording(unrecorded, WRITES, (w) => writes.push(w));
   }
   async function expectEmptyAndRequired(account: string, row: RegExp, words: string) {
     open(account);
@@ -451,7 +420,7 @@ describe('the Category box beside a stored transfer', () => {
       signedIn: true,
       importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true }],
     });
-    server.api = recording(unrecorded);
+    server.api = recording(unrecorded, WRITES, (w) => writes.push(w));
     open('everyday');
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Home loan, \$200\.00$/ }));
     const payee = await screen.findByRole('combobox', { name: /^Payee, / });
@@ -471,7 +440,7 @@ describe('the Category box beside a stored transfer', () => {
       signedIn: true,
       importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true, state: 'cleared' }],
     });
-    server.api = recording(unrecorded);
+    server.api = recording(unrecorded, WRITES, (w) => writes.push(w));
     const bills = (await budget().listAccounts()).find((a) => a.id === 'bills');
     await budget().reconcileAccount('bills', { bankBalanceCents: bills?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
     open('mortgage');

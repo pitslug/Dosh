@@ -1,27 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
 import type { Api } from '../../api/api';
 import type { FixtureOptions } from '../../api/fixtures';
 
 // Budget settings' Bank feed connections (docs/SPEC.md 4.18, "Web client"), and the return from openfeed, in the whole app
 // against the invented server, fresh for each test. Leaving for openfeed is captured: nothing leaves the page.
 const server = vi.hoisted(() => ({ api: null as unknown as Api, left: [] as string[], budget: {} as Record<string, unknown> }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  // A test may replace one budget call (`server.budget`).
-  const forBudget = (id: string) => {
-    const made = server.api.forBudget(id) as unknown as Record<string, unknown>;
-    return new Proxy(made, { get: (t, key: string) => (key in server.budget ? server.budget[key] : t[key]) });
-  };
-  const api = new Proxy({}, { get: (_t, key: string) => (key === 'forBudget' ? forBudget : (server.api as unknown as Record<string, unknown>)[key]) }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 vi.mock('../../bankFeed/leave', () => ({ leaveFor: (url: string) => { server.left.push(url); } }));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 const { ApiError } = await import('../../api/api');
 
 const B = FIXTURE_BUDGET_ID;
@@ -37,13 +27,7 @@ function start(viewer: 'admin' | 'member' = 'admin', extra: FixtureOptions = {})
   server.api = createFixtureApi({ signedIn: true, viewer, bankFeed: READY, ...extra });
 }
 function open(url: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}><App /><Where /></MemoryRouter>
-    </QueryClientProvider>,
-  );
-  return qc;
+  return openApp(url, <Where />);
 }
 const section = async () => within(await screen.findByRole('region', { name: 'Bank feed connections' }));
 const card = (s: ReturnType<typeof within>, linked: string) => s.getByText(new RegExp(`Linked: ${linked}\\.`)).closest('.bcard') as HTMLElement;

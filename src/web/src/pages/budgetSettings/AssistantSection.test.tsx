@@ -9,15 +9,7 @@ import type { FixtureOptions } from '../../api/fixtures';
 // Budget settings' AI assistant (docs/SPEC.md 4.40, "In the client"; mockups/budget-settings.html), in the whole app
 // against the invented server, fresh for each test. A test may replace one budget call (`server.budget`).
 const server = vi.hoisted(() => ({ api: null as unknown as Api, budget: {} as Record<string, unknown> }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const forBudget = (id: string) => {
-    const made = server.api.forBudget(id) as unknown as Record<string, unknown>;
-    return new Proxy(made, { get: (t, key: string) => (key in server.budget ? server.budget[key] : t[key]) });
-  };
-  const api = new Proxy({}, { get: (_t, key: string) => (key === 'forBudget' ? forBudget : (server.api as unknown as Record<string, unknown>)[key]) }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');

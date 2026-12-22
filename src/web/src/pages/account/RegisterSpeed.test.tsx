@@ -1,20 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
 import { ApiError, type Api, type BudgetApi } from '../../api/api';
+import { replacing } from '../../testApi';
 
 // How quick a register feels (docs/SPEC.md 4.26): only the rows near the screen are drawn, and a tick shows at once. The whole
 // app against the invented server, fresh each test, with an account of 250 invented bank rows.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_SECOND_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 const ROWS = 250;
 /** The i-th bank row, newest first: its own amount, so each row's label is its own. */
@@ -45,29 +41,17 @@ beforeEach(() => {
   calls = [];
   answer = (_c, real) => real();
   const real = createFixtureApi({ signedIn: true, fedRows });
-  server.api = new Proxy(real, {
-    get: (t, key: string) => key !== 'forBudget' ? (t as unknown as Record<string, unknown>)[key] : (id: string) => new Proxy(t.forBudget(id), {
-      get: (b, method: string) => {
-        const fn = (b as unknown as Record<string, unknown>)[method] as (...a: unknown[]) => Promise<unknown>;
-        return typeof fn !== 'function' ? fn : (...args: unknown[]) => {
-          const call = { method, args };
-          calls.push(call);
-          return answer(call, () => fn.apply(b, args));
-        };
-      },
-    }),
-  }) as Api;
+  server.api = replacing(real, (method, made) => (...args) => {
+    const call = { method, args };
+    calls.push(call);
+    return answer(call, () => made(...args) as Promise<unknown>);
+  });
 });
 afterEach(() => { cleanup(); localStorage.clear(); delete (window as Partial<Window>).requestIdleCallback; });
 
 let qc: QueryClient;
 async function open() {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_SECOND_BUDGET_ID}/accounts/tr-spending`]}><App /></MemoryRouter>
-    </QueryClientProvider>,
-  );
+  qc = openApp(`/b/${FIXTURE_SECOND_BUDGET_ID}/accounts/tr-spending`);
   await box(0);
   const { transactions } = await server.api.forBudget(FIXTURE_SECOND_BUDGET_ID).getRegister('tr-spending', {});
   for (const t of transactions) ids[-t.amountCents - 10000] = t.id;

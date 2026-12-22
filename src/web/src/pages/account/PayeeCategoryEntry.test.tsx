@@ -1,58 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Api, BudgetApi } from '../../api/api';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { Api } from '../../api/api';
+import { replacing } from '../../testApi';
 
 // The payee's category on waiting bank rows (SPEC 4.12, "The payee's category"): a row arriving on a known payee, or moved to one
 // by a payee rule, already holds the category the edit row's fill would give, and the edit row's Suggested list shows the payee's
 // categories from the server. The whole app against the invented server, fresh for each test; the payee search can be held.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 /** Payee searches wait for `release` while `held` is set; the categories read waits while `categoriesHeld` is set. */
 let held: Promise<void> | null = null;
 let categoriesHeld: Promise<void> | null = null;
 let writes: { method: string; args: unknown[] }[] = [];
-function holding(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k];
-            if (typeof fn !== 'function') return fn;
-            const call = (args: unknown[]) => (fn as (...a: unknown[]) => Promise<unknown>).apply(t, args);
-            if (k === 'searchPayees') return async (...args: unknown[]) => { const answer = await call(args); if (held) await held; return answer; };
-            if (k === 'listCategories') return async (...args: unknown[]) => { const answer = await call(args); if (categoriesHeld) await categoriesHeld; return answer; };
-            if (k === 'updateTransaction') return (...args: unknown[]) => { writes.push({ method: k, args }); return call(args); };
-            return fn;
-          },
-        });
-      };
-    },
-  });
-}
+const holding = (api: Api) => replacing(api, (method, real) => {
+  if (method === 'searchPayees') return async (...args) => { const answer = await real(...args); if (held) await held; return answer; };
+  if (method === 'listCategories') return async (...args) => { const answer = await real(...args); if (categoriesHeld) await categoriesHeld; return answer; };
+  if (method === 'updateTransaction') return (...args) => { writes.push({ method, args }); return real(...args); };
+  return undefined;
+});
 
 function open(account = 'everyday') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);
 }
 
 const RAW = 'INVENTED MART 5434 NOWHERE';

@@ -1,57 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Api, BudgetApi } from '../../api/api';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { Api } from '../../api/api';
 import { registerViewKey } from '../../budgets/paths';
+import { recording } from '../../testApi';
 
 // Entering a split (owner, 2 December 2026; mockups/register.html): Split as a button pinned under the Category list, Split
 // in the row menu, Enter walking down the lines, and a click on an idle split's line opening that line's box. The whole
 // app against the invented server; writes are recorded.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 let writes: { method: string; args: unknown[] }[] = [];
 const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions', 'deleteTransaction']);
-function recording(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k];
-            if (!WRITES.has(k) || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => { writes.push({ method: k, args }); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
-          },
-        });
-      };
-    },
-  });
-}
 
 let plain: Api;
 function open() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
 }
 
-beforeEach(() => { sessionStorage.clear(); writes = []; plain = createFixtureApi({ signedIn: true }); server.api = recording(plain); });
+beforeEach(() => { sessionStorage.clear(); writes = []; plain = createFixtureApi({ signedIn: true }); server.api = recording(plain, WRITES, (w) => writes.push(w)); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 const ready = () => waitFor(() => expect(document.querySelector('td[title="Living: Fuel"]')).toBeTruthy());

@@ -1,51 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api, BudgetApi } from '../../api/api';
+import { replacing } from '../../testApi';
 
 // A reconciled row's category may change without an unlock (owner, 2 December 2026; SPEC 4.4, ReconciledLock): in the
 // account register Edit on a reconciled row asks first (owner, 4 December 2026), and Change category opens the edit row with
 // only Category to type in; Unlock and edit is the way to anything else.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 const { ApiError } = await import('../../api');
 
 let updates: unknown[][] = [];
 let previews: unknown[][] = [];
-function recording(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k];
-            if (typeof fn !== 'function' || (k !== 'updateTransaction' && k !== 'previewTransactionMoves')) return fn;
-            return (...args: unknown[]) => { (k === 'updateTransaction' ? updates : previews).push(args); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
-          },
-        });
-      };
-    },
-  });
-}
+const recording = (api: Api) => replacing(api, (method, real) => {
+  const sent = method === 'updateTransaction' ? updates : method === 'previewTransactionMoves' ? previews : null;
+  return sent ? (...args) => { sent.push(args); return real(...args); } : undefined;
+});
 
 function open(account = 'everyday') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}><App /></MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);
 }
 
 beforeEach(() => { sessionStorage.clear(); updates = []; previews = []; server.api = recording(createFixtureApi({ signedIn: true })); });
@@ -150,10 +126,8 @@ describe('a reconciled row in the account register', () => {
     // allocation): its answer names no month moved, so the toast says nothing moved and gives the server's words for November.
     const real = server.api;
     const leftOut = { month: '2026-11', words: 'November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.' };
-    server.api = new Proxy(real, { get: (t, k: string) => (k !== 'forBudget' ? (t as unknown as Record<string, unknown>)[k]
-      : (id: string) => new Proxy(real.forBudget(id), { get: (b, m: string) => (m === 'updateTransaction'
-        ? async (...args: Parameters<BudgetApi['updateTransaction']>) => ({ ...(await b.updateTransaction(...args)), allocationMoves: { months: [], leftOut: [leftOut] } })
-        : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
+    server.api = replacing(real, (method, made) => method !== 'updateTransaction' ? undefined
+      : async (...args) => ({ ...(await (made(...args) as ReturnType<BudgetApi['updateTransaction']>)), allocationMoves: { months: [], leftOut: [leftOut] } }));
     open();
     clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();
@@ -215,10 +189,8 @@ describe('a reconciled row in the account register', () => {
 
   it('shows the server’s words in the edit row when it refuses for another reason', async () => {
     const real = server.api;
-    server.api = new Proxy(real, { get: (t, k: string) => (k !== 'forBudget' ? (t as unknown as Record<string, unknown>)[k]
-      : (id: string) => new Proxy(real.forBudget(id), { get: (b, m: string) => (m === 'updateTransaction'
-        ? () => Promise.reject(new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.'))
-        : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
+    server.api = replacing(real, (method) => method !== 'updateTransaction' ? undefined
+      : () => Promise.reject(new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.')));
     open();
     clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { FixtureOptions } from '../../api/fixtures';
 
@@ -9,18 +9,10 @@ import type { FixtureOptions } from '../../api/fixtures';
 // "AI" after the category in both registers, All accounts' banner, filter and Checked. The whole app against the invented
 // server, fresh for each test; a test may replace one budget call (`server.budget`).
 const server = vi.hoisted(() => ({ api: null as unknown as Api, budget: {} as Record<string, unknown> }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const forBudget = (id: string) => {
-    const made = server.api.forBudget(id) as unknown as Record<string, unknown>;
-    return new Proxy(made, { get: (t, key: string) => (key in server.budget ? server.budget[key] : t[key]) });
-  };
-  const api = new Proxy({}, { get: (_t, key: string) => (key === 'forBudget' ? forBudget : (server.api as unknown as Record<string, unknown>)[key]) }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, HOUSEHOLD_ASSISTANT_MARKS } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 const { keys } = await import('../../queries');
 
 const B = FIXTURE_BUDGET_ID;
@@ -38,12 +30,7 @@ function start(options: FixtureOptions = { assistantMarks: HOUSEHOLD_ASSISTANT_M
   server.api = createFixtureApi({ signedIn: true, ...options });
 }
 function open(path: string) {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[path]}><App /><Probe /></MemoryRouter>
-    </QueryClientProvider>,
-  );
+  qc = openApp(path, <Probe />);
 }
 const all = (search = '') => open(`/b/${B}/accounts/all${search}`);
 const idle = async () => { await act(async () => {}); await waitFor(() => expect(qc.isFetching()).toBe(0)); };

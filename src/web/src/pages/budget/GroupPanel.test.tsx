@@ -1,30 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../../api/api';
 import { budgetViewKey } from '../../budgets/paths';
 
 // The group panel on the budget page (owner, 4 December 2026; mockups/hidden.html, "Group panel"): a group's name renames,
 // hides or deletes it. The whole app runs against the invented server, fresh for each test.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { reportBudgetGone } = await import('../../api/budgetGone');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 const { FIXTURE_MONTH } = await import('../../api/fixtures/seed');
 
 const must = <T,>(v: T | null | undefined): T => { if (v === null || v === undefined) throw new Error('missing'); return v; };
 function open(layout: 'list' | 'runway' = 'list') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${FIXTURE_MONTH}`]}><App /></MemoryRouter></QueryClientProvider>);
-  return qc;
+  return openApp(`/b/${FIXTURE_BUDGET_ID}/budget?month=${FIXTURE_MONTH}`);
 }
 const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 const region = () => screen.findByRole('region', { name: /^(Categories|Runway)$/ });
