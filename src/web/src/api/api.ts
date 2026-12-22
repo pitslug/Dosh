@@ -281,7 +281,6 @@ export interface BudgetApi {
   categoryMoves(month: IsoMonth, categoryId: Id): Promise<CategoryMoves>;
 
   // 4.7 Settings
-  getSettings(): Promise<Settings>;
   updateSettings(body: Settings): Promise<Settings>;
 
   // 4.11 Import from YNAB (admin only). The token goes straight from its form field into the body and nowhere else.

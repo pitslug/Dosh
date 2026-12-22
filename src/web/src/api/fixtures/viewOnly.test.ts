@@ -10,7 +10,7 @@ const viewer = (onBudgetViewOnly?: (budgetId: string, words: string) => void) =>
  * openfeed), so a viewer is refused them as any write is.
  */
 const OPEN = [
-  'categoryMoves', 'categoryTransactions', 'getAssistant', 'getBudget', 'getLoanScenario', 'getNeed', 'getRegister', 'getReport', 'getRunway', 'getSettings', 'getValuations',
+  'categoryMoves', 'categoryTransactions', 'getAssistant', 'getBudget', 'getLoanScenario', 'getNeed', 'getRegister', 'getReport', 'getRunway', 'getValuations',
   'listAccounts', 'listAllPayees', 'listAllTransactions', 'listBankConnections', 'listCategories', 'listLoanRates', 'listLoanScenarios',
   'listScheduledItems', 'runLoanSimulation', 'searchPayees', 'startLoanSimulation',
 ];

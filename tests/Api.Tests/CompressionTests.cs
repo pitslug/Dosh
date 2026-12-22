@@ -2,8 +2,12 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using Budgeting.Api.Tests.Budgets;
+using Budgeting.Api.WebClient;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.ResponseCompression;
 
 namespace Budgeting.Api.Tests;
 
@@ -25,6 +29,7 @@ public sealed class CompressionTests : IDisposable
         File.WriteAllText(Path.Combine(_webRoot, "assets", "index-B4x9Qz1a.js"), Script);
         File.WriteAllText(Path.Combine(_webRoot, "phone", "_expo", "index-0123abcd.js"), Script);
         File.WriteAllBytes(Path.Combine(_webRoot, "phone", "assets", "font.0123abcd.woff2"), new byte[4000]);
+        File.WriteAllBytes(Path.Combine(_webRoot, "phone", "assets", "font.0123abcd.ttf"), new byte[4000]);
     }
 
     public void Dispose()
@@ -104,25 +109,63 @@ public sealed class CompressionTests : IDisposable
         Assert.Empty(response.Content.Headers.ContentEncoding);
     }
 
+    /// <summary>Each answers 200 with a kind of content that would be compressed if its address were named, so none passes for another reason.</summary>
     [Theory]
     [InlineData("/api/auth/config")]
     [InlineData("/api/auth/me")]
-    [InlineData("/api/budgets-elsewhere")]
     [InlineData("/api/users")]
-    [InlineData("/api/invites")]
+    [InlineData("/api/users/invites")]
     [InlineData("/api/bank-feed")]
-    [InlineData("/.well-known/jwks.json")]
-    [InlineData("/mcp")]
     [InlineData("/")]
     [InlineData("/budget")]
     [InlineData("/phone/")]
-    [InlineData("/phone/assets/font.0123abcd.woff2")]
     public async Task Anything_else_is_sent_as_it_is(string path)
     {
         using var host = Host();
-        using var response = await Client(host).GetAsync(path);
+        var admin = await BudgetKit.AddUserAsync(host.Services, "compression.admin", isAdmin: true);
+        using var response = await TestHost.As(Client(host), admin).GetAsync(path);
 
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(response.Content.Headers.ContentType?.MediaType, ResponseCompressionDefaults.MimeTypes);
         Assert.Empty(response.Content.Headers.ContentEncoding);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/budgets", true)]
+    [InlineData("GET", "/api/budgets/1/accounts", true)]
+    [InlineData("GET", "/assets/index.js", true)]
+    [InlineData("GET", "/phone/_expo/index.js", true)]
+    [InlineData("GET", "/phone/assets/font.ttf", true)]
+    [InlineData("HEAD", "/api/budgets", false)]
+    [InlineData("POST", "/api/budgets/1/assistant/key", false)]
+    [InlineData("PUT", "/api/budgets/1/assistant/payees", false)]
+    [InlineData("GET", "/api/budgets-elsewhere", false)]
+    [InlineData("GET", "/api/assets/index.js", false)]
+    [InlineData("GET", "/mcp", false)]
+    [InlineData("POST", "/mcp", false)]
+    [InlineData("GET", "/app-sign-in", false)]
+    [InlineData("GET", "/.well-known/jwks.json", false)]
+    [InlineData("GET", "/api/auth/settings", false)]
+    [InlineData("GET", "/phone/manifest.webmanifest", false)]
+    public void What_may_be_compressed_is_named_and_nothing_else_is(string method, string path, bool may)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Method = method;
+        request.Path = path;
+
+        Assert.Equal(may, CompressionFeature.MayCompress(request));
+    }
+
+    [Fact]
+    public async Task The_phone_versions_fonts_are_compressed_and_a_font_already_compressed_is_not()
+    {
+        using var host = Host();
+        using var plain = await Client(host).GetAsync("/phone/assets/font.0123abcd.ttf");
+        using var packed = await Client(host).GetAsync("/phone/assets/font.0123abcd.woff2");
+
+        Assert.Equal("gzip", Assert.Single(plain.Content.Headers.ContentEncoding));
+        Assert.Equal(HttpStatusCode.OK, packed.StatusCode);
+        Assert.Empty(packed.Content.Headers.ContentEncoding);
     }
 
     [Fact]

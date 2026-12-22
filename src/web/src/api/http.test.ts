@@ -308,7 +308,7 @@ describe('signInUrl', () => {
     const f = fakeFetch(200, []);
     const api = createHttpApi({ fetch: f });
     await api.forBudget('b 2').listAccounts();
-    await api.forBudget('b1').getSettings();
+    await api.forBudget('b1').updateSettings({ weekCountWeekday: 'monday' });
     await api.forBudget('b1').ingest('a1', { source: 'test', transactions: [] });
     await api.listBudgets();
     await api.createBudget('Test');
@@ -317,7 +317,7 @@ describe('signInUrl', () => {
     await api.deleteBudget('b1', { confirmName: 'Renamed', currentPassword: 'pw' });
     await api.setUserBudgets('u1', { budgets: [{ budgetId: 'b1', access: 'view' }] });
     expect(f.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
-      ['/api/budgets/b%202/accounts', 'GET'], ['/api/budgets/b1/settings', 'GET'], ['/api/budgets/b1/ingest/accounts/a1/transactions', 'POST'],
+      ['/api/budgets/b%202/accounts', 'GET'], ['/api/budgets/b1/settings', 'PUT'], ['/api/budgets/b1/ingest/accounts/a1/transactions', 'POST'],
       ['/api/budgets', 'GET'], ['/api/budgets', 'POST'], ['/api/budgets/b1', 'PATCH'], ['/api/budgets/b1', 'DELETE'], ['/api/users/u1/budgets', 'PUT'],
     ]);
     // The confirming name and the password travel in the body, never the address.

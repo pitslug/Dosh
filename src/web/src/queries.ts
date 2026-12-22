@@ -183,11 +183,9 @@ export function useInvalidateHidden() {
  */
 export function useInvalidateMerge() {
   const qc = useQueryClient();
-  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
-    keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId), keys.categoryTransactionsAll(budgetId),
-    keys.payeeList(budgetId), keys.payeesAll(budgetId), keys.reportsAll(budgetId),
-  ]);
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [...moneyKeys(budgetId), keys.categories(budgetId), keys.scheduled(budgetId)]);
 }
+
 /**
  * After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure, and the
  * reports, which show categories by name under their group and parent.
