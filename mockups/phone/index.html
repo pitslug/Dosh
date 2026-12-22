@@ -336,11 +336,11 @@ const tabs = () => `<nav class="tabs" aria-label="Main"><button data-a="tab" dat
 /* Sample values only: nothing can be typed on these two screens. */
 /* The password box's eye: a real button, the box starts hidden whenever it is drawn afresh (docs/SPEC.md 4.44). */
 const secret = () => `<label>Password<span class="secret"><input id="pwd" readonly value="${S.shown ? 'correct horse' : '\u2022'.repeat(13)}"><button class="eye" data-a="eye" aria-label="${S.shown ? 'Hide password' : 'Show password'}" aria-pressed="${!!S.shown}">${S.shown ? ICON.eyeOff : ICON.eye}</button></span></label>`;
-/* step 1 and 2: the Android app; 'web' and 'weboff': the phone version on the web, which has no address page and no single sign-on */
+/* step 1 and 2: the Android app; 'web' and 'weboff': the phone version on the web, which has no address page */
 const signin = step => `<div class="screen sign">${MARK}${step === 1
   ? `<h1>Connect to your Dosh</h1><label>Server address<input id="srv" readonly value="dosh.example.net"></label><button class="btn" data-a="sign2">Continue</button>`
-  : step === 'weboff' ? `<h1>Sign in</h1><p>This server signs in with Single sign-on. Use the full site.</p><button class="btn" data-a="fullsite">Full site</button>`
-  : step === 'web' ? `<h1>Sign in</h1><label>Username<input id="usr" readonly value="alex"></label>${secret()}<button class="btn" data-a="signed">Sign in</button><button class="link full" data-a="fullsite">Full site</button>`
+  : step === 'weboff' ? `<h1>Sign in</h1><button class="btn ghost" data-a="signed">Use single sign-on</button><button class="link full" data-a="fullsite">Full site</button>`
+  : step === 'web' ? `<h1>Sign in</h1><label>Username<input id="usr" readonly value="alex"></label>${secret()}<button class="btn" data-a="signed">Sign in</button><button class="btn ghost" data-a="signed">Use single sign-on</button><button class="link full" data-a="fullsite">Full site</button>`
   : `<h1>Sign in</h1><button class="link" data-a="sign1">dosh.example.net</button><label>Username<input id="usr" readonly value="alex"></label>${secret()}<button class="btn" data-a="signed">Sign in</button><button class="btn ghost" data-a="signed">Use single sign-on</button>`}</div>`;
 
 /* ---------- sheets ---------- */

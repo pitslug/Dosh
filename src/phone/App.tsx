@@ -14,11 +14,12 @@ import { SignedIn } from './src/SignedIn';
 import { Mark } from './src/ui/Mark';
 import { Button, Icon } from './src/ui/parts';
 import { C, F } from './src/ui/theme';
+import { leaveToSignOn, takeRefusal } from './src/webSignOn';
 import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies, saveServer, savedServer, signInWith, signOut, signOutOnWeb, swap, takeTrip, whoIs } from './src/session';
 
 /**
  * Step 1 of docs/SPEC.md 4.41: connect, sign in either way, stay signed in. The budget's screens take the last one's place. On
- * the web (4.44) there is no address page, the server being the page's own origin, and signing in is by password only.
+ * the web (4.44) there is no address page, the server being the page's own origin, and single sign-on is the website's own trip.
  */
 type Screen =
   | { at: 'starting' }
@@ -81,6 +82,14 @@ export default function App() {
     }
   }, []);
 
+  // The web version's refused single sign-on (docs/SPEC.md 4.44), kept until a page can say it: with no answer, Try again comes first.
+  const refusal = useRef('');
+  /** Ends a turn at where the server stands, saying the refusal on the sign-in page and dropping it once signed in. */
+  const arrive = useCallback((end: (last: Screen, why?: string) => void, now: Screen) => {
+    end(now, now.at === 'signIn' ? refusal.current : '');
+    if (now.at !== 'unreachable') refusal.current = '';
+  }, []);
+
   /** The browser came back (docs/SPEC.md 4.41). An address the app started nothing for is ignored, and answers false. */
   const comeBack = useCallback(async (url: string | null): Promise<boolean> => {
     const back = url ? readReturn(url) : { kind: 'other' as const };
@@ -106,7 +115,8 @@ export default function App() {
   useEffect(() => {
     if (web) {
       const end = step(true);
-      void look(window.location.origin).then((now) => end(now));
+      refusal.current = takeRefusal();
+      void look(window.location.origin).then((now) => arrive(end, now));
       return;
     }
     void (async () => {
@@ -117,10 +127,10 @@ export default function App() {
       const at = await savedServer();
       end(at ? await look(at) : { at: 'address' });
     })();
-  }, [comeBack, look, step]);
+  }, [arrive, comeBack, look, step]);
 
   useEffect(() => {
-    if (web) return; // no single sign-on on the web, so nothing comes back
+    if (web) return; // the server sends the browser back to the page itself, which opens afresh
     const heard = Linking.addEventListener('url', ({ url }) => void comeBack(url));
     return () => heard.remove();
   }, [comeBack]);
@@ -162,6 +172,7 @@ export default function App() {
 
   async function singleSignOn(config: AuthConfig) {
     if (working.current) return;
+    if (web) { leaveToSignOn(); return; } // nothing is marked busy: the browser may bring this page back as it was
     const end = step(true);
     try {
       const start = await beginTrip(server);
@@ -216,7 +227,7 @@ export default function App() {
           {screen.at === 'starting' && <ActivityIndicator color={C.nowBg} size="large" accessibilityLabel="Connecting" />}
           {screen.at === 'unreachable' && <>
             <Title>{CANT_REACH}</Title>
-            <Button dark label="Try again" onPress={() => { const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => end(now)); }} />
+            <Button dark label="Try again" onPress={() => { const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => arrive(end, now)); }} />
             {!web && <Button dark ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />}
           </>}
           {screen.at === 'stillIn' && <>
@@ -237,15 +248,12 @@ export default function App() {
               <Box label="Username" value={username} onChangeText={setUsername} autoComplete="username" />
               <Box label="Password" value={password} onChangeText={setPassword} secret sent={sent} autoComplete="current-password" onSubmitEditing={() => void signIn()} />
             </>}
-            {web && !screen.config.passwordEnabled && <Text style={styles.note}>{`This server signs in with ${screen.config.oidcLabel}. Use the full site.`}</Text>}
             {said}
             {screen.config.passwordEnabled && <Button dark label="Sign in" busy={busy} onPress={() => void signIn()} />}
-            {!web && screen.config.oidcEnabled && (screen.config.appSignIn
+            {screen.config.oidcEnabled && (web || screen.config.appSignIn
               ? <Button dark ghost label={screen.config.oidcLabel} busy={busy} onPress={() => void singleSignOn(screen.config)} />
               : <Text style={styles.note}>Update your server to use single sign-on here.</Text>)}
-            {web && (screen.config.passwordEnabled
-              ? <Pressable accessibilityRole="button" onPress={openFullSite} style={styles.full}><Text style={styles.link}>Full site</Text></Pressable>
-              : <Button dark label="Full site" onPress={openFullSite} />)}
+            {web && <Pressable accessibilityRole="button" onPress={openFullSite} style={styles.full}><Text style={styles.link}>Full site</Text></Pressable>}
           </>}
           {screen.at === 'waiting' && <>
             <Title>Sign-in isn't finished</Title>

@@ -23,6 +23,7 @@ const server = {
 
 beforeEach(() => {
   window.localStorage.clear();
+  window.history.replaceState(null, '', '/phone/');
   document.title = '';
   Object.assign(server, { signedIn: false, config: CONFIG, calls: [], me: null, logout: null, configAnswer: null });
   jest.spyOn(page, 'open').mockImplementation(() => undefined);
@@ -82,20 +83,78 @@ describe('opening the phone version', () => {
 });
 
 describe('signing in on the web', () => {
-  it('is a password only: no single sign-on button', async () => {
+  it('takes a password, with no single sign-on button while the server has none', async () => {
+    server.config = { ...CONFIG, oidcEnabled: false };
     render(<App />);
     expect(await screen.findByLabelText('Password')).toBeTruthy();
     expect(screen.queryByText('Single sign-on')).toBeNull();
-    expect(screen.queryByText('Update your server to use single sign-on here.')).toBeNull();
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alex' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
   });
-  it('with passwords off says to use the full site, with no form', async () => {
+  it('leaves for the provider through the server, to come back to the phone version, and can be pressed again', async () => {
+    // `appSignIn` is the Android app's: the web version's trip is the website's own, so it makes no difference here
+    server.config = { ...CONFIG, oidcLabel: 'Hill Sign-in', appSignIn: false };
+    render(<App />);
+    const button = await screen.findByRole('button', { name: 'Hill Sign-in' });
+    fireEvent.click(button);
+    expect(page.open).toHaveBeenCalledWith('/api/auth/oidc/start?returnUrl=/phone/');
+    fireEvent.click(button); // the browser brought the page back (Back, or an iPhone's Done)
+    expect(page.open).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Update your server to use single sign-on here.')).toBeNull();
+    expect(screen.queryByText("Sign-in isn't finished")).toBeNull();
+  });
+  it('does not leave while a password is being checked', async () => {
+    const real = global.fetch;
+    let answer: () => void = () => undefined;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('/auth/login')
+      ? new Promise<Response>((done) => { answer = () => { server.signedIn = true; done(new Response(null, { status: 204 })); }; }) : real(input, init))) as typeof fetch;
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Single sign-on' }));
+    expect(page.open).not.toHaveBeenCalled();
+    await act(async () => { answer(); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('says a refused single sign-on once, and takes its code out of the address', async () => {
+    window.history.replaceState(null, '', '/phone/?error=oidc_no_account');
+    const { unmount } = render(<App />);
+    expect(await screen.findByText('Your single sign-on identity has no account here. Ask the administrator to add you.')).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe('/phone/');
+    unmount();
+    render(<App />);
+    await screen.findByLabelText('Password');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('keeps a refusal\'s words until a sign-in page can say them, when the first read gets no answer', async () => {
+    server.me = noAnswer;
+    window.history.replaceState(null, '', '/phone/?error=oidc_no_account');
+    render(<App />);
+    expect(await screen.findByText("Can't reach your server.")).toBeTruthy();
+    server.me = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Your single sign-on identity has no account here. Ask the administrator to add you.')).toBeTruthy();
+  });
+  it('says nothing for a code it does not know', async () => {
+    window.history.replaceState(null, '', '/phone/?error=call%20this%20number');
+    render(<App />);
+    await screen.findByLabelText('Password');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+  it('goes straight in, saying nothing, when a refusal comes back to someone signed in', async () => {
+    server.signedIn = true;
+    window.history.replaceState(null, '', '/phone/?error=oidc_failed');
+    render(<App />);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(window.location.search).toBe('');
+  });
+  it('with passwords off offers single sign-on and the full site, with no form', async () => {
     server.config = { ...CONFIG, passwordEnabled: false, oidcLabel: 'Hill Sign-in' };
     render(<App />);
-    expect(await screen.findByText('This server signs in with Hill Sign-in. Use the full site.')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Hill Sign-in' })).toBeTruthy();
     expect(screen.queryByLabelText('Username')).toBeNull();
     expect(screen.queryByLabelText('Password')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
