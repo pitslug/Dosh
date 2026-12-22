@@ -9,7 +9,7 @@ vi.mock('../api', async (importOriginal) => {
     ...real,
     useFixtures: true,
     api: {
-      getAuthConfig: () => Promise.resolve({ appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: '', needsSetup: false, oidcIconUrl: null }),
+      getAuthConfig: () => Promise.resolve({ appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: '', needsSetup: false, oidcIconUrl: null, phoneVersion: true }),
     },
   };
 });

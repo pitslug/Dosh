@@ -35,7 +35,7 @@ export function PhoneMove({ children, leave = replaceAddress }: { children: Reac
   useEffect(() => {
     if (decision !== 'wait' || !facts) return;
     if (config) {
-      const move = shouldMoveToPhone({ ...facts, needsSetup: config.needsSetup, phoneVersion: config.phoneVersion });
+      const move = shouldMoveToPhone({ ...facts, needsSetup: config.needsSetup, phoneVersion: config.phoneVersion === true });
       setDecision(move ? 'move' : 'stay');
       if (move) leave(PHONE_PATH);
     } else if (!isPending) {
