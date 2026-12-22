@@ -161,4 +161,80 @@ public class OidcRoundTripTests
 
         Assert.Equal("/login?error=oidc_setup_required", callback.Headers.Location!.OriginalString);
     }
+
+    [Fact]
+    public async Task A_sign_in_begun_in_the_phone_version_comes_back_to_it_signed_in()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("AUTH_PASSWORD_ENABLED", "false")));
+        var client = app.Client();
+
+        var callback = await app.RoundTripAsync(client, "/api/auth/oidc/start?returnUrl=/phone/", "first-subject", preferredUsername: "first.person");
+
+        Assert.Equal("/phone/", callback.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    /// <summary>The website's sign-in page is outside the phone's home-screen app (docs/SPEC.md 4.44).</summary>
+    [Fact]
+    public async Task A_sign_in_begun_in_the_phone_version_and_refused_at_the_callback_comes_back_to_it_with_the_code()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        await AuthApp.SetUpAdminAsync(app.Client());
+
+        var refused = await app.RoundTripAsync(app.Client(), "/api/auth/oidc/start?returnUrl=/phone/", "a-stranger");
+        Assert.Equal("/phone/?error=oidc_no_account", refused.Headers.Location!.OriginalString);
+
+        app.Stub.TokenEndpointFails = true;
+        var failed = await app.RoundTripAsync(app.Client(), "/api/auth/oidc/start?returnUrl=/phone/", "a-stranger");
+        Assert.Equal("/phone/?error=oidc_failed", failed.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task A_sign_in_begun_in_the_phone_version_whose_provider_cannot_be_used_comes_back_to_it_with_the_code()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        app.Stub.DiscoveryIssuerOverride = "https://impostor.example.test";
+
+        var start = await app.Client().GetAsync("/api/auth/oidc/start?returnUrl=/phone/");
+
+        Assert.Equal("/phone/?error=oidc_failed", start.Headers.Location!.OriginalString);
+    }
+
+    /// <summary>A page left open since before single sign-on was turned off: a problem body would strand a home-screen app.</summary>
+    [Fact]
+    public async Task A_sign_in_begun_in_the_phone_version_while_single_sign_on_is_off_comes_back_to_it_with_the_code()
+    {
+        await using var app = AuthApp.Start();
+
+        var start = await app.Client().GetAsync("/api/auth/oidc/start?returnUrl=/phone/");
+
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        Assert.Equal("/phone/?error=oidc_settings_changed", start.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/auth/oidc/start?returnUrl=/budget")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_callback_whose_cookie_has_gone_still_comes_back_to_the_phone_version_and_one_with_no_readable_state_to_the_website()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var start = await app.Client().GetAsync("/api/auth/oidc/start?returnUrl=/phone/");
+        var state = QueryHelpers.ParseQuery(start.Headers.Location!.Query)["state"].ToString();
+
+        var noCookie = await app.Client().GetAsync($"/signin-oidc?code=test-code&state={Uri.EscapeDataString(state)}");
+        Assert.Equal("/phone/?error=oidc_failed", noCookie.Headers.Location!.OriginalString);
+
+        var noState = await app.Client().GetAsync("/signin-oidc?code=test-code&state=unreadable");
+        Assert.Equal("/login?error=oidc_settings_changed", noState.Headers.Location!.OriginalString);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("/")]
+    [InlineData("/phone")]
+    [InlineData("/phone/x")]
+    [InlineData("/phone/?a=b")]
+    [InlineData("//phone/")]
+    [InlineData("https://phone/")]
+    public void A_refused_sign_in_with_any_other_return_goes_to_the_websites_sign_in_page(string? returnUrl) =>
+        Assert.Equal("/login?error=oidc_failed", OidcSetup.FailureTarget(OidcFlowMode.SignIn, returnUrl, OidcSetup.ErrorFailed));
 }

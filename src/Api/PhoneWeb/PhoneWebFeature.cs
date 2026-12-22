@@ -21,6 +21,10 @@ namespace Budgeting.Api.PhoneWeb;
 public sealed class PhoneWebFeature : IFeature
 {
     public const string PagePath = "/phone";
+
+    /// <summary>The page's own address: where a home-screen icon opens it, and where its single sign-on comes back to.</summary>
+    public const string Start = PagePath + "/";
+
     public const string ManifestPath = "/phone/manifest.webmanifest";
 
     /// <summary>The phone page, relative to the web root.</summary>
@@ -99,8 +103,8 @@ public sealed class PhoneWebFeature : IFeature
     {
         ["name"] = appName,
         ["short_name"] = appName,
-        ["start_url"] = PagePath + "/",
-        ["scope"] = PagePath + "/",
+        ["start_url"] = Start,
+        ["scope"] = Start,
         ["display"] = "standalone",
         ["background_color"] = Colour,
         ["theme_color"] = Colour,

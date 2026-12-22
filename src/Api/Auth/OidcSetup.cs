@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Budgeting.Api.Data;
 using Budgeting.Api.Logging;
+using Budgeting.Api.PhoneWeb;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -18,8 +19,8 @@ namespace Budgeting.Api.Auth;
 public static class OidcSetup
 {
     /// <summary>
-    /// Codes passed back to the web client as <c>?error=...</c>: to <c>/login</c> after a sign-in, or to the page
-    /// that started a link or re-authentication. Never free text, so a crafted link cannot put words on the page.
+    /// Codes passed back to the web client as <c>?error=...</c>: to <c>/login</c> (or the phone
+    /// version, <see cref="FailureTarget"/>) after a sign-in, or to the page that started a link or re-authentication. Never free text, so a crafted link cannot put words on the page.
     /// </summary>
     public const string ErrorNoAccount = "oidc_no_account";
     public const string ErrorDisabled = "oidc_disabled";
@@ -71,10 +72,13 @@ public static class OidcSetup
         _ => ErrorFailed,
     };
 
-    /// <summary>Where a refused or failed round trip sends the browser.</summary>
+    /// <summary>
+    /// Where a refused or failed round trip sends the browser. A sign-in begun in the phone version on the web goes back to it
+    /// (docs/SPEC.md 4.44), because the website's sign-in page is outside a phone's home-screen app.
+    /// </summary>
     public static string FailureTarget(OidcFlowMode mode, string? returnUrl, string code) => mode switch
     {
-        OidcFlowMode.SignIn => "/login?error=" + code,
+        OidcFlowMode.SignIn => (returnUrl == PhoneWebFeature.Start ? PhoneWebFeature.Start : "/login") + "?error=" + code,
         OidcFlowMode.Join => OidcFlow.JoinPath + "?error=" + code,
         OidcFlowMode.App => AppAddress.SignedIn + "?error=" + code,
         _ => OidcFlow.ReturnWithError(returnUrl, code),

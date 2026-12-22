@@ -201,9 +201,7 @@ The same screens as the Android app, served by your Dosh server: nothing to down
 
 1. Open your Dosh address in the phone's browser. A phone is taken to the phone version.
 2. Add it to the home screen: on an iPhone, Safari's **Share** button, then **Add to Home Screen**; on Android, Chrome's menu, then **Add to home screen**.
-3. Open it from the icon and sign in with your username and password.
-
-The phone version signs in with a password only. If your server signs in only with single sign-on, use the full site in the phone's browser instead.
+3. Open it from the icon and sign in as you do on the website: with your username and password, or with single sign-on if your server has it.
 
 **Full site** in the menu opens the website, and this browser stays on it. **Phone version** in the website's budget menu brings it back.
 

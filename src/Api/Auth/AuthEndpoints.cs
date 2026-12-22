@@ -1,5 +1,6 @@
 using Budgeting.Api.Data;
 using Budgeting.Api.Logging;
+using Budgeting.Api.PhoneWeb;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -305,7 +306,14 @@ public static class AuthEndpoints
             if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.App, null, OidcSetup.ErrorNeedsHttps));
             return await ChallengeAsync(http, OidcFlow.AppProperties(current.Version, app), OidcFlowMode.App);
         }
-        if (!current.OidcEnabled) return OidcNotSetUp();
+        if (!current.OidcEnabled)
+        {
+            // The phone version stays open for days, so its button can outlast the setting, and a problem body would strand a
+            // home-screen app outside its own pages (docs/SPEC.md 4.44).
+            return returnUrl == PhoneWebFeature.Start
+                ? Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.SignIn, returnUrl, OidcSetup.ErrorSettingsChanged))
+                : OidcNotSetUp();
+        }
         if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.SignIn, returnUrl, OidcSetup.ErrorNeedsHttps));
         return await ChallengeAsync(http, OidcFlow.SignInProperties(returnUrl ?? "/", current.Version), OidcFlowMode.SignIn);
     }

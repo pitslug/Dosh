@@ -38,6 +38,9 @@ public class PlainHttpTests
         Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
         Assert.Equal("/login?error=oidc_needs_https", signIn.Headers.Location!.OriginalString);
 
+        var phone = await At(app, "http://budget.example.test").GetAsync("/api/auth/oidc/start?returnUrl=/phone/");
+        Assert.Equal("/phone/?error=oidc_needs_https", phone.Headers.Location!.OriginalString);
+
         var reauth = await admin.GetAsync("/api/auth/oidc/reauth/start?returnUrl=/settings");
         Assert.Equal(HttpStatusCode.Redirect, reauth.StatusCode);
         Assert.Equal("/settings?error=oidc_needs_https", reauth.Headers.Location!.OriginalString);

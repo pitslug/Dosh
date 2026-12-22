@@ -466,7 +466,7 @@ export const DAYS_OF_CASH_TIP = 'Cash held, less what you owe on cards, divided 
 export const UNTIL_PAY_TOOLTIP = 'Funds every category to the day before next pay, most critical first. Asks before taking Unallocated below zero.';
 export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.';
 
-/** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1, 4.1d). */
+/** Messages for the codes the server puts on /login?error=, or /phone/?error=, when single sign-on is refused (SPEC 4.1, 4.1d, 4.44). */
 export const SIGN_IN_ERROR: Record<string, string> = {
   oidc_no_account: 'Your single sign-on identity has no account here. Ask the administrator to add you.',
   oidc_disabled: 'Your account here has been turned off. Ask the administrator.',
