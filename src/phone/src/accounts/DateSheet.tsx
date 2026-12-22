@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { IsoDate } from '../../../web/src/api/types';
 import { calendarWeeks, FIRST_DATE, LAST_DATE, longDate, monthYear, parseIso, shiftMonthKeepingDay, toIso } from '../../../web/src/dates';
-import { Icon, T } from '../ui/parts';
+import { Icon, T, stateOf } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
 import { C } from '../ui/theme';
 
@@ -21,7 +21,7 @@ export function DateSheet({ value, onPick, onClose }: { value: IsoDate; onPick: 
           {week.map((d) => {
             const iso = toIso(d), on = iso === value, other = d.getMonth() !== month.getMonth(), off = iso < FIRST_DATE || iso > LAST_DATE;
             return (
-              <Pressable key={iso} accessibilityRole="button" accessibilityLabel={`${longDate(d)} ${d.getFullYear()}${iso === today ? ', today' : ''}`} accessibilityState={{ selected: on, disabled: off }} disabled={off} onPress={() => onPick(iso)} style={[s.cell, on && s.on]}>
+              <Pressable key={iso} accessibilityRole="button" accessibilityLabel={`${longDate(d)}${iso === today ? ', today' : ''}`} {...stateOf({ selected: on, disabled: off }, 'aria-pressed')} disabled={off} onPress={() => onPick(iso)} style={[s.cell, on && s.on]}>
                 <T face={on || iso === today ? 'bold' : 'body'} color={on ? '#fff' : iso === today ? C.now : other ? '#90a09f' : C.ink} maxFontSizeMultiplier={1.2}>{d.getDate()}</T>
               </Pressable>
             );

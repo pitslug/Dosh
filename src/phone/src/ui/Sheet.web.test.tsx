@@ -25,6 +25,14 @@ describe('a sheet with the keyboard up on the web', () => {
     act(() => { view.height = 800; heard.resize!(); });
     expect(sheet.style.paddingBottom).toBe('12px');
   });
+  it('keeps a tall sheet\'s height while the keyboard is up, so its room is not taken off twice', () => {
+    viewport(500);
+    render(<Sheet title="Payee" size="tall" onClose={() => undefined}><Text>Inside</Text></Sheet>);
+    const sheet = screen.getByTestId('sheet');
+    expect(sheet.style.height).toBe('720px'); // nine tenths of the page, not of what the keyboard leaves
+    expect(sheet.style.maxHeight).toBe('736px');
+    expect(sheet.style.paddingBottom).toBe('312px');
+  });
   it('takes a page zoomed in with two fingers for no keyboard', () => {
     expect(keyboardOver({ height: 400, offsetTop: 0, scale: 2 }, 800)).toBe(0);
     expect(keyboardOver({ height: 500, offsetTop: 0, scale: 1 }, 800)).toBe(300);

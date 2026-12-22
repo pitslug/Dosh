@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BackHandler, Platform } from 'react-native';
 
 /**
@@ -8,6 +8,10 @@ import { BackHandler, Platform } from 'react-native';
  * layer only, and a layer closed any other way (its X, a save) goes back itself, ignoring the `popstate` that causes. Only how
  * many layers are open counts, never an entry's state: entries a reload left belong to nothing, and going back over them, with
  * no layer open, closes nothing.
+ *
+ * A place that Back reached and that is still open afterwards (a sheet that went from its list to its form, or would not close)
+ * takes a layer again, or the next Back would leave the page over it. A place that takes over from another in one step (the form,
+ * then its payees) takes over its entry too, so nothing is left ahead for the browser's Forward to arrive at.
  */
 interface Layer { back: () => void }
 const stack: Layer[] = [];
@@ -32,6 +36,7 @@ export function startBack(): void {
 function push(layer: Layer) {
   startBack();
   stack.push(layer);
+  if (owed > 0) { owed -= 1; return; } // the entry of a layer closed in this same step
   window.history.pushState({ layer: stack.length }, '');
 }
 
@@ -45,6 +50,7 @@ function drop(layer: Layer) {
   queueMicrotask(() => {
     const n = owed;
     owed = 0;
+    if (n === 0) return; // taken over
     ignoring += 1;
     window.history.go(-n);
   });
@@ -54,16 +60,17 @@ function drop(layer: Layer) {
 export function useBack(onBack: () => void, active = true): void {
   const latest = useRef(onBack);
   latest.current = onBack;
+  const [taken, setTaken] = useState(0); // how often Back came here, on the web: still open after it, the layer is pushed again
   useEffect(() => {
     if (!active) return;
     if (Platform.OS !== 'web') {
       const back = BackHandler.addEventListener('hardwareBackPress', () => { latest.current(); return true; });
       return () => back.remove();
     }
-    const layer: Layer = { back: () => latest.current() };
+    const layer: Layer = { back: () => { latest.current(); setTaken((n) => n + 1); } };
     push(layer);
     return () => drop(layer);
-  }, [active]);
+  }, [active, taken]);
 }
 
 /** For the tests only: forgets every layer, as a fresh page would. */

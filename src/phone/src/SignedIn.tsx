@@ -15,7 +15,7 @@ import { openFullSite } from './fullSite';
 import { pageName } from './pageName';
 import { CANT_REACH } from './refused';
 import { apiFor, lastBudget, rememberBudget } from './session';
-import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
+import { Button, Heading, Icon, Row, Rows, T, stateOf } from './ui/parts';
 import { Sheet, SheetsContext } from './ui/Sheet';
 import { C } from './ui/theme';
 import { UpdateBox } from './ui/UpdateBox';
@@ -133,7 +133,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
               <T color={C.muted}>{web ? (version.data ? `Version ${version.data.version}` : '') : `App ${APP_VERSION}${version.data ? ` · Server ${version.data.version}` : ''}`}</T>
               {versionWords && <T size={14} color={C.muted} accessibilityLiveRegion="polite">{versionWords}</T>}
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" accessibilityState={{ busy: checking.busy, disabled: checking.busy }} disabled={checking.busy} onPress={checking.check} style={({ pressed }) => [s.check, (pressed || checking.busy) && { opacity: 0.5 }]}><Icon name="refresh" size={20} color={C.now} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" {...stateOf({ busy: checking.busy, disabled: checking.busy })} disabled={checking.busy} onPress={checking.check} style={({ pressed }) => [s.check, (pressed || checking.busy) && { opacity: 0.5 }]}><Icon name="refresh" size={20} color={C.now} /></Pressable>
           </View>
           <View style={s.out}>
             {web && <Button ghost label="Full site" onPress={openFullSite} />}
@@ -173,7 +173,7 @@ function Pages({ onMenu }: { onMenu: () => void }) {
   // a transactions list opened from it, so it stays one while the list is open (src/back.ts).
   useBack(() => setTab('budget'), tab === 'accounts' && (web || !list));
   const one = (to: typeof tab, words: string, icon: 'list' | 'card', count = 0) => (
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected: tab === to }} accessibilityLabel={count ? `${words}, ${count} to approve` : words} onPress={() => go(to)} style={s.tab}>
+    <Pressable accessibilityRole="tab" {...stateOf({ selected: tab === to })} accessibilityLabel={count ? `${words}, ${count} to approve` : words} onPress={() => go(to)} style={s.tab}>
       <View><Icon name={icon} color={tab === to ? C.now : C.muted} />{count > 0 && <View style={s.badge}><T face="bold" size={12} color="#fff" maxFontSizeMultiplier={1}>{count > 99 ? '99+' : count}</T></View>}</View>
       <T face={tab === to ? 'bold' : 'medium'} size={13} color={tab === to ? C.now : C.muted} maxFontSizeMultiplier={1.2}>{words}</T>
     </Pressable>

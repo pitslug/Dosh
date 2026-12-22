@@ -1,7 +1,7 @@
 import { lastBudget, rememberBudget, saveServer, savedServer } from './session';
 import { chooseTheFullSite, read, remove, write } from './store';
 
-// What the web version keeps in the browser (docs/SPEC.md 4.44): the last budget's id, and the full-site choice. Nothing else.
+// What the web version keeps in the browser (docs/SPEC.md 4.44): the last budget's id, and the choice between it and the website. Nothing else.
 beforeEach(() => window.localStorage.clear());
 afterEach(() => jest.restoreAllMocks());
 

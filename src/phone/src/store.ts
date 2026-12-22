@@ -5,8 +5,8 @@ import { chooseFullSite, type ChoiceStorage } from '../../web/src/phoneSite';
 /**
  * Every value the app keeps (docs/SPEC.md 4.41, 4.44), in one place. On Android: the app's own secure store, as before. On the web
  * only the last budget chosen is kept, in the browser's storage under its own key (`phone-last-budget`); every other key is
- * neither kept nor read there, so nothing about the budget or the person stays in the browser. The full-site choice is the
- * website's own key, read and written only through `phoneSite.ts`.
+ * neither kept nor read there, so nothing about the budget or the person stays in the browser. The choice between it
+ * and the website is the website's own key, read and written only through `phoneSite.ts`.
  */
 export type Key = 'server' | 'trip' | 'signedOut' | 'budget';
 

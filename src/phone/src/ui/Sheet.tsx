@@ -44,11 +44,27 @@ function useWebKeyboard(): number {
 export const useKeyboard: () => number = Platform.OS === 'web' ? useWebKeyboard : useAndroidKeyboard;
 
 /**
+ * The page's height, whatever the keyboard covers: React Native for Web's own window height is only what the keyboard leaves,
+ * and a sheet already gives up what is covered (`useKeyboard`), so a height taken from that would lose it twice.
+ */
+function useWebPageHeight(): number {
+  const [height, setHeight] = useState(() => window.innerHeight);
+  useEffect(() => {
+    const on = () => setHeight(window.innerHeight);
+    on();
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return height;
+}
+const usePageHeight: () => number = Platform.OS === 'web' ? useWebPageHeight : () => useWindowDimensions().height;
+
+/**
  * A page drawn over the one behind. Back (`useBack`), the X and a press outside close it. `tall` keeps one height whatever it
  * holds (every category's card, owner 20 December 2026); `full` covers the screen.
  */
 export function Sheet({ title, onClose, size = 'fit', children }: { title: string; onClose: () => void; size?: 'fit' | 'card' | 'tall' | 'full'; children: ReactNode }) {
-  const { height } = useWindowDimensions();
+  const height = usePageHeight();
   const edges = useSafeAreaInsets();
   const count = useContext(SheetsContext);
   useEffect(() => { count(1); return () => count(-1); }, [count]);

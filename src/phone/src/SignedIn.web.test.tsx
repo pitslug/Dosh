@@ -116,6 +116,34 @@ describe('Back on the web', () => {
     expect(screen.queryByLabelText('Search transactions')).toBeNull();
     expect(screen.getByText('All transactions')).toBeTruthy();
   });
+  async function toForm() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
+    await screen.findByLabelText('Note');
+  }
+  it('takes Back from the account list to the form, and only the next Back closes the form', async () => {
+    await open();
+    await toForm();
+    fireEvent.click(button(/^Account, /));
+    expect(screen.queryByLabelText('Note')).toBeNull();
+    await back();
+    expect(screen.getByLabelText('Note')).toBeTruthy();
+    await back();
+    expect(screen.queryByLabelText('Note')).toBeNull(); // the form still had its own entry: Back never left the page over it
+    expect(screen.getByText('Groceries')).toBeTruthy();
+  });
+  it('keeps the form open going forward after a choice made for it', async () => {
+    await open();
+    await toForm();
+    fireEvent.click(button(/^Date, /));
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); }); // the browser has moved before the next press
+    fireEvent.click(await screen.findByRole('button', { name: '9 December 2026' }));
+    await screen.findByLabelText('Note');
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    await act(async () => { window.history.forward(); await new Promise((done) => setTimeout(done, 50)); });
+    expect(screen.getByLabelText('Note')).toBeTruthy();
+    await back();
+    expect(screen.queryByLabelText('Note')).toBeNull();
+  });
   it('closes nothing going back over the entries a reload left', async () => {
     window.history.pushState({ left: 1 }, '');
     window.history.pushState({ left: 2 }, ''); // what the page held before it was loaded again
@@ -130,6 +158,22 @@ describe('Back on the web', () => {
     expect(screen.getByText('Groceries')).toBeTruthy();
     expect(screen.queryByText('All transactions')).toBeNull();
     expect(replaced).not.toHaveBeenCalled(); // nothing reads an entry's state: only how many layers are open counts
+  });
+});
+
+describe('what a screen reader is told on the web', () => {
+  it('says which tab is open, which way the money goes, and which day is chosen', async () => {
+    await open();
+    expect(screen.getByRole('tab', { name: 'Budget' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /^Accounts/ }).getAttribute('aria-selected')).toBe('false');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
+    expect((await screen.findByRole('radio', { name: 'Money out' })).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Money in' }));
+    expect(screen.getByRole('radio', { name: 'Money out' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('radio', { name: 'Money in' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(button(/^Date, /));
+    expect((await screen.findByRole('button', { name: '10 December 2026, today' })).getAttribute('aria-pressed')).toBe('true');
+    expect(button('9 December 2026').getAttribute('aria-pressed')).toBe('false');
   });
 });
 
