@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 
 namespace Budgeting.Api.Tests;
@@ -91,7 +92,6 @@ public sealed class WebClientCachingTests : IDisposable
     }
 
     [Theory]
-    [InlineData("/phone")]
     [InlineData("/phone/")]
     [InlineData("/phone/budget/x")]
     [InlineData("/phone/index.html")]
@@ -120,6 +120,30 @@ public sealed class WebClientCachingTests : IDisposable
     public async Task A_hashed_phone_build_file_is_kept_for_a_year(string path)
     {
         Assert.Equal(KeepForever, await CacheControlAsync(path));
+    }
+
+    [Theory]
+    [InlineData("src/web/public/assets")]
+    [InlineData("src/phone/public/_expo")]
+    [InlineData("src/phone/public/assets")]
+    public void Every_file_the_build_copies_into_a_folder_kept_for_a_year_is_named_by_its_content(string folder)
+    {
+        // Files under public/ are copied into the build as they are, into folders kept for a year (/assets/,
+        // /phone/_expo/, /phone/assets/): one without a content hash in its name would never be fetched again after a change.
+        var dir = Path.Combine(new[] { RepoRoot() }.Concat(folder.Split('/')).ToArray());
+        if (!Directory.Exists(dir)) return;
+        var hash = new Regex("[0-9a-fA-F]{16,}");
+        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            Assert.True(hash.IsMatch(Path.GetFileName(file)),
+                $"{Path.GetRelativePath(RepoRoot(), file)} has no content hash in its name, but its folder is kept for a year.");
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.True(dir is not null, "Could not find the repository root from " + AppContext.BaseDirectory);
+        return dir!.FullName;
     }
 
     [Fact]

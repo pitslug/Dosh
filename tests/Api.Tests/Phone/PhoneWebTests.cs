@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Budgeting.Api.Tests.Phone;
 
@@ -53,10 +54,9 @@ public sealed class PhoneWebTests : IDisposable
     }
 
     [Theory]
-    [InlineData("/phone")]
     [InlineData("/phone/")]
     [InlineData("/phone/budget/x")]
-    public async Task The_phone_address_and_every_path_under_it_naming_no_file_answer_the_phone_page(string path)
+    public async Task Every_path_under_the_phone_address_naming_no_file_answers_the_phone_page(string path)
     {
         AddPhoneVersion();
         var (status, body) = await GetAsync(path);
@@ -88,7 +88,23 @@ public sealed class PhoneWebTests : IDisposable
     }
 
     [Theory]
-    [InlineData("/phone")]
+    [InlineData("GET", true)]
+    [InlineData("HEAD", true)]
+    [InlineData("GET", false)]
+    public async Task The_phone_address_without_its_slash_is_sent_on_to_it_and_never_answers_the_page(string method, bool withPhoneVersion)
+    {
+        // The page is served only inside the manifest's scope (/phone/), so a home screen never opens it outside it.
+        if (withPhoneVersion) AddPhoneVersion();
+        using var host = Host();
+        using var client = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), "/phone"));
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.Equal("/phone/", response.Headers.Location?.OriginalString);
+        Assert.DoesNotContain(PhoneMarker, await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
     [InlineData("/phone/")]
     [InlineData("/phone/budget/x")]
     public async Task With_no_phone_version_in_the_web_root_the_phone_address_is_not_found_and_never_the_website(string path)
@@ -148,6 +164,17 @@ public sealed class PhoneWebTests : IDisposable
         using var json = JsonDocument.Parse(await client.GetStringAsync(ManifestPath));
         Assert.Equal(colour, json.RootElement.GetProperty("background_color").GetString());
         Assert.Equal(colour, json.RootElement.GetProperty("theme_color").GetString());
+    }
+
+    [Fact]
+    public async Task A_manifest_file_in_the_web_root_never_replaces_the_manifest_the_server_writes()
+    {
+        AddPhoneVersion();
+        File.WriteAllText(Path.Combine(_webRoot, "phone", "manifest.webmanifest"), "{\"name\":\"from-a-file\"}");
+        using var host = Host();
+        using var client = host.CreateClient();
+        using var json = JsonDocument.Parse(await client.GetStringAsync(ManifestPath));
+        Assert.Equal("Dosh", json.RootElement.GetProperty("name").GetString());
     }
 
     [Fact]

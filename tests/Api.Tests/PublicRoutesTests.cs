@@ -18,20 +18,20 @@ public class PublicRoutesTests
     /// Route patterns allowed outside <c>/api</c>, as <see cref="RoutePattern.RawText"/>: the bank feed's public key set
     /// (docs/SPEC.md 4.17, <c>BankFeedFeature</c>), and the AI assistant's address with the 404 for any other well-known path
     /// (4.40, <c>AssistantFeature</c>), the phone app's confirm page after single sign-on (4.41, <c>AuthFeature</c>), and the
-    /// phone version's manifest (4.44, <c>PhoneWebFeature</c>).
+    /// phone version's manifest and the redirect from <c>/phone</c> to <c>/phone/</c> (4.44, <c>PhoneWebFeature</c>).
     /// (<c>/signin-oidc</c> is answered by the OIDC handler inside the authentication middleware, not by an endpoint, so it
     /// never appears here.)
     /// </summary>
-    private static readonly string[] Allowed = ["/.well-known/jwks.json", "/.well-known/{**rest}", "/mcp", "/app-sign-in", "/phone/manifest.webmanifest"];
+    private static readonly string[] Allowed = ["/.well-known/jwks.json", "/.well-known/{**rest}", "/mcp", "/app-sign-in", "/phone/manifest.webmanifest", "/phone"];
 
     /// <summary>Routes under <c>/api</c> mapped on the app itself rather than in the <c>/api</c> group: the health check.</summary>
     private static readonly string[] OutsideApiGroup = ["/api/health"];
 
     /// <summary>
     /// The fallbacks: unknown <c>/api</c> paths and the web client for everything else (Program.cs), and the phone version's
-    /// page for <c>/phone</c> and every path under it that names no file (docs/SPEC.md 4.44, <c>PhoneWebFeature</c>).
+    /// page for every path under <c>/phone/</c> that names no file (docs/SPEC.md 4.44, <c>PhoneWebFeature</c>).
     /// </summary>
-    private static readonly string[] Fallbacks = ["/api/{**rest}", "{*path:nonfile}", "/phone", "/phone/{*path:nonfile}"];
+    private static readonly string[] Fallbacks = ["/api/{**rest}", "{*path:nonfile}", "/phone/{*path:nonfile}"];
 
     /// <summary>
     /// The first path segment of every top-level route in <c>src/web/src/App.tsx</c> ("" is <c>/</c>). A root route whose
@@ -159,7 +159,6 @@ public class PublicRoutesTests
         // A nested route written without its leading slash is not in the roots above.
         var app = File.ReadAllText(Path.Combine(RepoRoot(), "src", "web", "src", "App.tsx"));
         Assert.DoesNotMatch(new Regex("path=[\"'`]/?phone(/|[\"'`])", RegexOptions.IgnoreCase), app);
-        Assert.DoesNotContain("phone", ClientRoots);
     }
 
     private static string ConstantIn(string file, string name)
