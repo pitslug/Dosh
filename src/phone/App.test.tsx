@@ -247,11 +247,36 @@ describe('a password', () => {
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
     expect(server.calls.filter((c) => c === 'POST /auth/login')).toHaveLength(1);
   });
+  it('shown, is hidden again when the sign-in is sent, even when it is refused (docs/SPEC.md 4.44)', async () => {
+    server.login = () => json({ status: 401, detail: 'That username and password did not match an account.' }, 401);
+    await fill();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show password' }));
+    expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(false);
+    await press();
+    expect(await screen.findByText('That username and password did not match an account.')).toBeTruthy();
+    expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(true);
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeTruthy();
+  });
   it('refused shows the server\'s words, and is emptied from the box', async () => {
     server.login = () => json({ status: 401, detail: 'That username and password did not match an account.' }, 401);
     await fill(); await press();
     expect(await screen.findByText('That username and password did not match an account.')).toBeTruthy();
     expect(screen.getByLabelText('Password').props.value).toBe('');
+  });
+  it('is shown only while its eye is pressed, and is hidden again on a fresh draw (docs/SPEC.md 4.44)', async () => {
+    await fill();
+    expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Show password' }));
+    expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(false);
+    expect(screen.getByRole('button', { name: 'Hide password' }).props.accessibilityState).toMatchObject({ checked: true });
+    await fireEvent.press(screen.getByRole('button', { name: 'Hide password' }));
+    expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(true);
+    expect(screen.getByRole('button', { name: 'Show password' }).props.accessibilityState).toMatchObject({ checked: false });
+    await fireEvent.press(screen.getByRole('button', { name: 'Show password' }));
+    await fireEvent.press(screen.getByText('a.example')); // to the address page and back: the box is drawn afresh
+    await fireEvent.changeText(screen.getByLabelText('Server address'), 'a.example');
+    await fireEvent.press(screen.getByText('Continue'));
+    expect((await screen.findByLabelText('Password')).props.secureTextEntry).toBe(true);
   });
   it('sent twice in one moment is sent once', async () => {
     await fill();

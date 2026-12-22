@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import { startActivityAsync } from 'expo-intent-launcher';
 import { checkArchive, REFUSED } from './apkCheck';
@@ -28,6 +28,7 @@ export function useUpdate(version: string | null): Update | null {
 
   // What an earlier start of the app fetched goes, and so does what was on its way to a version no longer offered.
   useEffect(() => {
+    if (Platform.OS === 'web') return; // nothing is fetched there, and the browser has no such folder (docs/SPEC.md 4.44)
     clear();
     setStage({ at: 'offered' });
     return () => { stop.current?.abort(); stop.current = null; };

@@ -1,30 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { errorText } from '../web/src/api/api';
 import type { AuthConfig, Me } from '../web/src/api/types';
 import { signInErrorText } from '../web/src/labels';
+import { openFullSite } from './src/fullSite';
 import { readReturn } from './src/handover';
 import { CANT_REACH } from './src/refused';
 import { readServerAddress } from './src/server';
 import { SignedIn } from './src/SignedIn';
 import { Mark } from './src/ui/Mark';
-import { Button } from './src/ui/parts';
+import { Button, Icon } from './src/ui/parts';
 import { C, F } from './src/ui/theme';
-import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies, saveServer, savedServer, signInWith, signOut, swap, takeTrip, whoIs } from './src/session';
+import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies, saveServer, savedServer, signInWith, signOut, signOutOnWeb, swap, takeTrip, whoIs } from './src/session';
 
-/** Step 1 of docs/SPEC.md 4.41: connect, sign in either way, stay signed in. The budget's screens take the last one's place. */
+/**
+ * Step 1 of docs/SPEC.md 4.41: connect, sign in either way, stay signed in. The budget's screens take the last one's place. On
+ * the web (4.44) there is no address page, the server being the page's own origin, and signing in is by password only.
+ */
 type Screen =
   | { at: 'starting' }
   | { at: 'unreachable'; server: string }
+  | { at: 'stillIn'; server: string; refused: string }
   | { at: 'address' }
   | { at: 'signIn'; server: string; config: AuthConfig }
   | { at: 'waiting'; server: string; config: AuthConfig }
   | { at: 'in'; server: string; me: Me };
 
 const NOT_FINISHED = 'That sign-in did not finish. Start again.';
+/** A sign-out that may not have worked: with no answer, or with the server's own words when it refused (docs/SPEC.md 4.44). */
+const stillIn = (refused: string) => (refused ? `${refused} You may still be signed in.` : "Your server didn't answer. You may still be signed in.");
+const web = Platform.OS === 'web';
 const SIGN_IN_FAILED = 'Single sign-on did not complete. Try again.';
 
 export default function App() {
@@ -34,6 +42,8 @@ export default function App() {
   const [address, setAddress] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  // Raised by each sign-in sent: the password box is drawn afresh, so its eye goes back to hidden (docs/SPEC.md 4.44).
+  const [sent, setSent] = useState(0);
   // Raised by a sign-out or an ended session: should the server still know the person, what they see starts afresh all the same.
   const [visit, setVisit] = useState(0);
   const server = 'server' in screen ? screen.server : '';
@@ -94,6 +104,11 @@ export default function App() {
   // Android may have closed the app while the browser was open. It then opens the app again and hands it the address before
   // this code listens; plugins/keepNewIntent.js keeps it for `getInitialURL`.
   useEffect(() => {
+    if (web) {
+      const end = step(true);
+      void look(window.location.origin).then((now) => end(now));
+      return;
+    }
     void (async () => {
       await beforeAnyRequest();
       if (await comeBack(await Linking.getInitialURL())) return;
@@ -105,6 +120,7 @@ export default function App() {
   }, [comeBack, look, step]);
 
   useEffect(() => {
+    if (web) return; // no single sign-on on the web, so nothing comes back
     const heard = Linking.addEventListener('url', ({ url }) => void comeBack(url));
     return () => heard.remove();
   }, [comeBack]);
@@ -134,6 +150,7 @@ export default function App() {
     if (working.current) return;
     const typed = password;
     setPassword('');
+    setSent((n) => n + 1);
     const end = step(true);
     try {
       const me = await signInWith(api, username.trim(), typed);
@@ -163,6 +180,14 @@ export default function App() {
     if (working.current) return;
     going();
     const end = step(true);
+    if (web) {
+      // Only the server's answer clears the browser's cookie (docs/SPEC.md 4.44): with none, who is signed in decides.
+      const out = await signOutOnWeb(api);
+      const now: Screen = out.at === 'out' ? await look(server) : { at: 'stillIn', server, refused: out.refused };
+      setVisit((n) => n + 1);
+      end(now);
+      return;
+    }
     await signOut(api);
     const now = await look(server);
     setVisit((n) => n + 1);
@@ -192,7 +217,11 @@ export default function App() {
           {screen.at === 'unreachable' && <>
             <Title>{CANT_REACH}</Title>
             <Button dark label="Try again" onPress={() => { const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => end(now)); }} />
-            <Button dark ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />
+            {!web && <Button dark ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />}
+          </>}
+          {screen.at === 'stillIn' && <>
+            <Title>{stillIn(screen.refused)}</Title>
+            <Button dark label="Try again" onPress={() => void leave(() => undefined)} />
           </>}
           {screen.at === 'address' && <>
             <Title>Connect to your Dosh</Title>
@@ -202,16 +231,20 @@ export default function App() {
           </>}
           {screen.at === 'signIn' && <>
             <Title>Sign in</Title>
-            <Pressable accessibilityRole="button" onPress={() => step(false, { at: 'address' })}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>
+            {!web && <Pressable accessibilityRole="button" onPress={() => step(false, { at: 'address' })}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>}
             {screen.config.passwordEnabled && <>
               <Box label="Username" value={username} onChangeText={setUsername} autoComplete="username" />
-              <Box label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" onSubmitEditing={() => void signIn()} />
+              <Box key={sent} label="Password" value={password} onChangeText={setPassword} secret autoComplete="current-password" onSubmitEditing={() => void signIn()} />
             </>}
+            {web && !screen.config.passwordEnabled && <Text style={styles.note}>{`This server signs in with ${screen.config.oidcLabel}. Use the full site.`}</Text>}
             {said}
             {screen.config.passwordEnabled && <Button dark label="Sign in" busy={busy} onPress={() => void signIn()} />}
-            {screen.config.oidcEnabled && (screen.config.appSignIn
+            {!web && screen.config.oidcEnabled && (screen.config.appSignIn
               ? <Button dark ghost label={screen.config.oidcLabel} busy={busy} onPress={() => void singleSignOn(screen.config)} />
               : <Text style={styles.note}>Update your server to use single sign-on here.</Text>)}
+            {web && (screen.config.passwordEnabled
+              ? <Pressable accessibilityRole="button" onPress={openFullSite} style={styles.full}><Text style={styles.link}>Full site</Text></Pressable>
+              : <Button dark label="Full site" onPress={openFullSite} />)}
           </>}
           {screen.at === 'waiting' && <>
             <Title>Sign-in isn't finished</Title>
@@ -227,11 +260,30 @@ export default function App() {
 
 const Title = ({ children }: { children: ReactNode }) => <Text style={styles.title} accessibilityRole="header">{children}</Text>;
 
-function Box({ label, ...rest }: { label: string } & TextInputProps) {
+/**
+ * On the web a press would take the focus from the box first: the eye's press leaves it where it is (Android moves none). React
+ * Native for Web drops `accessibilityState`, so there the eye says it is pressed as the website's does, with `aria-pressed`.
+ */
+const KEEP_FOCUS = (web ? { onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault() } : {}) as object;
+
+/**
+ * A box to type in. `secret`: a password, with an eye at its right edge that shows it while pressed (docs/SPEC.md 4.44). It
+ * starts hidden whenever it is drawn afresh, and the eye takes no focus from the box.
+ */
+function Box({ label, secret = false, ...rest }: { label: string; secret?: boolean } & TextInputProps) {
+  const [shown, setShown] = useState(false);
   return (
     <View style={styles.box}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput style={styles.input} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectionColor={C.nowBg} {...rest} />
+      <View>
+        <TextInput style={[styles.input, secret && styles.secret]} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectionColor={C.nowBg} secureTextEntry={secret && !shown} {...rest} />
+        {secret && (
+          <Pressable accessibilityRole="button" accessibilityLabel={shown ? 'Hide password' : 'Show password'} accessibilityState={{ checked: shown }} {...KEEP_FOCUS} {...(web ? { 'aria-pressed': shown } : {}) as object}
+            onPress={() => setShown((now) => !now)} style={({ pressed }) => [styles.eye, pressed && { opacity: 0.6 }]}>
+            <Icon name={shown ? 'eyeOff' : 'eye'} size={22} color={C.onInk} />
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
@@ -245,6 +297,9 @@ const styles = StyleSheet.create({
   label: { color: C.onInk, fontFamily: F.body, fontSize: 16 },
   input: { minHeight: 54, borderWidth: 1, borderColor: C.fieldEdge, borderRadius: 12, backgroundColor: C.field, color: '#fff', paddingHorizontal: 14, fontFamily: F.body, fontSize: 17 },
   link: { color: C.linkOnInk, fontFamily: F.bold, fontSize: 16, paddingVertical: 10 },
+  secret: { paddingRight: 56 },
+  eye: { position: 'absolute', right: 4, top: 0, bottom: 0, width: 48, alignItems: 'center', justifyContent: 'center' },
+  full: { alignSelf: 'center' },
   note: { color: C.onInk, fontFamily: F.body, fontSize: 16 },
   wrong: { color: C.overOnInk, fontFamily: F.medium, fontSize: 16 },
 });

@@ -1,20 +1,18 @@
-import { Networking } from 'react-native';
+import { Networking, Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
 import { createHttpApi, type HttpOptions } from '../../web/src/api/http';
-import { ApiError, type Api } from '../../web/src/api/api';
+import { ApiError, errorText, type Api } from '../../web/src/api/api';
 import type { AuthConfig, Me } from '../../web/src/api/types';
 import { base64Url, startAddress, type Trip } from './handover';
 import { wasRefused } from './refused';
+import { namePage } from './pageName';
+import { read, remove, write } from './store';
 
 /**
  * The session is the website's own cookie (docs/SPEC.md 4.41), kept by Android in the app's private storage and sent with every
- * call. Nothing else stands for it, so the app holds no key.
+ * call. Nothing else stands for it, so the app holds no key. On the web it is the browser's, exactly the website's (4.44).
  */
-const SERVER_KEY = 'server';
-const TRIP_KEY = 'trip';
-const SIGNED_OUT_KEY = 'signedOut';
-const BUDGET_KEY = 'budget';
+const web = Platform.OS === 'web';
 /** A request with no answer in this time is given up (a write may still have been saved). */
 export const ANSWER_WITHIN_MS = 20_000;
 
@@ -54,6 +52,8 @@ export async function configOf(api: Api): Promise<AuthConfig> {
   const answer: unknown = await api.getAuthConfig();
   const c = record(answer);
   if (!c || typeof c.passwordEnabled !== 'boolean' || typeof c.oidcEnabled !== 'boolean' || typeof c.oidcLabel !== 'string') throw new Error('not a server of ours');
+  // The web version names its page from every read that brings the server's name, a late one included (docs/SPEC.md 4.44).
+  if (web && typeof c.appName === 'string') namePage(c.appName);
   return answer as AuthConfig;
 }
 
@@ -72,19 +72,12 @@ export async function whoIs(api: Api): Promise<Me | null> {
 
 // ---------- what the phone keeps ----------
 
-/** A value Android can no longer read (its key store was reset) is no value: the person starts again rather than being stuck. */
-async function read(key: string): Promise<string | null> {
-  try {
-    return await SecureStore.getItemAsync(key);
-  } catch {
-    return null;
-  }
-}
+// A value that can no longer be read (src/store.ts) is no value: the person starts again rather than being stuck.
 
-export const savedServer = () => read(SERVER_KEY);
+export const savedServer = () => read('server');
 /** The budget last chosen: an id, never a figure. */
-export const lastBudget = () => read(BUDGET_KEY);
-export const rememberBudget = (id: string) => SecureStore.setItemAsync(BUDGET_KEY, id).catch(() => undefined);
+export const lastBudget = () => read('budget');
+export const rememberBudget = (id: string) => write('budget', id).catch(() => undefined);
 
 /** Keeps the address. Another server's cookies and half-made trip go with the old one. */
 export async function saveServer(server: string): Promise<void> {
@@ -92,10 +85,11 @@ export async function saveServer(server: string): Promise<void> {
     await dropTrip();
     await forgetCookies();
   }
-  await SecureStore.setItemAsync(SERVER_KEY, server);
+  await write('server', server);
 }
 
-export const forgetCookies = () => new Promise<void>((done) => Networking.clearCookies(() => done()));
+/** On the web the cookie is the browser's and HttpOnly: only the server's answer clears it, and `clearCookies` never answers there. */
+export const forgetCookies = () => (web ? Promise.resolve() : new Promise<void>((done) => Networking.clearCookies(() => done())));
 
 /**
  * Signs out, whatever the server says and whenever the app is closed. Android writes a cleared cookie to disk in its own time,
@@ -103,18 +97,39 @@ export const forgetCookies = () => new Promise<void>((done) => Networking.clearC
  * stands.
  */
 export async function signOut(api: Api): Promise<void> {
-  try { await SecureStore.setItemAsync(SIGNED_OUT_KEY, '1'); } catch { /* the cookies still go below */ }
+  try { await write('signedOut', '1'); } catch { /* the cookies still go below */ }
   try { await api.logout(); } catch { /* signed out here all the same */ }
   await forgetCookies();
 }
 
-/** Run once as the app opens, before it asks the server anything. */
+/**
+ * The web version's sign-out (docs/SPEC.md 4.44): only the server's answer clears the cookie, so there is no mark. Answers 'out'
+ * once the sign-out has worked, or, when it did not (no answer, or a refusal), when the server says nobody is signed in;
+ * otherwise 'unsure', so that a refused sign-out never quietly draws the budget again, with the server's words when it refused
+ * (empty when it did not answer).
+ */
+export async function signOutOnWeb(api: Api): Promise<{ at: 'out' } | { at: 'unsure'; refused: string }> {
+  let refused = '';
+  try {
+    await api.logout();
+    return { at: 'out' };
+  } catch (e) {
+    if (wasRefused(e)) refused = errorText(e);
+  }
+  try {
+    return (await whoIs(api)) === null ? { at: 'out' } : { at: 'unsure', refused };
+  } catch {
+    return { at: 'unsure', refused };
+  }
+}
+
+/** Run once as the app opens, before it asks the server anything. The web keeps no mark. */
 export async function beforeAnyRequest(): Promise<void> {
-  if (await read(SIGNED_OUT_KEY)) await forgetCookies();
+  if (!web && await read('signedOut')) await forgetCookies();
 }
 
 /** A sign-in that worked: from here the cookie is wanted again. Left standing, the mark only asks for another sign-in. */
-const signedIn = () => SecureStore.deleteItemAsync(SIGNED_OUT_KEY).catch(() => undefined);
+const signedIn = () => remove('signedOut').catch(() => undefined);
 
 // ---------- signing in ----------
 
@@ -139,11 +154,11 @@ export const swap = (api: Api, code: string, verifier: string) => thenWho(api, (
 export async function beginTrip(server: string): Promise<string> {
   const verifier = base64Url(await Crypto.getRandomBytesAsync(32));
   const hash = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new TextEncoder().encode(verifier));
-  await SecureStore.setItemAsync(TRIP_KEY, JSON.stringify({ server, verifier } satisfies Trip));
+  await write('trip', JSON.stringify({ server, verifier } satisfies Trip));
   return startAddress(server, base64Url(new Uint8Array(hash)));
 }
 
-export const dropTrip = () => SecureStore.deleteItemAsync(TRIP_KEY);
+export const dropTrip = () => remove('trip');
 
 let taking: Promise<unknown> = Promise.resolve();
 /**
@@ -152,7 +167,7 @@ let taking: Promise<unknown> = Promise.resolve();
  */
 export function takeTrip(): Promise<Trip | null> {
   const taken = taking.then(async () => {
-    const text = await read(TRIP_KEY);
+    const text = await read('trip');
     if (!text) return null;
     try {
       await dropTrip(); // a secret that cannot be put away is not used
