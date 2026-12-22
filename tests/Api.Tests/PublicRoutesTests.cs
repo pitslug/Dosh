@@ -17,17 +17,21 @@ public class PublicRoutesTests
     /// <summary>
     /// Route patterns allowed outside <c>/api</c>, as <see cref="RoutePattern.RawText"/>: the bank feed's public key set
     /// (docs/SPEC.md 4.17, <c>BankFeedFeature</c>), and the AI assistant's address with the 404 for any other well-known path
-    /// (4.40, <c>AssistantFeature</c>), and the phone app's confirm page after single sign-on (4.41, <c>AuthFeature</c>).
+    /// (4.40, <c>AssistantFeature</c>), the phone app's confirm page after single sign-on (4.41, <c>AuthFeature</c>), and the
+    /// phone version's manifest (4.44, <c>PhoneWebFeature</c>).
     /// (<c>/signin-oidc</c> is answered by the OIDC handler inside the authentication middleware, not by an endpoint, so it
     /// never appears here.)
     /// </summary>
-    private static readonly string[] Allowed = ["/.well-known/jwks.json", "/.well-known/{**rest}", "/mcp", "/app-sign-in"];
+    private static readonly string[] Allowed = ["/.well-known/jwks.json", "/.well-known/{**rest}", "/mcp", "/app-sign-in", "/phone/manifest.webmanifest"];
 
     /// <summary>Routes under <c>/api</c> mapped on the app itself rather than in the <c>/api</c> group: the health check.</summary>
     private static readonly string[] OutsideApiGroup = ["/api/health"];
 
-    /// <summary>The fallbacks Program.cs maps: unknown <c>/api</c> paths, then the web client for everything else.</summary>
-    private static readonly string[] Fallbacks = ["/api/{**rest}", "{*path:nonfile}"];
+    /// <summary>
+    /// The fallbacks: unknown <c>/api</c> paths and the web client for everything else (Program.cs), and the phone version's
+    /// page for <c>/phone</c> and every path under it that names no file (docs/SPEC.md 4.44, <c>PhoneWebFeature</c>).
+    /// </summary>
+    private static readonly string[] Fallbacks = ["/api/{**rest}", "{*path:nonfile}", "/phone", "/phone/{*path:nonfile}"];
 
     /// <summary>
     /// The first path segment of every top-level route in <c>src/web/src/App.tsx</c> ("" is <c>/</c>). A root route whose
@@ -115,6 +119,15 @@ public class PublicRoutesTests
     [Fact]
     public void The_client_roots_listed_here_cover_every_top_level_route_in_the_web_client()
     {
+        var roots = WebClientRoots();
+        Assert.NotEmpty(roots);
+        foreach (var root in roots)
+            Assert.True(ClientRoots.Contains(root), $"The web client has a top-level route /{root} that ClientRoots leaves out.");
+    }
+
+    /// <summary>The first segment of every top-level route in <c>src/web/src/App.tsx</c>, path constants resolved.</summary>
+    private static List<string> WebClientRoots()
+    {
         var web = Path.Combine(RepoRoot(), "src", "web", "src");
         var app = File.ReadAllText(Path.Combine(web, "App.tsx"));
         // Constants App.tsx names for its paths, resolved from the files that define them.
@@ -134,10 +147,19 @@ public class PublicRoutesTests
                 paths.Add(constants[m.Groups["name"].Value]);
             }
         }
-        var roots = paths.Where(p => p.StartsWith('/')).Select(p => p.TrimStart('/').Split('/')[0]).Distinct().ToList();
-        Assert.NotEmpty(roots);
-        foreach (var root in roots)
-            Assert.True(ClientRoots.Contains(root), $"The web client has a top-level route /{root} that ClientRoots leaves out.");
+        return paths.Where(p => p.StartsWith('/')).Select(p => p.TrimStart('/').Split('/')[0]).Distinct().ToList();
+    }
+
+    [Fact]
+    public void The_web_client_has_no_route_under_the_phone_version()
+    {
+        // /phone/ is the server's (docs/SPEC.md 4.44): a client route there would never be reached, and ClientRoots stays the
+        // website's own roots.
+        Assert.DoesNotContain(WebClientRoots(), r => string.Equals(r, "phone", StringComparison.OrdinalIgnoreCase));
+        // A nested route written without its leading slash is not in the roots above.
+        var app = File.ReadAllText(Path.Combine(RepoRoot(), "src", "web", "src", "App.tsx"));
+        Assert.DoesNotMatch(new Regex("path=[\"'`]/?phone(/|[\"'`])", RegexOptions.IgnoreCase), app);
+        Assert.DoesNotContain("phone", ClientRoots);
     }
 
     private static string ConstantIn(string file, string name)
