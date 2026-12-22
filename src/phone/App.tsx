@@ -23,7 +23,7 @@ import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies,
 type Screen =
   | { at: 'starting' }
   | { at: 'unreachable'; server: string }
-  | { at: 'stillIn'; server: string; refused: string }
+  | { at: 'stillIn'; server: string; refused: string; me: Me | null }
   | { at: 'address' }
   | { at: 'signIn'; server: string; config: AuthConfig }
   | { at: 'waiting'; server: string; config: AuthConfig }
@@ -42,7 +42,7 @@ export default function App() {
   const [address, setAddress] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  // Raised by each sign-in sent: the password box is drawn afresh, so its eye goes back to hidden (docs/SPEC.md 4.44).
+  // Raised by each sign-in sent: the password's eye goes back to hidden, and the box keeps the focus (docs/SPEC.md 4.44).
   const [sent, setSent] = useState(0);
   // Raised by a sign-out or an ended session: should the server still know the person, what they see starts afresh all the same.
   const [visit, setVisit] = useState(0);
@@ -183,7 +183,7 @@ export default function App() {
     if (web) {
       // Only the server's answer clears the browser's cookie (docs/SPEC.md 4.44): with none, who is signed in decides.
       const out = await signOutOnWeb(api);
-      const now: Screen = out.at === 'out' ? await look(server) : { at: 'stillIn', server, refused: out.refused };
+      const now: Screen = out.at === 'out' ? await look(server) : { at: 'stillIn', server, refused: out.refused, me: out.me };
       setVisit((n) => n + 1);
       end(now);
       return;
@@ -222,6 +222,7 @@ export default function App() {
           {screen.at === 'stillIn' && <>
             <Title>{stillIn(screen.refused)}</Title>
             <Button dark label="Try again" onPress={() => void leave(() => undefined)} />
+            {screen.me && <Button dark ghost label="Back to the budget" onPress={() => { if (screen.me && !working.current) step(false, { at: 'in', server, me: screen.me }); }} />}
           </>}
           {screen.at === 'address' && <>
             <Title>Connect to your Dosh</Title>
@@ -234,7 +235,7 @@ export default function App() {
             {!web && <Pressable accessibilityRole="button" onPress={() => step(false, { at: 'address' })}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>}
             {screen.config.passwordEnabled && <>
               <Box label="Username" value={username} onChangeText={setUsername} autoComplete="username" />
-              <Box key={sent} label="Password" value={password} onChangeText={setPassword} secret autoComplete="current-password" onSubmitEditing={() => void signIn()} />
+              <Box label="Password" value={password} onChangeText={setPassword} secret sent={sent} autoComplete="current-password" onSubmitEditing={() => void signIn()} />
             </>}
             {web && !screen.config.passwordEnabled && <Text style={styles.note}>{`This server signs in with ${screen.config.oidcLabel}. Use the full site.`}</Text>}
             {said}
@@ -268,10 +269,11 @@ const KEEP_FOCUS = (web ? { onMouseDown: (e: { preventDefault: () => void }) => 
 
 /**
  * A box to type in. `secret`: a password, with an eye at its right edge that shows it while pressed (docs/SPEC.md 4.44). It
- * starts hidden whenever it is drawn afresh, and the eye takes no focus from the box.
+ * starts hidden whenever it is drawn afresh, hides again when `sent` changes, and the eye takes no focus from the box.
  */
-function Box({ label, secret = false, ...rest }: { label: string; secret?: boolean } & TextInputProps) {
-  const [shown, setShown] = useState(false);
+function Box({ label, secret = false, sent = 0, ...rest }: { label: string; secret?: boolean; sent?: number } & TextInputProps) {
+  const [shownAt, setShownAt] = useState<number | null>(null);
+  const shown = shownAt === sent;
   return (
     <View style={styles.box}>
       <Text style={styles.label}>{label}</Text>
@@ -279,7 +281,7 @@ function Box({ label, secret = false, ...rest }: { label: string; secret?: boole
         <TextInput style={[styles.input, secret && styles.secret]} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectionColor={C.nowBg} secureTextEntry={secret && !shown} {...rest} />
         {secret && (
           <Pressable accessibilityRole="button" accessibilityLabel={shown ? 'Hide password' : 'Show password'} accessibilityState={{ checked: shown }} {...KEEP_FOCUS} {...(web ? { 'aria-pressed': shown } : {}) as object}
-            onPress={() => setShown((now) => !now)} style={({ pressed }) => [styles.eye, pressed && { opacity: 0.6 }]}>
+            onPress={() => setShownAt(shown ? null : sent)} style={({ pressed }) => [styles.eye, pressed && { opacity: 0.6 }]}>
             <Icon name={shown ? 'eyeOff' : 'eye'} size={22} color={C.onInk} />
           </Pressable>
         )}

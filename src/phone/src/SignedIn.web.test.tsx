@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { Api, BudgetApi } from '../../web/src/api/api';
 import { createFixtureApi } from '../../web/src/api/fixtures';
@@ -8,6 +10,7 @@ import { page } from './fullSite';
 import { namePage } from './pageName';
 import { SignedIn } from './SignedIn';
 import * as session from './session';
+import { F } from './ui/theme';
 import { WebRoot } from './WebRoot';
 
 // The phone version on the web (docs/SPEC.md 4.44), on the website's invented server. The app as released, 1.3.3: on the web
@@ -144,6 +147,32 @@ describe('Back on the web', () => {
     await back();
     expect(screen.queryByLabelText('Note')).toBeNull();
   });
+  it('stays where it is going forward to a place already closed', async () => {
+    const forward = () => act(async () => { window.history.forward(); await new Promise((done) => setTimeout(done, 80)); });
+    await open();
+    await toList();
+    await aRow();
+    fireEvent.click(button('Close'));
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    await forward();
+    expect(screen.getByLabelText('Search transactions')).toBeTruthy(); // Forward is not Back
+    await forward();
+    expect(screen.getByLabelText('Search transactions')).toBeTruthy();
+    await back();
+    expect(screen.queryByLabelText('Search transactions')).toBeNull(); // and the next Back still closes what is open
+    expect(screen.getByText('All transactions')).toBeTruthy();
+    await back();
+    expect(await screen.findByText('Groceries')).toBeTruthy();
+    await forward();
+    expect(screen.getByText('Groceries')).toBeTruthy();
+  });
+  it('closes every place a jump back passes over', async () => {
+    await open();
+    await toList();
+    await act(async () => { window.history.go(-2); await new Promise((done) => setTimeout(done, 50)); });
+    expect(await screen.findByText('Groceries')).toBeTruthy();
+    expect(screen.queryByText('All transactions')).toBeNull();
+  });
   it('closes nothing going back over the entries a reload left', async () => {
     window.history.pushState({ left: 1 }, '');
     window.history.pushState({ left: 2 }, ''); // what the page held before it was loaded again
@@ -157,7 +186,40 @@ describe('Back on the web', () => {
     await back();
     expect(screen.getByText('Groceries')).toBeTruthy();
     expect(screen.queryByText('All transactions')).toBeNull();
-    expect(replaced).not.toHaveBeenCalled(); // nothing reads an entry's state: only how many layers are open counts
+    expect(replaced).not.toHaveBeenCalled(); // another load's entries are left as they are
+  });
+});
+
+describe('the focus and Escape from sheet to sheet on the web', () => {
+  const escape = () => act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); await new Promise((done) => setTimeout(done, 50)); });
+  async function toForm() {
+    await open();
+    const add = await screen.findByRole('button', { name: 'Add transaction' });
+    add.focus();
+    fireEvent.click(add);
+    await screen.findByLabelText('Note');
+    return add;
+  }
+  it('leaves the focus in the payee search, whose Escape goes back to the form, and the form\'s gives it back to Add', async () => {
+    const add = await toForm();
+    button(/^Payee, /).focus();
+    fireEvent.click(button(/^Payee, /));
+    expect(document.activeElement).toBe(await screen.findByLabelText('Search payees')); // so the keyboard stays up for it
+    await escape();
+    expect(screen.getByRole('dialog', { name: 'Add transaction' }).contains(document.activeElement)).toBe(true);
+    await escape();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(add);
+  });
+  it('moves the focus to the account list, whose Escape goes back to the form', async () => {
+    await toForm();
+    button(/^Account, /).focus();
+    fireEvent.click(button(/^Account, /));
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
+    expect(screen.queryByLabelText('Note')).toBeNull();
+    await escape();
+    expect(screen.getByLabelText('Note')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
   });
 });
 
@@ -190,6 +252,19 @@ describe('the page', () => {
     rerender(<WebRoot />);
     expect(await screen.findByLabelText('Username')).toBeTruthy();
     expect(document.title).toBe('Dosh'); // the invented server's name
+  });
+  it('draws without the fonts after a short wait, when they are slow to come', async () => {
+    jest.mocked(jest.requireMock<typeof import('expo-font')>('expo-font').useFonts).mockReturnValue([false, null]);
+    api = createFixtureApi({ signedIn: false });
+    jest.mocked(session.apiFor).mockImplementation(() => watched(api));
+    render(<WebRoot />);
+    expect(await screen.findByLabelText('Username', undefined, { timeout: 6000 })).toBeTruthy();
+  });
+  it('names a browser\'s own face after the app\'s, so a font that never comes leaves no serif', () => {
+    for (const family of Object.values(F)) expect(family).toMatch(/^\w+, system-ui, sans-serif$/); // jsdom keeps no font-family to read
+  });
+  it('never reloads when a list is pulled down past its top', () => {
+    expect(readFileSync(join(__dirname, '../public/index.html'), 'utf8')).toMatch(/html,\s*body \{[^}]*overscroll-behavior-y: none;/);
   });
 });
 

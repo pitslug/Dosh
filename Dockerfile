@@ -28,7 +28,6 @@ RUN dotnet restore src/Api/Api.csproj
 COPY src/Engine/ src/Engine/
 COPY src/Api/ src/Api/
 COPY --from=web /web/dist/ src/Api/wwwroot/
-COPY --from=phone /repo/src/phone/dist-web/ src/Api/wwwroot/phone/
 # The running version (docs/SPEC.md 4.16): the start-up log line shows it and GET /api/version serves it. CI passes
 # X.Y.Z for a release tag and X.Y.(Z+1)-dev.<n>+<commit> otherwise (.github/scripts/version.mjs).
 ARG APP_VERSION=0.0.0-dev
@@ -42,6 +41,9 @@ RUN apt-get update \
     && mkdir -p /config && chown "$APP_UID" /config && chmod 700 /config
 WORKDIR /app
 COPY --from=build /app ./
+# Straight into the image, never through dotnet publish: that drops anything under a folder named node_modules, which is where
+# the export keeps its fonts (docs/SPEC.md 4.44). phone-served-check.sh fetches every file the page names.
+COPY --from=phone /repo/src/phone/dist-web/ ./wwwroot/phone/
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     DATA_DIR=/config \
     DOTNET_gcServer=0

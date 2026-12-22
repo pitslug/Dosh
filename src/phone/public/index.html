@@ -20,6 +20,8 @@
       body {
         height: 100%;
         background-color: #14262d;
+        /* a list pulled down past its top must not reload the page, which would lose a half-filled form */
+        overscroll-behavior-y: none;
       }
       body {
         overflow: hidden;

@@ -111,10 +111,12 @@ describe('signing in on the web', () => {
     fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'alex' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
-    expect((screen.getByLabelText('Password') as HTMLInputElement).type).toBe('text');
+    const box = screen.getByLabelText('Password') as HTMLInputElement;
+    expect(box.type).toBe('text');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('That username and password did not match an account.')).toBeTruthy();
-    expect((screen.getByLabelText('Password') as HTMLInputElement).type).toBe('password');
+    expect(box.type).toBe('password');
+    expect(screen.getByLabelText('Password')).toBe(box); // the same box, so the focus and the keyboard stay
     expect(screen.getByRole('button', { name: 'Show password' })).toBeTruthy();
   });
   it('offers the full site beneath the form', async () => {
@@ -186,6 +188,26 @@ describe('signing out on the web', () => {
     expect(await screen.findByLabelText('Username')).toBeTruthy();
     expect(server.signedIn).toBe(false);
   });
+  it('with the server still knowing the person, offers the way back to the budget', async () => {
+    await signedIn();
+    server.logout = noAnswer;
+    fireEvent.click(screen.getByText('Sign out'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to the budget' }));
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('goes nowhere on Back to the budget while a second sign-out is on its way', async () => {
+    await signedIn();
+    server.logout = noAnswer;
+    fireEvent.click(screen.getByText('Sign out'));
+    await screen.findByRole('button', { name: 'Back to the budget' });
+    let answer: () => void = () => undefined;
+    server.logout = () => new Promise<Response>((done) => { answer = () => { server.signedIn = false; done(new Response(null, { status: 204 })); }; });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the budget' }));
+    expect(screen.queryByText('Signed in as Alex')).toBeNull();
+    await act(async () => { answer(); });
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+  });
   it('refused by the server while it still knows the person, says the server\'s words and never draws the budget again silently', async () => {
     await signedIn();
     server.logout = async () => json({ status: 500, title: 'Something went wrong', detail: 'The server could not sign you out.' }, 500);
@@ -208,5 +230,6 @@ describe('signing out on the web', () => {
     server.logout = noAnswer; server.me = noAnswer;
     fireEvent.click(screen.getByText('Sign out'));
     expect(await screen.findByText("Your server didn't answer. You may still be signed in.")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back to the budget' })).toBeNull(); // nobody is known to be signed in
   });
 });

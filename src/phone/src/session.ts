@@ -106,9 +106,9 @@ export async function signOut(api: Api): Promise<void> {
  * The web version's sign-out (docs/SPEC.md 4.44): only the server's answer clears the cookie, so there is no mark. Answers 'out'
  * once the sign-out has worked, or, when it did not (no answer, or a refusal), when the server says nobody is signed in;
  * otherwise 'unsure', so that a refused sign-out never quietly draws the budget again, with the server's words when it refused
- * (empty when it did not answer).
+ * (empty when it did not answer) and the person when they are known to be signed in still.
  */
-export async function signOutOnWeb(api: Api): Promise<{ at: 'out' } | { at: 'unsure'; refused: string }> {
+export async function signOutOnWeb(api: Api): Promise<{ at: 'out' } | { at: 'unsure'; refused: string; me: Me | null }> {
   let refused = '';
   try {
     await api.logout();
@@ -117,9 +117,10 @@ export async function signOutOnWeb(api: Api): Promise<{ at: 'out' } | { at: 'uns
     if (wasRefused(e)) refused = errorText(e);
   }
   try {
-    return (await whoIs(api)) === null ? { at: 'out' } : { at: 'unsure', refused };
+    const me = await whoIs(api);
+    return me === null ? { at: 'out' } : { at: 'unsure', refused, me };
   } catch {
-    return { at: 'unsure', refused };
+    return { at: 'unsure', refused, me: null };
   }
 }
 

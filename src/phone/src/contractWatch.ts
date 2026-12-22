@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Platform } from 'react-native';
 import type { Api, BudgetApi } from '../../web/src/api/api';
 import { createHttpApi } from '../../web/src/api/http';
 
@@ -120,6 +121,12 @@ export function watched(api: Api): Api {
   });
 }
 
+/**
+ * What only the web version reads (docs/SPEC.md 4.44). It is always its server's own build, so it holds no older server to
+ * anything: listed, it would have the Android app call a server too old for a field the app never uses.
+ */
+const WEB_ONLY: Record<string, string[]> = { 'GET /auth/config': ['appName'] };
+
 /** What the app used in this file's tests that the list does not hold. */
 export function missing(): string[] {
   for (const c of copies.splice(0)) note(c.name, c.at, c.type);
@@ -130,6 +137,7 @@ export function missing(): string[] {
     for (const q of c.queries ?? []) if (!l.queries?.includes(q)) { out.push(`${name} asking ${q}`); (l.queries ??= []).push(q); }
     for (const b of c.bodies ?? []) if (!l.bodies?.some((x) => JSON.stringify(x) === JSON.stringify(b))) { out.push(`${name} sending ${JSON.stringify(b)}`); (l.bodies ??= []).push(b); }
     for (const [at, type] of Object.entries(c.answer ?? {})) {
+      if (Platform.OS === 'web' && WEB_ONLY[name]?.includes(at)) continue;
       const known = l.answer?.[at]?.split(' or ') ?? [], now = type.split(' or ').filter((t) => !known.includes(t));
       if (now.length) { out.push(`${name} reading ${at}: ${type}`); (l.answer ??= {})[at] = [...known, ...now].sort().join(' or '); }
     }

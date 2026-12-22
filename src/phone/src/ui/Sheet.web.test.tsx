@@ -1,5 +1,5 @@
-import { act, render, screen } from '@testing-library/react';
-import { Text } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { Pressable, Text, TextInput } from 'react-native';
 import { resetBackForTests } from '../back';
 import { keyboardOver, Sheet } from './Sheet';
 
@@ -41,5 +41,41 @@ describe('a sheet with the keyboard up on the web', () => {
     expect(keyboardOver({ height: 500, offsetTop: 100 }, 800)).toBe(200);
     expect(keyboardOver({ height: 900, offsetTop: 0 }, 800)).toBe(0);
     expect(keyboardOver(null, 800)).toBe(0);
+  });
+});
+
+describe('a sheet for a screen reader and a keyboard on the web', () => {
+  const Page = ({ open, onClose = () => undefined, box = false }: { open: boolean; onClose?: () => void; box?: boolean }) => (
+    <><Pressable accessibilityRole="button"><Text>Opener</Text></Pressable>{open && <Sheet title="Note" onClose={onClose}>{box && <TextInput autoFocus accessibilityLabel="Words" />}</Sheet>}</>);
+  it('is a named dialog that holds the reader, and the shade behind it is no control', () => {
+    viewport(800);
+    render(<Page open />);
+    const dialog = screen.getByRole('dialog', { name: 'Note' });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    const veil = screen.getByTestId('veil');
+    expect(veil.getAttribute('aria-hidden')).toBe('true');
+    expect(veil.getAttribute('tabindex')).toBe('-1');
+  });
+  it('takes the focus as it opens and gives it back as it closes', () => {
+    viewport(800);
+    const { rerender } = render(<Page open={false} />);
+    const opener = screen.getByRole('button', { name: 'Opener' });
+    opener.focus();
+    rerender(<Page open />);
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
+    rerender(<Page open={false} />);
+    expect(document.activeElement).toBe(opener);
+  });
+  it('leaves the focus in a box of its own that asked for it', () => {
+    viewport(800);
+    render(<Page open box />);
+    expect(document.activeElement).toBe(screen.getByLabelText('Words'));
+  });
+  it('closes on Escape', () => {
+    viewport(800);
+    const onClose = jest.fn();
+    render(<Page open onClose={onClose} />);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

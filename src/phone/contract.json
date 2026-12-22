@@ -35,7 +35,6 @@
     },
     "GET /auth/config": {
       "answer": {
-        "appName": "string",
         "appSignIn": "boolean",
         "oidcEnabled": "boolean",
         "oidcLabel": "string",
