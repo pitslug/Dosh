@@ -81,6 +81,12 @@ const queryFigure = (w: ReturnType<typeof within>, label: string) => w.queryByTe
 const account = async (id: string) => (await server.api.forBudget(B).listAccounts()).find((a) => a.id === id);
 
 beforeEach(() => { sessionStorage.clear(); server.left = []; server.calls = []; server.budget = {}; start(); });
+/** Payee suggestions, the payee table and a category's latest transactions, read earlier and still fresh in the cache. */
+function readEarlier() {
+  const read = [keys.payees(B, ''), keys.payeeList(B), keys.categoryTransactions(B, 'groceries')];
+  for (const key of read) qc.setQueryData(key, []);
+  return () => read.map((key) => qc.getQueryState(key)?.isInvalidated);
+}
 /** A refusal as the server sends it. */
 const refuse = (status: number, message: string, code: string | null = null) => () => Promise.reject(new ApiError(status, message, null, code));
 afterEach(cleanup);
@@ -284,6 +290,16 @@ describe('the Bank feed box on a linked account', () => {
     await waitFor(() => expect(b.getByText(/^Last synced .+10:30 am\.$/)).toBeTruthy());
   });
 
+  it('Sync now has the payees and the categories’ latest transactions read again, as the rows it brought in may change both', async () => {
+    await open({ mode: 'edit', id: 'everyday' });
+    const b = within(await screen.findByRole('group', { name: 'Bank feed' }));
+    const readAgain = readEarlier();
+    expect(readAgain()).toEqual([false, false, false]);
+    fireEvent.click(b.getByRole('button', { name: 'Sync now' }));
+    expect(await screen.findByText('Bank feed updated')).toBeTruthy();
+    expect(readAgain()).toEqual([true, true, true]);
+  });
+
   it('Sync now that answers with no newer sync says it could not update, and toasts nothing', async () => {
     start({ bankFeedLinks: { openfeedDown: true } });
     await open({ mode: 'edit', id: 'everyday' });
@@ -402,6 +418,18 @@ describe('the Bank feed box on a linked account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(await account('bills')).toMatchObject({ bankFeed: { state: 'working' } });
+  });
+
+  it('a link has the payees and the categories’ latest transactions read again, as it brings rows in', async () => {
+    const closed = await open({ mode: 'edit', id: 'bills' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.focus(picker());
+    await waitFor(() => expect(optionTexts()).toContain('Example Bank · Bills Saver · ••4410'));
+    const readAgain = readEarlier();
+    choose('Example Bank · Bills Saver · ••4410');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(readAgain()).toEqual([true, true, true]);
   });
 
   it('is not shown on a closed account or to a member', async () => {

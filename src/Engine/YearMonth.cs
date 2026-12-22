@@ -65,9 +65,6 @@ public readonly record struct YearMonth : IComparable<YearMonth>
     /// <summary>True if the date falls in this month.</summary>
     public bool Contains(DateOnly date) => date.Year == Year && date.Month == Month;
 
-    /// <summary>How many times the given weekday falls in this month: always 4 or 5.</summary>
-    public int CountOfWeekday(DayOfWeek weekday) => Scheduling.Weekdays.CountInRange(First, Last, weekday);
-
     /// <summary>The number of months from <paramref name="b"/> to <paramref name="a"/>; negative if a is earlier.</summary>
     public static int operator -(YearMonth a, YearMonth b) => a.MonthIndex - b.MonthIndex;
 

@@ -191,20 +191,20 @@ public class ScheduleTests
     // ---- Next occurrence ----
 
     [Fact]
-    public void Next_on_or_after_includes_the_day_itself_and_next_after_does_not()
+    public void Next_on_or_after_includes_the_day_itself_and_from_the_day_after_gives_the_next()
     {
         var pay = LastFridayPlusFive();
         Assert.Equal(D(2026, 12, 2), pay.NextOnOrAfter(D(2026, 12, 2)));
-        Assert.Equal(D(2026, 12, 30), pay.NextAfter(D(2026, 12, 2)));
+        Assert.Equal(D(2026, 12, 30), pay.NextOnOrAfter(D(2026, 12, 3)));
         Assert.Equal(D(2026, 12, 2), pay.NextOnOrAfter(D(2026, 11, 27)));
     }
 
     [Fact]
-    public void Next_after_at_the_end_of_the_calendar_is_none()
+    public void Next_on_or_after_at_the_end_of_the_calendar_is_none()
     {
         var s = new Schedule(new MonthlyOnDay(14));
-        Assert.Null(s.NextAfter(D(9999, 12, 14)));
-        Assert.Null(s.NextAfter(DateOnly.MaxValue));
+        Assert.Null(s.NextOnOrAfter(D(9999, 12, 15)));
+        Assert.Null(s.NextOnOrAfter(DateOnly.MaxValue));
     }
 
     [Fact]

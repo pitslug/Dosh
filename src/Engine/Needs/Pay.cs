@@ -24,9 +24,4 @@ public sealed record Pay
     /// <summary>The Plan (averaged) figure: amount times occurrences per year, divided by 52, 26, 12 or 1.</summary>
     public Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, Schedule.OccurrencesPerYear, scale);
 
-    /// <summary>The Now (actual) figure: the amount times the occurrences in the scale's period containing the reference date.</summary>
-    public Money NowFigure(Scale scale, DateOnly reference) => NowForPeriod(ScaleMaths.PeriodFor(scale, reference));
-
-    /// <summary>The amount times the occurrences in the period.</summary>
-    public Money NowForPeriod(DatePeriod period) => Amount * Schedule.Occurrences(period.Start, period.End).Count();
 }

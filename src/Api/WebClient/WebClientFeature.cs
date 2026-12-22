@@ -35,11 +35,14 @@ public sealed class WebClientFeature : IFeature
     /// <summary>The folders whose files are named by their content: the website's, and the phone version's (4.44).</summary>
     private static readonly string[] HashedFolders = ["/assets", "/phone/_expo", "/phone/assets"];
 
+    /// <summary>Whether the path is in a folder whose files are named by their content.</summary>
+    internal static bool IsHashed(PathString path) =>
+        HashedFolders.Any(folder => path.StartsWithSegments(folder, StringComparison.OrdinalIgnoreCase));
+
     private static void Apply(StaticFileResponseContext context)
     {
         // The fallback rewrites the request's path to the page before this runs, so a client route gets the page's header.
         var path = context.Context.Request.Path;
-        var hashed = HashedFolders.Any(folder => path.StartsWithSegments(folder, StringComparison.OrdinalIgnoreCase));
-        context.Context.Response.Headers[HeaderNames.CacheControl] = hashed ? KeepForever : Revalidate;
+        context.Context.Response.Headers[HeaderNames.CacheControl] = IsHashed(path) ? KeepForever : Revalidate;
     }
 }

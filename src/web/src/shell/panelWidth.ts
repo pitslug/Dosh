@@ -48,13 +48,5 @@ export function saveWidth(spec: WidthSpec, width: number | null): void {
 export const widthStyle = (spec: WidthSpec, width: number | null): CSSProperties | undefined =>
   (width === null ? undefined : ({ [spec.prop]: `${width}px` } as CSSProperties));
 
-// The accounts panel's own names, as first written.
-export const PANEL_DEFAULT = ACCOUNTS_PANEL.usual;
-export const PANEL_MIN = ACCOUNTS_PANEL.min;
-export const PANEL_MAX = ACCOUNTS_PANEL.max;
-export const PANEL_KEY = ACCOUNTS_PANEL.key;
-export const clampPanel = (px: number): number => clampWidth(ACCOUNTS_PANEL, px);
-export const readPanelWidth = (raw: string | null): number | null => readWidth(ACCOUNTS_PANEL, raw);
-export const loadPanelWidth = (): number | null => loadWidth(ACCOUNTS_PANEL);
-export const savePanelWidth = (width: number | null): void => saveWidth(ACCOUNTS_PANEL, width);
+/** The accounts panel's own. */
 export const panelStyle = (width: number | null): CSSProperties | undefined => widthStyle(ACCOUNTS_PANEL, width);

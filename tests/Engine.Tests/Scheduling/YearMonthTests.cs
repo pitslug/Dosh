@@ -1,3 +1,4 @@
+using Budgeting.Engine.Scheduling;
 namespace Budgeting.Engine.Tests.Scheduling;
 
 public class YearMonthTests
@@ -93,7 +94,7 @@ public class YearMonthTests
     [Fact]
     public void Weekday_count_in_a_month_is_four_or_five()
     {
-        Assert.Equal(4, new YearMonth(2026, 12).CountOfWeekday(DayOfWeek.Friday));
-        Assert.Equal(5, new YearMonth(2027, 1).CountOfWeekday(DayOfWeek.Friday));
+        Assert.Equal(4, Weekdays.CountInMonth(new YearMonth(2026, 12), DayOfWeek.Friday));
+        Assert.Equal(5, Weekdays.CountInMonth(new YearMonth(2027, 1), DayOfWeek.Friday));
     }
 }

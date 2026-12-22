@@ -20,9 +20,11 @@ env:
   # took 50 minutes for the Postgres run). Each share is a list of API test namespaces; the share after the named ones
   # takes everything they leave, the engine tests included, so nothing is left out (.github/scripts/test-filter.sh).
   # Each job's matrix runs the named shares plus one, and its Test step passes that number; the script refuses any other.
-  # Balanced by time on 12 December 2026; Undo and Budgets weigh more on Postgres than on sqlite.
-  POSTGRES_SHARES: "Budget Undo Reports;Transactions Accounts Payees;BankFeed Budgets Import Ingest"
-  SQLITE_SHARES: "Budget Undo Reports Transactions Accounts Payees"
+  # Balanced by time on 23 December 2026 (one sqlite share had grown to 23 minutes beside the other's 8). The Slowest tests
+  # step ends with the time each namespace took: read it before moving one. The number of shares is in the names of the checks
+  # main requires, so a new share needs that rule on GitHub changed too, or no pull request can be merged.
+  POSTGRES_SHARES: "Budget Undo Reports;Transactions Accounts Payees Categories;BankFeed Budgets Import Ingest"
+  SQLITE_SHARES: "Budget Undo Reports Transactions Accounts Payees BankFeed Budgets Import Ingest"
 
 jobs:
   dotnet:

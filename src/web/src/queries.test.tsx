@@ -32,7 +32,7 @@ describe('query keys', () => {
   it('start every budget-data key with the budget id, so a budget can be refreshed or dropped as a whole', () => {
     const q = { includeReconciled: false };
     const all = [
-      keys.accounts('b1'), keys.categories('b1'), keys.scheduled('b1'), keys.settings('b1'), keys.budget('b1', '2026-12', 'month', 'now'),
+      keys.accounts('b1'), keys.categories('b1'), keys.scheduled('b1'), keys.budget('b1', '2026-12', 'month', 'now'),
       keys.budgetAll('b1'), keys.runway('b1', '2026-12', 'week'), keys.register('b1', 'a', q), keys.registerAll('b1'),
       keys.categoryTransactions('b1', 'c'), keys.categoryTransactionsAll('b1'), keys.valuations('b1', 'a'), keys.payees('b1', 'x'),
     ];

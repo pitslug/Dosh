@@ -230,8 +230,6 @@ internal sealed class AssistantTools(AppDbContext db, BudgetService budget, Acco
             AssistantChange.Approve, true),
     ];
 
-    public static IReadOnlyList<string> ChangeNames => Changing.Select(t => t.Name).ToList();
-
     public static string ChangeToolName(AssistantChange change) => Changing.Single(t => t.Change == change).Name;
 
     /// <summary>The tools as <c>tools/list</c> gives them, with only the arguments this key may send, and the changing tools only for a key that may change.</summary>

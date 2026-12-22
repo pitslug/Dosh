@@ -10,7 +10,7 @@ import {
 import { leaveFor } from '../bankFeed/leave';
 import { now } from '../clock';
 import { formatMoney } from '../money';
-import { keys, refreshAfterWrite } from '../queries';
+import { keys, moneyKeys, refreshAfterWrite } from '../queries';
 import { useToast } from '../ui/Toast';
 
 const FEED_CONNECT = 'connect';
@@ -194,8 +194,8 @@ function FeedState({ account, view, onReconnect, connecting, start, onStart }: {
       const b = account.budgetId;
       // The server answers the link view whether or not the pull ran, so the result is worded from the answer alone.
       const answer = await api.forBudget(b).syncBank(account.id);
-      // A pull may bring rows in: the registers and the budget may change as well as the account and its feed.
-      await refreshAfterWrite(qc, b, [keys.accounts(b), keys.bankFeedAll(b), keys.registerAll(b), keys.budgetAll(b), keys.reportsAll(b)]);
+      // A pull may bring rows in, so everything a transaction can change is read again, and the feed itself.
+      await refreshAfterWrite(qc, b, [...moneyKeys(b), keys.bankFeedAll(b)]);
       if (answer.stopped) return; // The box shows the answer's own words.
       const newer = answer.lastSyncAt !== null && (before === null || Date.parse(answer.lastSyncAt) > Date.parse(before));
       if (newer) toast('Bank feed updated');

@@ -85,9 +85,6 @@ public sealed record Schedule
     // The weekend rule can stretch a gap by up to two days; three is the margin SPEC 2.1 states.
     private const long WeekendAllowance = 3;
 
-    /// <summary>The first date the schedule falls on that is strictly after the given date, or null if there is none.</summary>
-    public DateOnly? NextAfter(DateOnly date) => date == DateOnly.MaxValue ? null : NextOnOrAfter(date.AddDays(1));
-
     // The weekend rule moves a date by at most two days either way.
     private const int MaxWeekendShift = 2;
 
