@@ -7,7 +7,7 @@ import { useAuthConfig } from '../queries';
 const replaceAddress = (path: string) => window.location.replace(path);
 
 /** What the browser says as the page loads. Storage the browser will not open reads as no choice. */
-function factsAtLoad(): Omit<PhoneMoveFacts, 'needsSetup'> {
+function factsAtLoad(): Omit<PhoneMoveFacts, 'needsSetup' | 'phoneVersion'> {
   const { pathname, search, hash } = window.location;
   let chose = false;
   try { chose = choseFullSite(window.localStorage); } catch { /* no storage: no choice */ }
@@ -22,7 +22,7 @@ function factsAtLoad(): Omit<PhoneMoveFacts, 'needsSetup'> {
  * The one move from the website to the phone version (SPEC 4.44, "Getting phones there"). It sits above the router, so it
  * reads the address the page loaded before anything sends it elsewhere, and judges once: a phone that loaded exactly `/`,
  * with no full-site choice, waits for `/auth/config` (drawing nothing of the website meanwhile) and, unless the server
- * waits for its first account, replaces the address with `/phone/`. Every other load draws the website at once and is
+ * waits for its first account or holds no phone version, replaces the address with `/phone/`. Every other load draws the website at once and is
  * never moved later. Never on the fixtures: the dev server has no `/phone/`. `leave` is for tests.
  */
 export function PhoneMove({ children, leave = replaceAddress }: { children: ReactNode; leave?: (path: string) => void }) {
@@ -30,12 +30,12 @@ export function PhoneMove({ children, leave = replaceAddress }: { children: Reac
   const { data: config, isPending } = useAuthConfig();
   // Decided once, from the first answer: a later read of the config (after the first account is made) moves nothing.
   const [decision, setDecision] = useState<'wait' | 'stay' | 'move'>(
-    () => (facts && shouldMoveToPhone({ ...facts, needsSetup: false }) ? 'wait' : 'stay'));
+    () => (facts && shouldMoveToPhone({ ...facts, needsSetup: false, phoneVersion: true }) ? 'wait' : 'stay'));
 
   useEffect(() => {
     if (decision !== 'wait' || !facts) return;
     if (config) {
-      const move = shouldMoveToPhone({ ...facts, needsSetup: config.needsSetup });
+      const move = shouldMoveToPhone({ ...facts, needsSetup: config.needsSetup, phoneVersion: config.phoneVersion });
       setDecision(move ? 'move' : 'stay');
       if (move) leave(PHONE_PATH);
     } else if (!isPending) {

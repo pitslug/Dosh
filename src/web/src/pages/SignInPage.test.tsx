@@ -18,7 +18,7 @@ vi.mock('../api', async (importOriginal) => {
 const { SignInPage } = await import('./SignInPage');
 
 function show(c: Partial<AuthConfig>, url = '/login') {
-  config.current = { appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, oidcIconUrl: null, ...c };
+  config.current = { appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, oidcIconUrl: null, phoneVersion: false, ...c };
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter initialEntries={[url]}><SignInPage /></MemoryRouter>

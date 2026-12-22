@@ -51,6 +51,8 @@ export interface PhoneMoveFacts {
   address: string;
   /** `/auth/config`'s answer: a fresh server waiting for its first account (set-up is on the website). */
   needsSetup: boolean;
+  /** `/auth/config`'s answer: the server holds the phone version (the Windows app never does). */
+  phoneVersion: boolean;
   /** Whether the screen matches `PHONE_SCREEN_QUERY`. */
   phoneScreen: boolean;
   /** `choseFullSite` for this browser. */
@@ -59,9 +61,9 @@ export interface PhoneMoveFacts {
 
 /**
  * Whether the website, as its page loads, replaces the address with the phone version (4.44, "Getting phones there"): only
- * from exactly `/`, on a phone, with no full-site choice, once the server has an account. Signed in or not makes no
+ * from exactly `/`, on a phone, with no full-site choice, once the server has an account and holds the phone version. Signed in or not makes no
  * difference. Nothing else moves: not set-up, `/login?error=`, `/join`, a budget's page, nor anything after the first load.
  */
 export function shouldMoveToPhone(f: PhoneMoveFacts): boolean {
-  return f.address === '/' && !f.needsSetup && f.phoneScreen && !f.choseFullSite;
+  return f.address === '/' && !f.needsSetup && f.phoneVersion && f.phoneScreen && !f.choseFullSite;
 }

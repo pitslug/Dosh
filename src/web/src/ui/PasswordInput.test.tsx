@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { PasswordInput } from './PasswordInput';
@@ -72,9 +72,37 @@ describe('the show-password eye', () => {
   });
 
   it('never submits the form it sits in', () => {
+    const sent = vi.fn((e: Event) => e.preventDefault());
     render(<Two />);
-    expect(eyeOf(box('New password')).closest('form')).not.toBeNull();
-    expect(eyeOf(box('New password')).getAttribute('type')).toBe('button');
+    const eye = eyeOf(box('New password'));
+    const form = eye.closest('form');
+    if (!form) throw new Error('no form');
+    form.addEventListener('submit', sent);
+    fireEvent.click(eye);
+    expect(box('New password').type).toBe('text');
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('goes back to hidden when its form is sent', () => {
+    render(<Two />);
+    fireEvent.click(eyeOf(box('New password')));
+    fireEvent.click(eyeOf(box('Password again')));
+    const form = box('New password').closest('form');
+    if (!form) throw new Error('no form');
+    fireEvent.submit(form);
+    expect(box('New password').type).toBe('password');
+    expect(box('Password again').type).toBe('password');
+    expect(eyeOf(box('New password')).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('hands Escape on the eye to the box, so it cancels as Escape in the box does', () => {
+    const keys = vi.fn();
+    render(<><label htmlFor="p">Your current password</label><PasswordInput id="p" onKeyDown={(e) => keys(e.key)} /></>);
+    const eye = eyeOf(box('Your current password'));
+    fireEvent.keyDown(eye, { key: 'Escape' });
+    expect(keys).toHaveBeenCalledWith('Escape');
+    fireEvent.keyDown(eye, { key: 'Enter' });
+    expect(keys).toHaveBeenCalledTimes(1);
   });
 
   it('starts hidden again whenever the box is drawn afresh', () => {
@@ -101,12 +129,12 @@ const sources = import.meta.glob<string>(['../**/*.tsx', '!../**/*.test.tsx'], {
 const SECRETS = ['../pages/budgetSettings/YnabImport.tsx', '../pages/settings/SsoSection.tsx'];
 
 describe('every password box is a PasswordInput', () => {
-  it('has no other type="password" in the client but the two pasted secrets', () => {
-    const found = Object.entries(sources)
+  it('has no other type="password" in the client but the two pasted secrets, one each', () => {
+    const found = Object.fromEntries(Object.entries(sources)
       .filter(([file]) => file !== '../ui/PasswordInput.tsx')
-      .filter(([, text]) => /type=["{']+password/.test(text))
-      .map(([file]) => file);
-    expect(found.sort()).toEqual([...SECRETS].sort());
+      .map(([file, text]) => [file, (text.match(/type=["{'`]+password/g) ?? []).length] as const)
+      .filter(([, n]) => n > 0));
+    expect(found).toEqual(Object.fromEntries(SECRETS.map((f) => [f, 1])));
   });
 
   it.each([

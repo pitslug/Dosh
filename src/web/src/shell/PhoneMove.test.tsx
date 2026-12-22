@@ -28,7 +28,7 @@ const { PHONE_SITE_KEY, chooseFullSite } = await import('../phoneSite');
 const { useMe } = await import('../queries');
 
 const config = (c: Partial<AuthConfig> = {}): AuthConfig => ({
-  appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, oidcIconUrl: null, ...c,
+  appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, oidcIconUrl: null, phoneVersion: true, ...c,
 });
 
 /** A screen that is a phone (touch, phone width) or not: every query asked of it matches or none does. */
@@ -114,8 +114,9 @@ describe('a phone at the bare address', () => {
     screenIs(true);
     let answer: (c: AuthConfig) => void = () => undefined;
     server.config = () => new Promise((r) => { answer = r; });
-    const { leave } = load('/');
-    await new Promise((r) => setTimeout(r, 20));
+    const { leave, qc } = load('/');
+    // The read of /auth/config has begun and is held: nothing of the website is drawn meanwhile.
+    await waitFor(() => expect(qc.isFetching()).toBe(1));
     expect(screen.queryByText('The website')).toBeNull();
     expect(leave).not.toHaveBeenCalled();
     answer(config());
@@ -134,6 +135,15 @@ describe('a phone at the bare address', () => {
   it('stays while the server waits for its first account', async () => {
     screenIs(true);
     server.config = () => Promise.resolve(config({ needsSetup: true }));
+    const { leave, qc } = load('/');
+    expect(await screen.findByText('The website')).toBeTruthy();
+    await settled(qc);
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it('stays when the server holds no phone version (the Windows app)', async () => {
+    screenIs(true);
+    server.config = () => Promise.resolve(config({ phoneVersion: false }));
     const { leave, qc } = load('/');
     expect(await screen.findByText('The website')).toBeTruthy();
     await settled(qc);

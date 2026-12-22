@@ -390,9 +390,11 @@ function budgetMenuHtml(where) {
   /* View only: the tag beside the name is the one thing that says so, on every page. The menu keeps only the other budgets;
      with none, the name is plain text. */
   const viewTag = view ? '<span class="tag viewtag">View only</span>' : '';
-  if (view && !others.length) return `<div class="budgetpick"><p class="budgetname plain"><span>${esc(cur.name)}</span>${viewTag}</p></div>`;
-  /* Phone version (SPEC 4.44), last: forgets the full-site choice and opens the phone version. The stylesheet shows it only
-     where a phone at the bare address would be moved there, a touch screen of phone width. */
+  /* Phone version (SPEC 4.44), last: forgets the full-site choice and opens the phone version, only where a phone at the bare
+     address would be moved there (a touch screen of phone width, which the stylesheet also checks). With nothing else to
+     offer (view only, one budget), the menu holds it alone, so the choice can always be cleared. */
+  const phone = matchMedia('(max-width: 760px) and (pointer: coarse)').matches, alone = view && !others.length;
+  if (alone && !phone) return `<div class="budgetpick"><p class="budgetname plain"><span>${esc(cur.name)}</span>${viewTag}</p></div>`;
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       ${view ? '' : `<div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
         <a href="budget-settings.html">Budget settings</a>
@@ -401,7 +403,7 @@ function budgetMenuHtml(where) {
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}
-      <div class="bmfoot bmphone"><a href="phone/index.html" data-phone-version>Phone version</a></div></div>`;
+      ${phone ? `<div class="${alone ? 'bmphone' : 'bmfoot bmphone'}"><a href="phone/index.html" data-phone-version>Phone version</a></div>` : ''}</div>`;
   return `<div class="budgetpick"><button type="button" class="budgetname" id="${id}-btn" aria-expanded="${open}" aria-controls="${id}" data-budget-menu="${where}"
       aria-label="${esc(cur.name)}${view ? ', view only' : ''}: budget menu"><span>${esc(cur.name)}</span>${viewTag}<span aria-hidden="true">▾</span></button>${menu}</div>`;
 }

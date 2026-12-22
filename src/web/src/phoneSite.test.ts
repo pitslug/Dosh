@@ -50,7 +50,7 @@ describe('the full-site choice', () => {
 });
 
 describe('moving a phone to the phone version (SPEC 4.44, Getting phones there)', () => {
-  const phone = { address: '/', needsSetup: false, phoneScreen: true, choseFullSite: false };
+  const phone = { address: '/', needsSetup: false, phoneVersion: true, phoneScreen: true, choseFullSite: false };
 
   it('moves a phone that loaded the bare address, to /phone/, judged by a touch screen of phone width', () => {
     expect(shouldMoveToPhone(phone)).toBe(true);
@@ -66,6 +66,10 @@ describe('moving a phone to the phone version (SPEC 4.44, Getting phones there)'
 
   it('does not move while the server waits for its first account', () => {
     expect(shouldMoveToPhone({ ...phone, needsSetup: true })).toBe(false);
+  });
+
+  it('does not move when the server holds no phone version (the Windows app)', () => {
+    expect(shouldMoveToPhone({ ...phone, phoneVersion: false })).toBe(false);
   });
 
   it('does not move a screen that is not a phone', () => {
