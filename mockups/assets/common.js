@@ -391,6 +391,8 @@ function budgetMenuHtml(where) {
      with none, the name is plain text. */
   const viewTag = view ? '<span class="tag viewtag">View only</span>' : '';
   if (view && !others.length) return `<div class="budgetpick"><p class="budgetname plain"><span>${esc(cur.name)}</span>${viewTag}</p></div>`;
+  /* Phone version (SPEC 4.44), last: forgets the full-site choice and opens the phone version. The stylesheet shows it only
+     where a phone at the bare address would be moved there, a touch screen of phone width. */
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       ${view ? '' : `<div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
         <a href="budget-settings.html">Budget settings</a>
@@ -398,10 +400,12 @@ function budgetMenuHtml(where) {
         <a href="budget.html?open">Getting started</a></div>`}
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
-      ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
+      ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}
+      <div class="bmfoot bmphone"><a href="phone/index.html" data-phone-version>Phone version</a></div></div>`;
   return `<div class="budgetpick"><button type="button" class="budgetname" id="${id}-btn" aria-expanded="${open}" aria-controls="${id}" data-budget-menu="${where}"
       aria-label="${esc(cur.name)}${view ? ', view only' : ''}: budget menu"><span>${esc(cur.name)}</span>${viewTag}<span aria-hidden="true">▾</span></button>${menu}</div>`;
 }
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-phone-version]')) { try { localStorage.removeItem('phone-site'); } catch { /* nothing kept */ } } });
 /* The copy of the menu that sits at the top of the page content. */
 const budgetBarHtml = () => `<div class="budgetbar">${budgetMenuHtml('page')}</div>`;
 document.addEventListener('click', e => {
@@ -434,6 +438,23 @@ function groupTwist(g) {
   const open = !groupShut(g.id);
   return `<button class="twist" data-gtwist="${g.id}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} categories in ${esc(g.name)}">${open ? '▾' : '▸'}</button>`;
 }
+/* ---------- showing a password (SPEC 4.44) ---------- */
+/* Every box a person types a password into is drawn by pwInput, with an eye at its right edge: a real button named Show
+   password or Hide password, aria-pressed. A press with a pointer keeps the focus in the box (its mousedown is prevented),
+   each box has its own, and a box starts hidden whenever it is drawn afresh. The pasted secrets (the YNAB token, the single
+   sign-on client secret) keep no eye. */
+const EYE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 8S3.9 3.5 8 3.5 14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+const EYE_OFF_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 8S3.9 3.5 8 3.5 14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2.5 2.5l11 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const pwInput = attrs => `<span class="pwbox"><input type="password" ${attrs}><button type="button" class="pweye" aria-label="Show password" title="Show password" aria-pressed="false">${EYE_ICON}</button></span>`;
+document.addEventListener('mousedown', e => { if (e.target.closest && e.target.closest('.pweye')) e.preventDefault(); });
+document.addEventListener('click', e => {
+  const eye = e.target.closest && e.target.closest('.pweye'); if (!eye) return;
+  const box = eye.parentElement.querySelector('input'), show = box.type === 'password', name = show ? 'Hide password' : 'Show password';
+  box.type = show ? 'text' : 'password';
+  eye.setAttribute('aria-pressed', String(show)); eye.setAttribute('aria-label', name); eye.title = name;
+  eye.innerHTML = show ? EYE_OFF_ICON : EYE_ICON;
+});
+
 /* ---------- accounts side panel: grouped, collapsible, with add and edit ---------- */
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };

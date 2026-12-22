@@ -7,6 +7,8 @@ import { L } from '../labels';
 import { useBudgets, useMe } from '../queries';
 import { newBudgetPath } from '../settings/logic';
 import { useOpenWindow, type WindowKind } from '../windows/BudgetWindows';
+import { choosePhoneVersion, PHONE_PATH, PHONE_SCREEN_QUERY } from '../phoneSite';
+import { useMediaQuery } from '../ui/useMediaQuery';
 
 /**
  * The budget menu (SPEC 4.10): the open budget's name at the top of the side panel, opening a menu of this budget's
@@ -24,6 +26,9 @@ export function BudgetMenu() {
   const { data: budgets, error, refetch } = useBudgets();
   const canEdit = useCanEdit();
   const isAdmin = useMe().data?.isAdmin ?? false;
+  // Phone version (SPEC 4.44) is offered only where a phone at the bare address would be moved to it.
+  const phone = useMediaQuery(PHONE_SCREEN_QUERY);
+  const forgetFullSite = () => { try { choosePhoneVersion(window.localStorage); } catch { /* storage switched off: nothing kept */ } };
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -92,6 +97,8 @@ export function BudgetMenu() {
             </div>
           )}
           {isAdmin && <div className="bmfoot"><Link to={newBudgetPath()} onClick={close}>{L.newBudget}</Link></div>}
+          {/* A page load of its own (the phone version is not this client's), after forgetting the full-site choice. */}
+          {phone && <div className="bmfoot bmphone"><a href={PHONE_PATH} onClick={forgetFullSite}>{L.phoneVersion}</a></div>}
         </div>
       )}
     </div>

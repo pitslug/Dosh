@@ -1226,6 +1226,18 @@ span.st { cursor: default; }
 }
 .reg table.viewing th:nth-child(-n+2), .reg table.viewing td:nth-child(-n+2) { padding-left: 0; padding-right: 0; }
 
+/* Showing a password (SPEC 4.44): an eye at the right edge of every box a person types a password into. It is a real button
+   and keeps the page's focus ring; the box keeps its own focus border. Phone version in the budget menu shows only where a
+   phone at the bare address would be moved to the phone version: a touch screen of phone width. */
+.pwbox { position: relative; display: block; }
+.pwbox > input[type] { padding-right: 38px; }
+.pweye { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.pweye:hover { color: var(--ink); background: var(--paper); }
+.pweye:focus-visible { outline-offset: 0; }
+.pweye svg { display: block; }
+.budgetmenu .bmphone { display: none; }
+@media (max-width: 760px) and (pointer: coarse) { .budgetmenu .bmphone { display: block; } }
+
 /* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
    box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links
    and rows keep the ring. These rules stay last in the file, so no later border or ring wins over them. */

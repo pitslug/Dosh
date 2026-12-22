@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api, ApiError, errorText } from '../api';
 import type { FreshSignIn as Proof } from '../api/types';
 import { settingsPath, type SettingsSection } from '../settings/logic';
+import { PasswordInput } from '../ui/PasswordInput';
 
 /** The address to come back to after a single-sign-on round trip: the Settings page, on a section. */
 // eslint-disable-next-line react-refresh/only-export-components
@@ -67,7 +68,7 @@ export function FreshProof({ fresh, idPrefix, section, step, returnTo, onRetry, 
         <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {why ? `${why} ` : ''}{fresh.message}</p>
         <div className="field sm">
           <label htmlFor={`${idPrefix}-current`}>Your current password</label>
-          <input id={`${idPrefix}-current`} type="password" autoComplete="current-password" value={fresh.password} autoFocus
+          <PasswordInput id={`${idPrefix}-current`} autoComplete="current-password" value={fresh.password} autoFocus
             onChange={(e) => fresh.setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } }} />
         </div>
         <div className="btnrow" style={{ marginTop: 0 }}>

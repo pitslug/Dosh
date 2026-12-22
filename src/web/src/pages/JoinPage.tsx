@@ -8,6 +8,7 @@ import { keys, useAuthConfig, useMe } from '../queries';
 import { joinErrorText, readInviteToken } from '../settings/logic';
 import { useBodyClass } from '../ui/useBodyClass';
 import { SsoButton } from '../ui/SsoButton';
+import { PasswordInput } from '../ui/PasswordInput';
 
 type Look = { state: 'loading' } | { state: 'ok'; invite: InviteLookup } | { state: 'dead'; message: string } | { state: 'none' };
 
@@ -172,10 +173,10 @@ function JoinCard() {
         {pw && (
           <>
             <div className="field sm"><label htmlFor="lj-pw">Choose a password</label>
-              <input id="lj-pw" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+              <PasswordInput id="lj-pw" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
               <small>At least 10 characters.</small></div>
             <div className="field sm"><label htmlFor="lj-pw2">Password again</label>
-              <input id="lj-pw2" type="password" autoComplete="new-password" value={f.again} onChange={(e) => setF({ ...f, again: e.target.value })} /></div>
+              <PasswordInput id="lj-pw2" autoComplete="new-password" value={f.again} onChange={(e) => setF({ ...f, again: e.target.value })} /></div>
             <button type="submit" className="btn blue" disabled={busy}>Create my sign-in</button>
           </>
         )}

@@ -61,6 +61,7 @@ export const L = {
   budgetSettings: 'Budget settings',
   gettingStarted: 'Getting started',
   newBudget: 'New budget',
+  phoneVersion: 'Phone version',
   setUpPay: 'Set up pay',
   signOut: 'Sign out',
 
