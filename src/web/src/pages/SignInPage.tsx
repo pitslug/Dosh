@@ -9,12 +9,14 @@ import { safeReturnUrl } from '../api/http';
 import { keys, useAuthConfig } from '../queries';
 import { useBodyClass } from '../ui/useBodyClass';
 import { SsoButton } from '../ui/SsoButton';
+import { PasswordInput } from '../ui/PasswordInput';
 
-function Field({ id, label, type, auto }: { id: string; label: string; type: string; auto: string }) {
+/** A box of the form, read from the form when it is sent. A password box has the eye (`PasswordInput`, SPEC 4.44). */
+function Field({ id, label, password, auto }: { id: string; label: string; password?: boolean; auto: string }) {
   return (
     <div className="field sm">
       <label htmlFor={id}>{label}</label>
-      <input id={id} name={id} type={type} autoComplete={auto} />
+      {password ? <PasswordInput id={id} name={id} autoComplete={auto} /> : <input id={id} name={id} type="text" autoComplete={auto} />}
     </div>
   );
 }
@@ -95,10 +97,10 @@ export function SignInPage() {
           <>
             <p>Create the first account. It will be the administrator.</p>
             {err}
-            <Field id="dn" label="Your name" type="text" auto="name" />
-            <Field id="un" label="Username" type="text" auto="username" />
-            <Field id="pw" label="Password" type="password" auto="new-password" />
-            <Field id="pw2" label="Password again" type="password" auto="new-password" />
+            <Field id="dn" label="Your name" auto="name" />
+            <Field id="un" label="Username" auto="username" />
+            <Field id="pw" label="Password" password auto="new-password" />
+            <Field id="pw2" label="Password again" password auto="new-password" />
             <button className="btn blue" type="submit" disabled={busy}>Create account and sign in</button>
           </>
         ) : (
@@ -107,8 +109,8 @@ export function SignInPage() {
             {err}
             {showPassword && (
               <>
-                <Field id="un" label="Username" type="text" auto="username" />
-                <Field id="pw" label="Password" type="password" auto="current-password" />
+                <Field id="un" label="Username" auto="username" />
+                <Field id="pw" label="Password" password auto="current-password" />
                 <button className="btn blue" type="submit" disabled={busy}>Sign in</button>
               </>
             )}

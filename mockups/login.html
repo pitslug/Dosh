@@ -19,7 +19,9 @@ const MODES = [['both', 'Password and single sign-on'], ['password', 'Password o
 let mode = 'both', error = '';
 
 function card() {
-  const field = (id, label, type, auto) => `<div class="field sm"><label for="${id}">${label}</label><input id="${id}" type="${type}" autocomplete="${auto}"></div>`;
+  /* A password box has the eye at its right edge (pwInput, SPEC 4.44). */
+  const field = (id, label, type, auto) => `<div class="field sm"><label for="${id}">${label}</label>${type === 'password'
+    ? pwInput(`id="${id}" autocomplete="${auto}"`) : `<input id="${id}" type="${type}" autocomplete="${auto}">`}</div>`;
   const err = error ? `<div class="error" role="alert">${esc(error)}</div>` : '';
   if (mode === 'setup') return `<div class="card"><div class="wordmark">${wordmarkHtml(APP_NAME)}</div>
     <p>Create the first account. It will be the administrator.</p>${err}

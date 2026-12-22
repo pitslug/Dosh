@@ -38,3 +38,32 @@ export function choosePhoneVersion(storage: ChoiceStorage): void {
     // Nothing kept either way.
   }
 }
+
+/** Where the phone version is served (4.44). */
+export const PHONE_PATH = '/phone/';
+
+/** A phone's touch screen: a narrow or zoomed desktop window has no coarse pointer and is not moved. */
+export const PHONE_SCREEN_QUERY = '(max-width: 760px) and (pointer: coarse)';
+
+/** What the website knows as its page loads, for the one move to the phone version. */
+export interface PhoneMoveFacts {
+  /** The address loaded: path, query and fragment. */
+  address: string;
+  /** `/auth/config`'s answer: a fresh server waiting for its first account (set-up is on the website). */
+  needsSetup: boolean;
+  /** `/auth/config`'s answer: the server holds the phone version (the Windows app never does). */
+  phoneVersion: boolean;
+  /** Whether the screen matches `PHONE_SCREEN_QUERY`. */
+  phoneScreen: boolean;
+  /** `choseFullSite` for this browser. */
+  choseFullSite: boolean;
+}
+
+/**
+ * Whether the website, as its page loads, replaces the address with the phone version (4.44, "Getting phones there"): only
+ * from exactly `/`, on a phone, with no full-site choice, once the server has an account and holds the phone version. Signed in or not makes no
+ * difference. Nothing else moves: not set-up, `/login?error=`, `/join`, a budget's page, nor anything after the first load.
+ */
+export function shouldMoveToPhone(f: PhoneMoveFacts): boolean {
+  return f.address === '/' && !f.needsSetup && f.phoneVersion && f.phoneScreen && !f.choseFullSite;
+}

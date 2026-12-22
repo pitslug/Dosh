@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PHONE_SITE_KEY, chooseFullSite, choosePhoneVersion, choseFullSite, type ChoiceStorage } from './phoneSite';
+import { PHONE_PATH, PHONE_SCREEN_QUERY, PHONE_SITE_KEY, chooseFullSite, choosePhoneVersion, choseFullSite, shouldMoveToPhone, type ChoiceStorage } from './phoneSite';
 
 const memory = (): ChoiceStorage & { kept: Map<string, string> } => {
   const kept = new Map<string, string>();
@@ -46,5 +46,37 @@ describe('the full-site choice', () => {
     expect(choseFullSite(broken)).toBe(false);
     expect(() => chooseFullSite(broken)).not.toThrow();
     expect(() => choosePhoneVersion(broken)).not.toThrow();
+  });
+});
+
+describe('moving a phone to the phone version (SPEC 4.44, Getting phones there)', () => {
+  const phone = { address: '/', needsSetup: false, phoneVersion: true, phoneScreen: true, choseFullSite: false };
+
+  it('moves a phone that loaded the bare address, to /phone/, judged by a touch screen of phone width', () => {
+    expect(shouldMoveToPhone(phone)).toBe(true);
+    expect(PHONE_PATH).toBe('/phone/');
+    expect(PHONE_SCREEN_QUERY).toBe('(max-width: 760px) and (pointer: coarse)');
+  });
+
+  it('moves only from exactly /: no other page, query or fragment', () => {
+    for (const address of ['/login', '/login?error=oidc_failed', '/join', '/budget', '/b/x/budget', '/?month=2027-01', '/#top', '', '/phone/']) {
+      expect(shouldMoveToPhone({ ...phone, address })).toBe(false);
+    }
+  });
+
+  it('does not move while the server waits for its first account', () => {
+    expect(shouldMoveToPhone({ ...phone, needsSetup: true })).toBe(false);
+  });
+
+  it('does not move when the server holds no phone version (the Windows app)', () => {
+    expect(shouldMoveToPhone({ ...phone, phoneVersion: false })).toBe(false);
+  });
+
+  it('does not move a screen that is not a phone', () => {
+    expect(shouldMoveToPhone({ ...phone, phoneScreen: false })).toBe(false);
+  });
+
+  it('does not move a browser that chose the full site', () => {
+    expect(shouldMoveToPhone({ ...phone, choseFullSite: true })).toBe(false);
   });
 });
