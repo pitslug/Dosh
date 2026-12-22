@@ -4,8 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
 
-// Phone version in the website's budget menu (SPEC 4.44): it forgets the full-site choice and goes to /phone/, and is
-// shown only where a phone would be moved (a touch screen of phone width).
+// Phone version in the website's budget menu (SPEC 4.44): it chooses the phone version for this browser and goes to /phone/, and is
+// shown only on a phone's screen (a touch screen of phone width).
 const server = vi.hoisted(() => ({ api: null as unknown as Api, phoneVersion: true }));
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>();
@@ -59,7 +59,7 @@ afterEach(() => {
 });
 
 describe('Phone version in the budget menu', () => {
-  it('on a phone, forgets the full-site choice and goes to /phone/', async () => {
+  it('on a phone, chooses the phone version for this browser and goes to /phone/', async () => {
     screenMatches(PHONE_SCREEN_QUERY, '(max-width: 760px)');
     chooseFullSite(localStorage);
     open();
@@ -67,7 +67,7 @@ describe('Phone version in the budget menu', () => {
     const link = within(menu).getByRole('link', { name: 'Phone version' });
     expect(link.getAttribute('href')).toBe('/phone/');
     fireEvent.click(link);
-    expect(localStorage.getItem(PHONE_SITE_KEY)).toBeNull();
+    expect(localStorage.getItem(PHONE_SITE_KEY)).toBe('phone');
   });
 
   it('is not offered where the server holds no phone version', async () => {
@@ -88,7 +88,7 @@ describe('Phone version in the budget menu', () => {
     expect(links.map((l) => l.textContent)).toEqual(['Phone version']);
     expect(within(menu).queryAllByRole('button')).toHaveLength(0);
     fireEvent.click(links[0] as HTMLElement);
-    expect(localStorage.getItem(PHONE_SITE_KEY)).toBeNull();
+    expect(localStorage.getItem(PHONE_SITE_KEY)).toBe('phone');
   });
 
   it('leaves a viewer with one budget a plain name on a computer', async () => {

@@ -207,6 +207,8 @@ The phone version signs in with a password only. If your server signs in only wi
 
 **Full site** in the menu opens the website, and this browser stays on it. **Phone version** in the website's budget menu brings it back.
 
+On a tablet, or if Dosh opens the wrong one, choose **App** or **Web** under **This device** in the website's **Settings**. That browser remembers it.
+
 ---
 
 # Using Dosh

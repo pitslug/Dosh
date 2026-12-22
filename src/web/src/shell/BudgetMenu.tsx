@@ -26,12 +26,12 @@ export function BudgetMenu() {
   const { data: budgets, error, refetch } = useBudgets();
   const canEdit = useCanEdit();
   const isAdmin = useMe().data?.isAdmin ?? false;
-  // Phone version (SPEC 4.44) is offered only where a phone at the bare address would be moved to it: a phone's screen and a
-  // server that holds the phone version.
+  // Phone version (SPEC 4.44) is offered only on a phone's screen, from a server that holds the phone version. Any other screen
+  // has This device in Settings.
   const phoneScreen = useMediaQuery(PHONE_SCREEN_QUERY);
   const holdsPhoneVersion = useAuthConfig().data?.phoneVersion === true;
   const phone = phoneScreen && holdsPhoneVersion;
-  const forgetFullSite = () => { try { choosePhoneVersion(window.localStorage); } catch { /* storage switched off: nothing kept */ } };
+  const choosePhone = () => { try { choosePhoneVersion(window.localStorage); } catch { /* storage switched off: nothing kept */ } };
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -64,8 +64,8 @@ export function BudgetMenu() {
   const unread = error && !budgets ? (
     <p className="err" role="alert">{L.budgetsUnread}{' '}<button type="button" className="btn ghost sm" onClick={() => void refetch()}>{L.tryAgain}</button></p>
   ) : null;
-  // Nothing to offer but Phone version (view only, one budget, not an administrator): a menu holding it alone, so the full-site
-  // choice can always be cleared (SPEC 4.44). Without it, the name is plain text.
+  // Nothing to offer but Phone version (view only, one budget, not an administrator): a menu holding it alone, so a phone on the
+  // full site can always go back (SPEC 4.44). Without it, the name is plain text.
   const alone = canEdit !== 'yes' && !others.length && !isAdmin;
   if (alone && !phone) {
     // Focusable by the app, not by Tab: the last of the places the focus goes to when what held it has gone (`focusHome`).
@@ -103,8 +103,8 @@ export function BudgetMenu() {
             </div>
           )}
           {isAdmin && <div className="bmfoot"><Link to={newBudgetPath()} onClick={close}>{L.newBudget}</Link></div>}
-          {/* A page load of its own (the phone version is not this client's), after forgetting the full-site choice. */}
-          {phone && <div className={alone ? 'bmphone' : 'bmfoot bmphone'}><a href={PHONE_PATH} onClick={forgetFullSite}>{L.phoneVersion}</a></div>}
+          {/* A page load of its own (the phone version is not this client's), after this browser's choice is kept. */}
+          {phone && <div className={alone ? 'bmphone' : 'bmfoot bmphone'}><a href={PHONE_PATH} onClick={choosePhone}>{L.phoneVersion}</a></div>}
         </div>
       )}
     </div>

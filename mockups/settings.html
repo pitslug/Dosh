@@ -534,7 +534,9 @@ function mockStrip() {
 function sideNav() {
   const secs = SECTIONS.filter(([s]) => s === 'people' || isAdmin());
   return `<nav class="setnav" aria-label="Settings sections"><h2>Settings</h2>${secs.map(([s, t]) =>
-    `<button type="button" data-sec="${s}" ${s === S.section ? 'aria-current="page"' : ''}><span>${s === 'people' && !isAdmin() ? 'Your account' : t}</span></button>`).join('')}</nav>`;
+    `<button type="button" data-sec="${s}" ${s === S.section ? 'aria-current="page"' : ''}><span>${s === 'people' && !isAdmin() ? 'Your account' : t}</span></button>`).join('')}</nav>
+    <div class="setdevice"><h2>This device</h2><div class="seg" role="group" aria-label="This device">${[['phone', 'App'], ['full', 'Web']].map(([v, t]) =>
+      `<button type="button" data-device="${v}" aria-pressed="${v === 'full'}">${t}</button>`).join('')}</div></div>`;
 }
 function render() {
   const active = document.activeElement && document.activeElement.id;
@@ -747,7 +749,7 @@ function finishJoin(how) {
 
 /* ---------- wiring ---------- */
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-go],[data-sec],[data-pick],[data-viewer],[data-ssostate],[data-budgets],[data-bfstate]');
+  const t = e.target.closest('[data-go],[data-sec],[data-pick],[data-viewer],[data-ssostate],[data-budgets],[data-bfstate],[data-device]');
   if (!t || t.disabled) return;
   const d = t.dataset;
   if (d.go) { e.preventDefault(); if (GO[d.go](d.id, t) === false) return; }
@@ -756,6 +758,7 @@ document.addEventListener('click', e => {
   else if (d.viewer) { S.viewer = d.viewer; setMockViewer(d.viewer); seed(); }
   else if (d.ssostate) { S.sso = d.ssostate; seed(); }
   else if (d.budgets) { S.budgets = d.budgets; seed(); }
+  else if (d.device) { toast(d.device === 'phone' ? 'Opens the phone version' : 'This browser stays on the website.'); return; }
   else if (d.bfstate) {
     S.bfstate = d.bfstate; S.pending = null;
     const ids = d.bfstate === 'connect' ? { clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' } : { clientId: '', appId: '' };

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useFixtures } from '../api';
-import { choseFullSite, PHONE_PATH, PHONE_SCREEN_QUERY, shouldMoveToPhone, type PhoneMoveFacts } from '../phoneSite';
+import { chosenSite, PHONE_PATH, PHONE_SCREEN_QUERY, shouldMoveToPhone, type PhoneMoveFacts } from '../phoneSite';
 import { useAuthConfig } from '../queries';
 
 /** Replaces the address, so Back does not return to the bare address. */
@@ -9,19 +9,19 @@ const replaceAddress = (path: string) => window.location.replace(path);
 /** What the browser says as the page loads. Storage the browser will not open reads as no choice. */
 function factsAtLoad(): Omit<PhoneMoveFacts, 'needsSetup' | 'phoneVersion'> {
   const { pathname, search, hash } = window.location;
-  let chose = false;
-  try { chose = choseFullSite(window.localStorage); } catch { /* no storage: no choice */ }
+  let chosen: PhoneMoveFacts['chosen'] = null;
+  try { chosen = chosenSite(window.localStorage); } catch { /* no storage: no choice */ }
   return {
     address: pathname + search + hash,
     phoneScreen: typeof window.matchMedia === 'function' && window.matchMedia(PHONE_SCREEN_QUERY).matches,
-    choseFullSite: chose,
+    chosen,
   };
 }
 
 /**
  * The one move from the website to the phone version (SPEC 4.44, "Getting phones there"). It sits above the router, so it
- * reads the address the page loaded before anything sends it elsewhere, and judges once: a phone that loaded exactly `/`,
- * with no full-site choice, waits for `/auth/config` (drawing nothing of the website meanwhile) and, unless the server
+ * reads the address the page loaded before anything sends it elsewhere, and judges once: a phone that loaded exactly `/`
+ * with no choice made, or any browser that chose the phone version, waits for `/auth/config` (drawing nothing of the website meanwhile) and, unless the server
  * waits for its first account or holds no phone version, replaces the address with `/phone/`. Every other load draws the website at once and is
  * never moved later. Never on the fixtures: the dev server has no `/phone/`. `leave` is for tests.
  */

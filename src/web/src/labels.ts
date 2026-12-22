@@ -62,6 +62,11 @@ export const L = {
   gettingStarted: 'Getting started',
   newBudget: 'New budget',
   phoneVersion: 'Phone version',
+  /** Settings' switch between the phone version and the website (owner, 22 December 2026). */
+  thisDevice: 'This device',
+  deviceApp: 'App',
+  deviceWeb: 'Web',
+  staysOnWeb: 'This browser stays on the website.',
   setUpPay: 'Set up pay',
   signOut: 'Sign out',
 

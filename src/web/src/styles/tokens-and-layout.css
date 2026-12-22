@@ -526,6 +526,7 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .setnav button small { font-size: calc(12px * var(--type-scale)); }
 .setnav button:hover { background: var(--paper); }
 .setnav button[aria-current="page"] { background: var(--now-bg); box-shadow: inset 4px 0 0 var(--now); font-weight: 600; }
+.setdevice { margin: 0 8px; padding: 14px 8px; border-top: 1px solid var(--line); display: grid; gap: 8px; justify-items: start; }
 
 /* section content */
 .setpane { padding: 22px 26px 40px; }

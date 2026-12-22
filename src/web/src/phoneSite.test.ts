@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PHONE_PATH, PHONE_SCREEN_QUERY, PHONE_SITE_KEY, chooseFullSite, choosePhoneVersion, choseFullSite, shouldMoveToPhone, type ChoiceStorage } from './phoneSite';
+import { PHONE_PATH, PHONE_SCREEN_QUERY, PHONE_SITE_KEY, chooseFullSite, choosePhoneVersion, chosenSite, shouldMoveToPhone, type ChoiceStorage } from './phoneSite';
 
 const memory = (): ChoiceStorage & { kept: Map<string, string> } => {
   const kept = new Map<string, string>();
@@ -16,41 +16,36 @@ const broken: ChoiceStorage = {
   removeItem: () => { throw new Error('storage off'); },
 };
 
-describe('the full-site choice', () => {
-  it('is no choice until Full site is pressed', () => {
-    expect(choseFullSite(memory())).toBe(false);
+describe('the choice between the phone version and the website', () => {
+  it('is no choice until one is made', () => {
+    expect(chosenSite(memory())).toBeNull();
   });
 
-  it('is kept under one key with the value full', () => {
+  it('is kept under one key: full for the website, phone for the phone version, the last one made', () => {
     const s = memory();
     chooseFullSite(s);
     expect([...s.kept]).toEqual([[PHONE_SITE_KEY, 'full']]);
-    expect(choseFullSite(s)).toBe(true);
-  });
-
-  it('is forgotten by Phone version', () => {
-    const s = memory();
-    chooseFullSite(s);
+    expect(chosenSite(s)).toBe('full');
     choosePhoneVersion(s);
-    expect(s.kept.size).toBe(0);
-    expect(choseFullSite(s)).toBe(false);
+    expect([...s.kept]).toEqual([[PHONE_SITE_KEY, 'phone']]);
+    expect(chosenSite(s)).toBe('phone');
   });
 
   it('reads any other value as no choice', () => {
     const s = memory();
     s.setItem(PHONE_SITE_KEY, 'yes');
-    expect(choseFullSite(s)).toBe(false);
+    expect(chosenSite(s)).toBeNull();
   });
 
   it('never throws when the browser keeps nothing', () => {
-    expect(choseFullSite(broken)).toBe(false);
+    expect(chosenSite(broken)).toBeNull();
     expect(() => chooseFullSite(broken)).not.toThrow();
     expect(() => choosePhoneVersion(broken)).not.toThrow();
   });
 });
 
 describe('moving a phone to the phone version (SPEC 4.44, Getting phones there)', () => {
-  const phone = { address: '/', needsSetup: false, phoneVersion: true, phoneScreen: true, choseFullSite: false };
+  const phone = { address: '/', needsSetup: false, phoneVersion: true, phoneScreen: true, chosen: null };
 
   it('moves a phone that loaded the bare address, to /phone/, judged by a touch screen of phone width', () => {
     expect(shouldMoveToPhone(phone)).toBe(true);
@@ -77,6 +72,17 @@ describe('moving a phone to the phone version (SPEC 4.44, Getting phones there)'
   });
 
   it('does not move a browser that chose the full site', () => {
-    expect(shouldMoveToPhone({ ...phone, choseFullSite: true })).toBe(false);
+    expect(shouldMoveToPhone({ ...phone, chosen: 'full' })).toBe(false);
+  });
+
+  it('moves a browser that chose the phone version, whatever its screen (a tablet, a phone on its side)', () => {
+    expect(shouldMoveToPhone({ ...phone, phoneScreen: false, chosen: 'phone' })).toBe(true);
+  });
+
+  it('moves a browser that chose the phone version only where any phone would be moved', () => {
+    const chose = { ...phone, phoneScreen: false, chosen: 'phone' as const };
+    expect(shouldMoveToPhone({ ...chose, address: '/budget' })).toBe(false);
+    expect(shouldMoveToPhone({ ...chose, needsSetup: true })).toBe(false);
+    expect(shouldMoveToPhone({ ...chose, phoneVersion: false })).toBe(false);
   });
 });

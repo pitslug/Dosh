@@ -390,9 +390,9 @@ function budgetMenuHtml(where) {
   /* View only: the tag beside the name is the one thing that says so, on every page. The menu keeps only the other budgets;
      with none, the name is plain text. */
   const viewTag = view ? '<span class="tag viewtag">View only</span>' : '';
-  /* Phone version (SPEC 4.44), last: forgets the full-site choice and opens the phone version, only where a phone at the bare
-     address would be moved there (a touch screen of phone width, which the stylesheet also checks). With nothing else to
-     offer (view only, one budget), the menu holds it alone, so the choice can always be cleared. */
+  /* Phone version (SPEC 4.44), last: this browser's choice from now on, and it opens the phone version. Only on a phone's screen (a touch
+     screen of phone width, which the stylesheet also checks); any other has This device in Settings. With nothing else to
+     offer (view only, one budget), the menu holds it alone, so a phone on the website can always go back. */
   const phone = matchMedia('(max-width: 760px) and (pointer: coarse)').matches, alone = view && !others.length;
   if (alone && !phone) return `<div class="budgetpick"><p class="budgetname plain"><span>${esc(cur.name)}</span>${viewTag}</p></div>`;
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
@@ -407,7 +407,7 @@ function budgetMenuHtml(where) {
   return `<div class="budgetpick"><button type="button" class="budgetname" id="${id}-btn" aria-expanded="${open}" aria-controls="${id}" data-budget-menu="${where}"
       aria-label="${esc(cur.name)}${view ? ', view only' : ''}: budget menu"><span>${esc(cur.name)}</span>${viewTag}<span aria-hidden="true">▾</span></button>${menu}</div>`;
 }
-document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-phone-version]')) { try { localStorage.removeItem('phone-site'); } catch { /* nothing kept */ } } });
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-phone-version]')) { try { localStorage.setItem('phone-site', 'phone'); } catch { /* nothing kept */ } } });
 /* The copy of the menu that sits at the top of the page content. */
 const budgetBarHtml = () => `<div class="budgetbar">${budgetMenuHtml('page')}</div>`;
 document.addEventListener('click', e => {

@@ -24,7 +24,7 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 const { PhoneMove } = await import('./PhoneMove');
-const { PHONE_SITE_KEY, chooseFullSite } = await import('../phoneSite');
+const { PHONE_SITE_KEY, chooseFullSite, choosePhoneVersion } = await import('../phoneSite');
 const { useMe } = await import('../queries');
 
 const config = (c: Partial<AuthConfig> = {}): AuthConfig => ({
@@ -170,6 +170,26 @@ describe('a phone at the bare address', () => {
     server.config = () => Promise.reject(new Error('no answer'));
     const { leave } = load('/');
     expect(await screen.findByText('The website')).toBeTruthy();
+    expect(leave).not.toHaveBeenCalled();
+  });
+});
+
+describe('a browser that chose the phone version', () => {
+  it('moves from the bare address on a wide screen too', async () => {
+    screenIs(false);
+    choosePhoneVersion(localStorage);
+    const { leave } = load('/');
+    await waitFor(() => expect(leave).toHaveBeenCalledWith('/phone/'));
+    expect(screen.queryByText('The website')).toBeNull();
+  });
+
+  it('stays when the server no longer holds a phone version', async () => {
+    screenIs(false);
+    choosePhoneVersion(localStorage);
+    server.config = () => Promise.resolve(config({ phoneVersion: false }));
+    const { leave, qc } = load('/');
+    expect(await screen.findByText('The website')).toBeTruthy();
+    await settled(qc);
     expect(leave).not.toHaveBeenCalled();
   });
 });
