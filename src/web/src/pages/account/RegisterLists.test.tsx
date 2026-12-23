@@ -1,31 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../../api/api';
 
 // The register's own lists (owner, 1 December 2026; mockups/register.html): Payee and Category open one accessible list
 // instead of the browser's, with section headings, filtering as you type, Up and Down, Enter or a click to choose, and
 // Escape to close it. Categories read in full ("Group: Category"). The whole app against the invented server.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 function open(account = 'everyday') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);
 }
 
 beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });

@@ -429,7 +429,7 @@ const GRANT_TWICE = 'Name each budget once only.';
 const OPEN_TO_VIEWERS: ReadonlySet<string> = new Set<keyof BudgetApi>([
   'listAccounts', 'listLoanRates', 'getValuations', 'listBankConnections', 'getAssistant', 'listCategories', 'getNeed', 'categoryTransactions',
   'listScheduledItems', 'getRegister', 'listAllTransactions', 'searchPayees', 'listAllPayees', 'getBudget', 'getRunway', 'categoryMoves',
-  'startLoanSimulation', 'listLoanScenarios', 'getLoanScenario', 'getReport', 'getSettings', 'runLoanSimulation',
+  'startLoanSimulation', 'listLoanScenarios', 'getLoanScenario', 'getReport', 'runLoanSimulation',
 ]);
 
 const occurrencesPerYear = (s: ScheduledItem): [number, number] =>
@@ -4444,7 +4444,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
 
       // ---------- 4.7 ----------
-      getSettings: () => requireSignIn(() => ({ weekCountWeekday: weekday() })),
       updateSettings: (body) => requireSignIn(() => {
         const b = budgets.find((x) => x.id === budgetId);
         if (b) b.weekCountWeekday = body.weekCountWeekday;

@@ -2,17 +2,13 @@ import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent
 import type { IsoMonth } from '../../api/types';
 import { addMonths, isoMonthOf, MONTH_SHORT_NAMES, monthName, monthShortTitle, monthTitle } from '../../dates';
 import { useFocusTarget } from '../../ui/useFocusTarget';
+import { holdRepeat } from '../../ui/heldKeys';
 
 const FIRST_YEAR = 1900;
 const LAST_YEAR = 2999;
 
 /** Moves for the grid's keys, in months (SPEC 4.30): a month, a row of four, a year. */
 const STEPS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4, PageUp: -12, PageDown: 12 };
-
-/** A held Enter or Space does nothing: stopping its default stops the click the button would make of it. */
-function holdRepeat(e: KeyboardEvent<HTMLElement>) {
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-}
 
 const yearOf = (m: IsoMonth) => Number(m.slice(0, 4));
 const indexOf = (m: IsoMonth) => Number(m.slice(5, 7)) - 1;
@@ -121,8 +117,8 @@ export function MonthLine({ month, current, onMonth }: { month: IsoMonth; curren
         <h1 aria-live="polite">
           <button type="button" className="mpick" ref={name} aria-haspopup="dialog" aria-expanded={open} title="Choose a month"
             onKeyDown={(e) => {
-              if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-              else if (e.key === 'Escape' && pick) { e.preventDefault(); close(true); }
+              holdRepeat(e);
+              if (e.key === 'Escape' && pick) { e.preventDefault(); close(true); }
             }}
             onClick={(e) => { if (e.detail > 1) return; toggle(); }}>
             <span aria-hidden="true">{monthShortTitle(month)}</span><span className="sr-only">{monthTitle(month)}</span>

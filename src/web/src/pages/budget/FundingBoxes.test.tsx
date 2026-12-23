@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../../api/api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { budgetViewKey } from '../../budgets/paths';
@@ -9,14 +7,10 @@ import { budgetViewKey } from '../../budgets/paths';
 // The whole app against the invented server (owner, 2 December 2026: the Now and Plan boxes are the funding buttons;
 // mockups/buffer.html, state weekly). Today is Thursday 10 December 2026; weeks are counted by Friday.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
@@ -26,13 +20,7 @@ const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 /** stored is an old view preference's scale: the page ignores it (the table is the month only). */
 function open(stored = 'month', month = '2026-12') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: stored, mode: 'now', layout: 'list' }));
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`);
 }
 async function select(name: string) {
   fireEvent.click(await screen.findByText(name, { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement));

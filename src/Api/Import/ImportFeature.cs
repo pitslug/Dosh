@@ -2,10 +2,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Auth;
+using Budgeting.Api.Budgets;
 using Budgeting.Api.Import.Ynab;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
@@ -78,23 +78,10 @@ public sealed class ImportFeature : IFeature
         // Admin only, judged by the admin policy in a filter that runs after the budget's access filter: a group-level
         // RequireAuthorization would answer a non-member 403 before that filter's 404, and every budget route answers a
         // non-member with the same 404.
-        var group = budget.MapGroup("/import/ynab").AddEndpointFilter<AdminOnlyFilter>();
+        var group = budget.MapGroup("/import/ynab").AddEndpointFilter(new BudgetAdminFilter("Only an administrator can import."));
         group.MapPost("/plans", (Delegate)PlansAsync);
         group.MapPost("/preview", (Delegate)PreviewAsync);
         group.MapPost("/apply", (Delegate)ApplyAsync);
-    }
-
-    /// <summary>Lets the request on only if <see cref="AuthNames.AdminPolicy"/> passes for the signed-in user.</summary>
-    private sealed class AdminOnlyFilter : IEndpointFilter
-    {
-        public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-        {
-            var http = context.HttpContext;
-            var authorization = http.RequestServices.GetRequiredService<IAuthorizationService>();
-            if (!(await authorization.AuthorizeAsync(http.User, AuthNames.AdminPolicy)).Succeeded)
-                return Results.Problem(title: "Forbidden", detail: "Only an administrator can import.", statusCode: StatusCodes.Status403Forbidden);
-            return await next(context);
-        }
     }
 
     private static Task<IResult> PlansAsync(HttpContext http) =>

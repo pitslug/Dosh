@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../../api/api';
 import type { BudgetBuffer, BufferNotInEffect } from '../../api/types';
 import { budgetViewKey } from '../../budgets/paths';
@@ -9,14 +7,10 @@ import { budgetViewKey } from '../../budgets/paths';
 // The monthly buffer on the budget page (owner, 2 December 2026; mockups/buffer.html). The household's buffer holds
 // 1,700.00; December 2026 (four Fridays) puts in 203.33 and January 2027 (five) draws 406.67.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 // Marks a category hidden holding what it holds, as data hidden before Hide became the one way (owner, 21 December 2026).
 let captured: (categoryId: string) => void = () => { throw new Error('No budget yet.'); };
@@ -31,13 +25,7 @@ const BUFFER = 'Monthly buffer';
 
 function open(month = '2026-12') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout: 'list' }));
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`);
 }
 const nameCell = (name: string) => screen.findByText(name, { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement);
 async function select(name: string) {

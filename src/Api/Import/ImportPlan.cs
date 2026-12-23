@@ -175,10 +175,6 @@ public sealed class ImportPlan
     public int RowsLeftAlone { get; set; }
 
     public string PlanHash { get; set; } = "";
-
-    public bool HasWrites =>
-        Accounts.Count + Groups.Count + Categories.Count + Creates.Count + Updates.Count + Deletes.Count
-        + AllocationSets.Count + AllocationRemovals.Count > 0;
 }
 
 /// <summary>The export cannot be imported as it is: the plan stops with a plain message and nothing is written.</summary>

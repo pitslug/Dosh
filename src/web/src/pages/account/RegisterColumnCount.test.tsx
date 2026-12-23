@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { Api } from '../../api/api';
 import { registerViewKey } from '../../budgets/paths';
 
@@ -13,25 +11,14 @@ import { registerViewKey } from '../../budgets/paths';
  * stays, with no width, so it still counts.
  */
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 function open(view: { showNote: boolean; showRun: boolean }) {
   localStorage.setItem(registerViewKey(FIXTURE_BUDGET_ID, 'everyday'), JSON.stringify(view));
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
 }
 
 beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
@@ -113,14 +100,7 @@ describe('every register row has as many columns as the header', () => {
 
 describe('every All accounts row has as many columns as the header', () => {
   function openAll() {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/all`]}>
-          <App />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/all`);
   }
   const rowOf = async (name: RegExp) => (await screen.findAllByRole('checkbox', { name }))[0]?.closest('tr') as HTMLTableRowElement;
 

@@ -1,66 +1,42 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Api, BudgetApi } from '../../api/api';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
+import type { Api } from '../../api/api';
 import type { Register } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
+import { replacing } from '../../testApi';
 
 // Questions in the bar above the list (owner, 8 December 2026: a category change on a reconciled row asks nothing because it is
 // reconciled): the allocations question a change of category on a past month's row asks, Delete's question, and the rules every
 // question follows (Delete's keys, closing when its rows leave the list, nothing opening under it). The quick category pick on
 // the November grocer row (a past month) is the usual way to raise the allocations question.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 let writes: { method: string; args: unknown[] }[] = [];
 /** Reads of the register pass through this: a test may mark a row as needing a category, to draw its quick pick. */
 let shape: (list: Register) => Register = (l) => l;
 /** While set, a register read with a date range waits for it after taking the server's answer (its rows stay borrowed). */
 let rangedHold: Promise<void> | null = null;
-function recording(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k];
-            if (typeof fn !== 'function') return fn;
-            if (k === 'getRegister') {
-              return async (...args: unknown[]) => {
-                const answer = shape(await (fn as (...a: unknown[]) => Promise<Register>).apply(t, args));
-                const hold = rangedHold;
-                if (hold && (args[1] as { from?: string }).from) await hold;
-                return answer;
-              };
-            }
-            if (k !== 'updateTransaction' && k !== 'bulkTransactions') return fn;
-            return (...args: unknown[]) => { writes.push({ method: k, args }); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
-          },
-        });
-      };
-    },
-  });
-}
+const recording = (api: Api) => replacing(api, (method, real) => {
+  if (method === 'getRegister') {
+    return async (...args) => {
+      const answer = shape(await (real(...args) as Promise<Register>));
+      const hold = rangedHold;
+      if (hold && (args[1] as { from?: string }).from) await hold;
+      return answer;
+    };
+  }
+  if (method !== 'updateTransaction' && method !== 'bulkTransactions') return undefined;
+  return (...args) => { writes.push({ method, args }); return real(...args); };
+});
 
 let qc: QueryClient;
 function open(account = 'everyday') {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}><App /></MemoryRouter>
-    </QueryClientProvider>,
-  );
+  qc = openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);
 }
 /** Nothing left to land: React's pending work flushed and no read running. A write is sent as the click happens. */
 const idle = async () => { await act(async () => {}); await waitFor(() => expect(qc.isFetching()).toBe(0)); };

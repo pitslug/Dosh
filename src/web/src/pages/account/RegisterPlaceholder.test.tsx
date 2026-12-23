@@ -5,15 +5,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { Register, RegisterQuery } from '../../api/types';
 import { ApiError } from '../../api/api';
+import { replacing } from '../../testApi';
 
 // The account register's own list after a write (owner, 3 December 2026): a read begun before a write never lands as
 // current, and rows borrowed from the last read while a new one loads cannot be acted on.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
@@ -21,31 +18,17 @@ const { App } = await import('../../App');
 let writes: { method: string; args: unknown[] }[] = [];
 let writeHold: Promise<void> | null = null;
 let register: (accountId: string, q: RegisterQuery, real: () => Promise<Register>) => Promise<Register> = (_a, _q, real) => real();
-const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions']);
+const WRITES = new Set<keyof BudgetApi>(['createTransaction', 'updateTransaction', 'bulkTransactions']);
 
-function recording(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k] as (...a: unknown[]) => Promise<unknown>;
-            if (k === 'getRegister') return (id: string, q: RegisterQuery) => register(id, q, () => fn.call(t, id, q) as Promise<Register>);
-            if (!WRITES.has(k) || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => {
-              writes.push({ method: k, args });
-              const hold = writeHold;
-              return hold ? hold.then(() => fn.apply(t, args)) : fn.apply(t, args);
-            };
-          },
-        });
-      };
-    },
-  });
-}
+const recording = (api: Api) => replacing(api, (method, real) => {
+  if (method === 'getRegister') return (id, q) => register(id as string, q as RegisterQuery, () => real(id, q) as Promise<Register>);
+  if (!WRITES.has(method)) return undefined;
+  return (...args) => {
+    writes.push({ method, args });
+    const hold = writeHold;
+    return hold ? hold.then(() => real(...args)) : real(...args);
+  };
+});
 
 let qc: QueryClient;
 function open(staleTime = 0) {

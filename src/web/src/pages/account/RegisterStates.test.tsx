@@ -1,32 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../../api/api';
+import type { Account } from '../../api/types';
+import { replacing } from '../../testApi';
 
 // What a transaction's state means (owner, 11 December 2026; SPEC 4.20; mockups/register.html, all-accounts.html): four
 // symbols with their words and legend on both registers, and the header's balance line. The whole app against the invented
 // server, fresh each test.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp: open } = await import('../../testApp');
 
-function open(path: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[path]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
 const everyday = `/b/${FIXTURE_BUDGET_ID}/accounts/everyday`;
 const everything = `/b/${FIXTURE_BUDGET_ID}/accounts/all`;
 
@@ -93,9 +79,8 @@ describe('the header’s balance line', () => {
 
   it('takes its figures from the server, working none out', async () => {
     const real = server.api;
-    server.api = new Proxy(real, { get: (t, key: string) => key !== 'forBudget' ? (t as unknown as Record<string, unknown>)[key]
-      : (id: string) => new Proxy(real.forBudget(id), { get: (b, k: string) => k !== 'listAccounts' ? (b as unknown as Record<string, unknown>)[k]
-        : async () => (await b.listAccounts()).map((a) => ({ ...a, toApproveCents: 1234, notClearedCents: 5678 })) }) });
+    server.api = replacing(real, (method, made) => method !== 'listAccounts' ? undefined
+      : async () => (await (made() as Promise<Account[]>)).map((a) => ({ ...a, toApproveCents: 1234, notClearedCents: 5678 })));
     open(everyday);
     await rowOf(/^Select Evergas/);
     expect(line().words).toEqual(expect.arrayContaining(['To approve$12.34', 'Not cleared$56.78']));

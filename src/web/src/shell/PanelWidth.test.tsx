@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { clampPanel, PANEL_DEFAULT, PANEL_KEY, PANEL_MAX, PANEL_MIN, panelStyle, readPanelWidth } from './panelWidth';
+import { ACCOUNTS_PANEL, clampWidth, panelStyle, readWidth } from './panelWidth';
 import { PanelGrip } from './PanelGrip';
 import { usePanelWidth } from './usePanelWidth';
 
@@ -21,7 +21,7 @@ function Harness() {
 const grip = () => screen.getByRole('separator', { name: 'Resize the accounts panel' });
 const main = () => screen.getByTestId('main');
 const prop = () => main().style.getPropertyValue('--panel-w');
-const stored = () => localStorage.getItem(PANEL_KEY);
+const stored = () => localStorage.getItem(ACCOUNTS_PANEL.key);
 // jsdom has no PointerEvent, so pointer events are sent as mouse events of the pointer types (React reads clientX).
 const pointer = (type: string, clientX: number) => fireEvent(grip(), new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 }));
 /** A key press: down, then up (a held key is `repeat` downs and one up, sent by the test). Returns whether the down was left alone. */
@@ -36,18 +36,18 @@ afterEach(cleanup);
 
 describe('reading and clamping the stored panel width', () => {
   it('clamps to 200 and 420 px, in whole pixels', () => {
-    expect([PANEL_MIN, PANEL_MAX, PANEL_DEFAULT]).toEqual([200, 420, 264]);
-    expect(clampPanel(50)).toBe(200);
-    expect(clampPanel(999)).toBe(420);
-    expect(clampPanel(300.6)).toBe(301);
+    expect([ACCOUNTS_PANEL.min, ACCOUNTS_PANEL.max, ACCOUNTS_PANEL.usual]).toEqual([200, 420, 264]);
+    expect(clampWidth(ACCOUNTS_PANEL, 50)).toBe(200);
+    expect(clampWidth(ACCOUNTS_PANEL, 999)).toBe(420);
+    expect(clampWidth(ACCOUNTS_PANEL, 300.6)).toBe(301);
   });
 
   it('reads a finite number within the range, and ignores everything else', () => {
-    expect(readPanelWidth('300')).toBe(300);
-    expect(readPanelWidth('200')).toBe(200);
-    expect(readPanelWidth('420')).toBe(420);
+    expect(readWidth(ACCOUNTS_PANEL, '300')).toBe(300);
+    expect(readWidth(ACCOUNTS_PANEL, '200')).toBe(200);
+    expect(readWidth(ACCOUNTS_PANEL, '420')).toBe(420);
     for (const bad of [null, '', 'abc', '199', '421', '-5', '0', '"300"', '[300]', '{"w":300}', 'null', 'true', 'NaN', '1e999', '300px']) {
-      expect(readPanelWidth(bad)).toBeNull();
+      expect(readWidth(ACCOUNTS_PANEL, bad)).toBeNull();
     }
   });
 
@@ -138,7 +138,7 @@ describe('the panel handle', () => {
   });
 
   it('goes back to the default on a double-click, and forgets the stored width', () => {
-    localStorage.setItem(PANEL_KEY, '350');
+    localStorage.setItem(ACCOUNTS_PANEL.key, '350');
     render(<Harness />);
     expect(prop()).toBe('350px');
     fireEvent.doubleClick(grip());
@@ -148,12 +148,12 @@ describe('the panel handle', () => {
   });
 
   it('starts from the stored width, the same wherever it is mounted, and ignores an invalid one', () => {
-    localStorage.setItem(PANEL_KEY, '333');
+    localStorage.setItem(ACCOUNTS_PANEL.key, '333');
     render(<Harness />);
     expect(prop()).toBe('333px');
     cleanup();
     for (const bad of ['10', '9999', 'wide', '{"a":1}']) {
-      localStorage.setItem(PANEL_KEY, bad);
+      localStorage.setItem(ACCOUNTS_PANEL.key, bad);
       render(<Harness />);
       expect(prop()).toBe('');
       expect(grip().getAttribute('aria-valuenow')).toBe('264');
@@ -162,10 +162,10 @@ describe('the panel handle', () => {
   });
 
   it('keeps one stored width under one key, not one per budget', () => {
-    expect(PANEL_KEY).toBe('accounts-panel-width');
+    expect(ACCOUNTS_PANEL.key).toBe('accounts-panel-width');
     render(<Harness />);
     key('ArrowRight');
-    expect(Object.keys(localStorage)).toEqual([PANEL_KEY]);
+    expect(Object.keys(localStorage)).toEqual([ACCOUNTS_PANEL.key]);
   });
 });
 

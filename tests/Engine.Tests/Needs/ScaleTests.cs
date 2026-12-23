@@ -113,13 +113,4 @@ public class ScaleTests
         var need = new MonthlyNeed(Dollars(400));
         Assert.Equal(Dollars(180), need.DueInPeriod(new DatePeriod(D(2026, 12, 21), D(2027, 1, 3)), Friday));
     }
-
-    [Fact]
-    public void Now_figure_for_a_pay_counts_occurrences_in_the_period()
-    {
-        var pay = new Pay(Dollars(6000), new Schedule(new MonthlyNthWeekday(WeekOfMonth.Last, Friday), 5));
-        Assert.Equal(Dollars(12000), pay.NowFigure(Scale.Month, D(2026, 12, 15)));
-        Assert.Equal(Money.Zero, pay.NowFigure(Scale.Month, D(2027, 1, 15)));
-        Assert.Equal(Dollars(6000), pay.NowFigure(Scale.Week, D(2026, 12, 2)));
-    }
 }

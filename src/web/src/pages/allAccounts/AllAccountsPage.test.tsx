@@ -1,73 +1,46 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
+import type { QueryClient } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { AllAccountsList, AllAccountsQuery } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
+import { replacing } from '../../testApi';
 
 // All accounts (owner, 2 December 2026; mockups/all-accounts.html): the whole app against the invented server, fresh for
 // each test. Every list read and every write is recorded; `answer` may change what the list read answers.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 const { SEARCH_PAUSE_MS } = await import('./AllAccountsPage');
 const { ApiError } = await import('../../api');
 const { focusHome } = await import('../../shell/focusHome');
 
 interface Call { method: string; args: unknown[] }
 let calls: Call[] = [];
-const RECORDED = new Set(['listAllTransactions', 'createTransaction', 'updateTransaction', 'bulkTransactions', 'previewBulkMoves']);
+const RECORDED = new Set<keyof BudgetApi>(['listAllTransactions', 'createTransaction', 'updateTransaction', 'bulkTransactions', 'previewBulkMoves']);
 /** While set, every write waits for it before it reaches the server: the write is sent, but not yet made. */
 let writeHold: Promise<void> | null = null;
 let answer: (q: AllAccountsQuery, real: (q: AllAccountsQuery) => Promise<AllAccountsList>) => Promise<AllAccountsList> = (q, real) => real(q);
 
-function recording(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k];
-            if (!RECORDED.has(k) || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => {
-              calls.push({ method: k, args });
-              if (k === 'listAllTransactions') return answer(args[0] as AllAccountsQuery, (q) => (fn as (q: AllAccountsQuery) => Promise<AllAccountsList>).call(t, q));
-              // A preview is not a write: a held write never holds the preview asked before it (SPEC 4.4).
-              const hold = k === 'previewBulkMoves' ? null : writeHold;
-              if (hold) return hold.then(() => (fn as (...a: unknown[]) => unknown).apply(t, args));
-              return (fn as (...a: unknown[]) => unknown).apply(t, args);
-            };
-          },
-        });
-      };
-    },
-  });
-}
+const recording = (api: Api) => replacing(api, (method, real) => RECORDED.has(method)
+  ? (...args) => {
+    calls.push({ method, args });
+    if (method === 'listAllTransactions') return answer(args[0] as AllAccountsQuery, (q) => real(q) as Promise<AllAccountsList>);
+    // A preview is not a write: a held write never holds the preview asked before it (SPEC 4.4).
+    const hold = method === 'previewBulkMoves' ? null : writeHold;
+    return hold ? hold.then(() => real(...args)) : real(...args);
+  }
+  : undefined);
 
 let location = '';
 function Probe() { const l = useLocation(); location = l.pathname + l.search; return null; }
 
 let qc: QueryClient;
 function open(search = '') {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/all${search}`]}>
-        <App />
-        <Probe />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  qc = openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/all${search}`, <Probe />);
 }
 
 let unrecorded: Api;

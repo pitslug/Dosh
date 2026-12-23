@@ -24,8 +24,8 @@ public static class BankFeedLinkEndpoints
     /// </summary>
     public static void Map(RouteGroupBuilder budget)
     {
-        budget.MapGroup("/bank-feed").AddEndpointFilter<BankFeedAdminFilter>().MapPost("/bank-accounts", BankAccountsAsync);
-        var account = budget.MapGroup("/accounts/{id:guid}/bank-link").AddEndpointFilter<BankFeedAdminFilter>().AddEndpointFilter<ApiErrorFilter>();
+        budget.MapGroup("/bank-feed").AddEndpointFilter(BankFeedConnectEndpoints.AdminOnly).MapPost("/bank-accounts", BankAccountsAsync);
+        var account = budget.MapGroup("/accounts/{id:guid}/bank-link").AddEndpointFilter(BankFeedConnectEndpoints.AdminOnly).AddEndpointFilter<ApiErrorFilter>();
         account.MapPut("", LinkAsync);
         account.MapPatch("", MoveStartAsync);
         account.MapDelete("", UnlinkAsync);

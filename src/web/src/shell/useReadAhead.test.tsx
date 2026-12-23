@@ -4,15 +4,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, type Api } from '../api/api';
 import type { Account, Register, RegisterQuery } from '../api/types';
+import { replacing } from '../testApi';
 
 // Each open account's register is read quietly before its page opens (docs/SPEC.md 4.26). The whole app against the invented
 // server, fresh each test; the browser is idle only when a test says so.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../api', async (importOriginal) => (await import('../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../api/fixtures');
 const { App } = await import('../App');
@@ -29,14 +26,11 @@ beforeEach(() => {
   answer = (_id, real) => real();
   window.requestIdleCallback = (go) => idle.push(() => go({ didTimeout: false, timeRemaining: () => 10 }));
   const real = createFixtureApi({ signedIn: true });
-  server.api = new Proxy(real, {
-    get: (t, key: string) => key !== 'forBudget' ? (t as unknown as Record<string, unknown>)[key] : (budgetId: string) => new Proxy(t.forBudget(budgetId), {
-      get: (b, k: string) => k !== 'getRegister' ? (b as unknown as Record<string, unknown>)[k] : (id: string, q: RegisterQuery) => {
-        reads.push({ budgetId, id, q });
-        return answer(id, () => b.getRegister(id, q));
-      },
-    }),
-  }) as Api;
+  server.api = replacing(real, (method, made, budgetId) => method !== 'getRegister' ? undefined : (...args) => {
+    const [id, q] = args as [string, RegisterQuery];
+    reads.push({ budgetId, id, q });
+    return answer(id, () => made(id, q) as Promise<Register>);
+  });
 });
 afterEach(() => { cleanup(); localStorage.clear(); delete (window as Partial<Window>).requestIdleCallback; });
 

@@ -5,7 +5,7 @@ import { api, ApiError, errorText } from '../api';
 import type { Account, AccountGroup, BankLinkMoved, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { formatMoney, parseAmountEntry } from '../money';
-import { keys, refreshAfterWrite, useAccounts, useBankAccounts, useMe } from '../queries';
+import { keys, moneyKeys, refreshAfterWrite, useAccounts, useBankAccounts, useMe } from '../queries';
 import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
@@ -127,8 +127,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     else toast(errorText(e));
   };
   const refresh = (a: Account) =>
-    refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId), keys.bankFeedAll(a.budgetId),
-      keys.reportsAll(a.budgetId)]);
+    // A link or an earlier start date brings rows in, so this is a money change too.
+    refreshAfterWrite(qc, a.budgetId, [...moneyKeys(a.budgetId), keys.categories(a.budgetId), keys.bankFeedAll(a.budgetId)]);
 
   /**
    * The terms of an account becoming a loan: none for another kind, or for one that is a loan already, whose terms are

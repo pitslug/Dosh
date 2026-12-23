@@ -125,7 +125,7 @@ function WeekdaySetting({ budget: b }: { budget: Budget }) {
       // The budget comes from the list on screen, not the address.
       await api.forBudget(b.id).updateSettings({ weekCountWeekday: w });
       // Every budget figure may move: refreshed so no read begun before the change lands as current.
-      await Promise.all([qc.invalidateQueries({ queryKey: keys.budgets }), refreshAfterWrite(qc, b.id, [keys.settings(b.id), keys.budgetAll(b.id)])]);
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.budgets }), refreshAfterWrite(qc, b.id, [keys.budgetAll(b.id)])]);
       toast(`${b.name}: weeks are now counted by ${WEEKDAY_NAME[w]}s`);
     } catch (e) {
       setProblem(errorText(e));

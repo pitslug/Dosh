@@ -102,6 +102,52 @@ public class SerialisableTests
     }
 
     [Fact]
+    public async Task A_caller_that_asks_for_it_is_run_once_more_from_a_cleared_tracker()
+    {
+        using var host = new TestHost();
+        var key = "serialisable-" + Guid.NewGuid();
+        var tracked = new List<int>();
+        var answer = await InScopeAsync(host, db => Serialisable.RunAsync(db, async () =>
+        {
+            tracked.Add(db.ChangeTracker.Entries().Count());
+            db.Add(new Setting { Key = key, Value = $"{tracked.Count}" });
+            if (tracked.Count == 1) throw new DbUpdateException("save failed", SerialisationFailure());
+            await db.SaveChangesAsync();
+            return tracked.Count;
+        }, retryOnce: true));
+
+        Assert.Equal(2, answer);
+        Assert.Equal([0, 0], tracked);
+        Assert.Equal("2", await InScopeAsync(host, db => db.Set<Setting>().Where(s => s.Key == key).Select(s => s.Value).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task A_second_clash_is_answered_and_a_lock_wait_is_never_run_again()
+    {
+        using var host = new TestHost();
+        var runs = 0;
+        var refused = await Assert.ThrowsAsync<ApiProblem>(() => InScopeAsync(host, db => Serialisable.RunAsync<int>(db,
+            () => { runs++; throw new DbUpdateException("save failed", SerialisationFailure()); }, answer: _ => ApiProblem.Conflict("own", "own"), retryOnce: true)));
+        Assert.Equal((2, "own"), (runs, refused.Code));
+
+        runs = 0;
+        refused = await Assert.ThrowsAsync<ApiProblem>(() => InScopeAsync(host, db => Serialisable.RunAsync<int>(db,
+            () => { runs++; throw new SqliteException("database is locked", 5); }, retryOnce: true)));
+        Assert.Equal((1, ApiProblem.DatabaseBusyCode), (runs, refused.Code));
+    }
+
+    [Fact]
+    public async Task The_transaction_is_over_before_a_clash_is_answered()
+    {
+        using var host = new TestHost();
+        bool? open = null;
+        await Assert.ThrowsAsync<ApiProblem>(() => InScopeAsync(host, db => Serialisable.RunAsync<int>(db,
+            () => throw new DbUpdateException("save failed", SerialisationFailure()),
+            answer: _ => { open = db.Database.CurrentTransaction is not null; return ApiProblem.Conflict("own", "own"); })));
+        Assert.False(open);
+    }
+
+    [Fact]
     public async Task Anything_else_goes_through_untouched()
     {
         using var host = new TestHost();

@@ -7,11 +7,7 @@ import type { Account, Budget } from '../api/types';
 
 // The whole app, as a person who may only view the household (docs/SPEC.md 4.39), against the invented server.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../api', async (importOriginal) => (await import('../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../api/fixtures');
 const { reportBudgetGone } = await import('../api/budgetGone');

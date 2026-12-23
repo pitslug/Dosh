@@ -10,11 +10,7 @@ import type { ReportFilters, ReportTab, ValuationHistory } from '../api/types';
 // in its stale list, so a report read before the write is read again, under the production stale time (30 s, no refetch on
 // focus), whether its page is on screen or comes back to a key still fresh in the cache.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../api', async (importOriginal) => (await import('../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../api/fixtures');
 const { App } = await import('../App');

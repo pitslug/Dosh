@@ -6,11 +6,7 @@ import type { Api } from '../../api/api';
 
 // The page runs against the invented server, fresh for each test.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi } = await import('../../api/fixtures');
 const { ToastProvider } = await import('../../ui/Toast');

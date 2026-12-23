@@ -251,7 +251,6 @@ export function createHttpApi(options: HttpOptions = {}): Api {
         return get(`/reports/${enc(tab)}` + (text ? `?${text}` : ''), signal);
       },
 
-      getSettings: () => get('/settings'),
       updateSettings: (body) => put('/settings', body),
 
       ynabPlans: (token) => post('/import/ynab/plans', { token }),

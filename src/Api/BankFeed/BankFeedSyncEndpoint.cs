@@ -14,7 +14,7 @@ public static class BankFeedSyncEndpoint
     public const string NoLinkText = "That account has no bank feed.";
 
     public static void Map(RouteGroupBuilder budget) =>
-        budget.MapPost("/accounts/{id:guid}/bank-link/sync", SyncAsync).AddEndpointFilter<BankFeedAdminFilter>();
+        budget.MapPost("/accounts/{id:guid}/bank-link/sync", SyncAsync).AddEndpointFilter(BankFeedConnectEndpoints.AdminOnly);
 
     private static async Task<IResult> SyncAsync(Guid id, AppDbContext db, BankFeedPuller puller, CancellationToken ct)
     {

@@ -1,20 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { Api, BudgetApi } from '../../api/api';
 import type { FixtureUndoAnswer } from '../../api/fixtures';
+import { replacing } from '../../testApi';
 
 // The whole app against the invented server, fresh for each test (SPEC 4.14, web client).
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 let undoAnswers: FixtureUndoAnswer[] = [];
 /** Calls to hold: a test releases the held answer itself, to look at the page while it waits. */
@@ -25,31 +20,15 @@ beforeEach(() => {
   undoAnswers = [];
   holds.clear();
   const real = createFixtureApi({ signedIn: true, undoAnswers });
-  server.api = new Proxy(real, {
-    get: (target, key: string) => key !== 'forBudget' ? (target as unknown as Record<string, unknown>)[key] : (id: string) => {
-      const b = target.forBudget(id);
-      return new Proxy(b, {
-        get: (bt, k: string) => {
-          const fn = (bt as unknown as Record<string, unknown>)[k];
-          const held = holds.get(k);
-          if (typeof fn !== 'function' || !held) return fn;
-          return (...args: unknown[]) => held.then(() => (fn as (...a: unknown[]) => unknown).apply(bt, args));
-        },
-      });
-    },
-  }) as Api;
+  server.api = replacing(real, (method, call) => {
+    const held = holds.get(method);
+    return held && ((...args) => held.then(() => call(...args)));
+  });
 });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 function open() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
 }
 const hold = (name: keyof BudgetApi) => {
   let release: () => void = () => undefined;

@@ -45,23 +45,9 @@ public static class ListOrder
     }
 
     /// <summary>Runs <paramref name="stage"/> and the one save in a serialisable transaction; a clash on the save is <see cref="Changed"/>.</summary>
-    public static async Task SaveAsync(AppDbContext db, Func<Task> stage)
+    public static Task SaveAsync(AppDbContext db, Func<Task> stage) => Serialisable.RunAsync(db, async () =>
     {
-        try
-        {
-            await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-            await stage();
-            await db.SaveChangesAsync();
-            await transaction.CommitAsync();
-        }
-        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-        {
-            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-            throw ApiProblem.DatabaseBusy();
-        }
-        catch (Exception e) when (e is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(e))
-        {
-            throw Changed();
-        }
-    }
+        await stage();
+        await db.SaveChangesAsync();
+    }, isClash: e => e is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(e), answer: _ => Changed());
 }

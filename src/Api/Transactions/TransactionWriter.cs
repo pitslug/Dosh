@@ -621,7 +621,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0, skippedNoIncome = 0;
         var removed = new HashSet<Guid>();
         var deletedIds = new List<Guid>();
-        // The payees of the rows setCategory changes, to remember the category on once after the loop (one query for all).
         // The payees of the rows a clear approves, confirmed once after the loop if provisional (SPEC 4.12; one query for all).
         var approvedPayees = new HashSet<Guid>();
 

@@ -9,11 +9,7 @@ import type { FixtureOptions } from '../../api/fixtures';
 // Bank file import on an account's register (docs/SPEC.md 4.31 "Web"; mockups/register.html, "Bank file import"), in the
 // whole app against the invented server, fresh for each test. Bills account has no bank feed and no saved columns.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { ApiError } = await import('../../api/api');

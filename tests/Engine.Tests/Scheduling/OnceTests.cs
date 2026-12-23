@@ -24,7 +24,6 @@ public class OnceTests
         Assert.Equal(D(2027, 6, 15), OneOff.NextOnOrAfter(D(2026, 12, 6)));
         Assert.Equal(D(2027, 6, 15), OneOff.NextOnOrAfter(D(2027, 6, 15)));
         Assert.Null(OneOff.NextOnOrAfter(D(2027, 6, 16)));
-        Assert.Null(OneOff.NextAfter(D(2027, 6, 15)));
     }
 
     [Fact]

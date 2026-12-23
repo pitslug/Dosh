@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../../api';
-import type { Api, BudgetApi } from '../../api/api';
+import type { Api } from '../../api/api';
 import type { Register } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
+import { replacing } from '../../testApi';
 
 // A category change on a reconciled row never asks first; only saving a change to a locked field does (owner, 8 December
 // 2026; SPEC 4.4). Edit opens the edit row at once; Save sends a category change alone and the row stays reconciled; a change
@@ -13,52 +12,27 @@ import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 // sends the same change with `unlock: true`, Cancel keeps the edit row open with what was typed. The quick category pick and
 // the bulk change ask nothing because a row is reconciled. The whole app against the invented server; writes are recorded.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 
 let writes: { method: string; args: unknown[] }[] = [];
 let shape: (list: Register) => Register = (l) => l;
 /** While set, the next updateTransaction is refused with this error instead of reaching the invented server. */
 let refuseNextUpdate: ApiError | null = null;
-function recording(api: Api): Api {
-  return new Proxy(api, {
-    get(target, key: string) {
-      const value = (target as unknown as Record<string, unknown>)[key];
-      if (key !== 'forBudget' || typeof value !== 'function') return value;
-      return (budgetId: string) => {
-        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
-        return new Proxy(scoped, {
-          get(t, k: string) {
-            const fn = (t as unknown as Record<string, unknown>)[k];
-            if (typeof fn !== 'function') return fn;
-            if (k === 'getRegister') return async (...args: unknown[]) => shape(await (fn as (...a: unknown[]) => Promise<Register>).apply(t, args));
-            if (k !== 'updateTransaction' && k !== 'bulkTransactions' && k !== 'deleteTransaction') return fn;
-            return (...args: unknown[]) => {
-              if (k === 'updateTransaction' && refuseNextUpdate) { const e = refuseNextUpdate; refuseNextUpdate = null; return Promise.reject(e); }
-              writes.push({ method: k, args });
-              return (fn as (...a: unknown[]) => unknown).apply(t, args);
-            };
-          },
-        });
-      };
-    },
-  });
-}
+const recording = (api: Api) => replacing(api, (method, real) => {
+  if (method === 'getRegister') return async (...args) => shape(await (real(...args) as Promise<Register>));
+  if (method !== 'updateTransaction' && method !== 'bulkTransactions' && method !== 'deleteTransaction') return undefined;
+  return (...args) => {
+    if (method === 'updateTransaction' && refuseNextUpdate) { const e = refuseNextUpdate; refuseNextUpdate = null; return Promise.reject(e); }
+    writes.push({ method, args });
+    return real(...args);
+  };
+});
 
-let qc: QueryClient;
 function open(account = 'everyday') {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}><App /></MemoryRouter>
-    </QueryClientProvider>,
-  );
+  openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`);
 }
 
 beforeEach(() => { sessionStorage.clear(); writes = []; shape = (l) => l; refuseNextUpdate = null; server.api = recording(createFixtureApi({ signedIn: true })); });

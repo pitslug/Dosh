@@ -1,6 +1,4 @@
-using System.Data;
 using Budgeting.Api.Accounts;
-using Budgeting.Api.Budget;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -61,11 +59,10 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
     {
         var name = RequireName(input.Name);
         var inputs = await RequireInputsAsync(input.Inputs);
-        for (var attempt = 1; ; attempt++)
+        try
         {
-            try
+            var saved = await Serialisable.RunAsync(db, async () =>
             {
-                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
                 if (input.AccountId is Guid accountId
                     && !await db.Set<Account>().AnyAsync(a => a.Id == accountId && a.Group == AccountGroup.Loan))
                     throw ApiProblem.BadInput(NotALoanText);
@@ -77,23 +74,13 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
                 };
                 db.Add(scenario);
                 await db.SaveChangesAsync();
-                await transaction.CommitAsync();
-                return await ViewAsync(scenario);
-            }
-            catch (Exception e) when (LoanScenarioConfiguration.IsNameClash(e))
-            {
-                throw NameTaken(name);
-            }
-            catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-            {
-                // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-                throw ApiProblem.DatabaseBusy();
-            }
-            catch (Exception e) when (BudgetService.IsSerialisationClash(e))
-            {
-                db.ChangeTracker.Clear();
-                if (attempt == 2) throw ApiProblem.Conflict(BusyText, BusyCode);
-            }
+                return scenario;
+            }, answer: _ => ApiProblem.Conflict(BusyText, BusyCode), retryOnce: true);
+            return await ViewAsync(saved);
+        }
+        catch (Exception e) when (LoanScenarioConfiguration.IsNameClash(e))
+        {
+            throw NameTaken(name);
         }
     }
 

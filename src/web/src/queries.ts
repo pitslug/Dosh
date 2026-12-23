@@ -27,7 +27,6 @@ export const keys = {
   accounts: (budgetId: string) => ['b', budgetId, 'accounts'] as const,
   categories: (budgetId: string) => ['b', budgetId, 'categories'] as const,
   scheduled: (budgetId: string) => ['b', budgetId, 'scheduled-items'] as const,
-  settings: (budgetId: string) => ['b', budgetId, 'settings'] as const,
   budget: (budgetId: string, month: IsoMonth, scale: Scale, mode: Mode) => ['b', budgetId, 'budget', month, scale, mode] as const,
   budgetAll: (budgetId: string) => ['b', budgetId, 'budget'] as const,
   /** Under the budget key, so anything that refreshes the budget refreshes the runway too. */
@@ -107,7 +106,6 @@ export const useLoanRates = (b: string, accountId: string) =>
   useQuery({ queryKey: keys.loanRates(b, accountId), queryFn: () => api.forBudget(b).listLoanRates(accountId) });
 export const useCategories = (b: string) => useQuery({ queryKey: keys.categories(b), queryFn: () => api.forBudget(b).listCategories() });
 export const useScheduledItems = (b: string) => useQuery({ queryKey: keys.scheduled(b), queryFn: () => api.forBudget(b).listScheduledItems() });
-export const useSettings = (b: string) => useQuery({ queryKey: keys.settings(b), queryFn: () => api.forBudget(b).getSettings() });
 export const useBudget = (b: string, month: IsoMonth, scale: Scale, mode: Mode) =>
   useQuery({ queryKey: keys.budget(b, month, scale, mode), queryFn: () => api.forBudget(b).getBudget(month, scale, mode), placeholderData: sameBudgetPlaceholder(b) });
 export const useRunway = (b: string, month: IsoMonth, scale: Scale) =>
@@ -143,6 +141,18 @@ export const useValuations = (b: string, accountId: string | null) =>
   useQuery({ ...valuationsQuery(b, accountId ?? ''), enabled: accountId !== null && accountId !== '' });
 
 /**
+ * Every read a change to transactions can change: a write that makes, changes or brings in rows has these read again,
+ * whichever screen it came from (a bank feed's pull and link included).
+ */
+export const moneyKeys = (budgetId: string) => [
+  keys.accounts(budgetId), keys.registerAll(budgetId), keys.budgetAll(budgetId), keys.categoryTransactionsAll(budgetId),
+  // A transaction may have used, made or stopped using a payee: its count and suggestion change.
+  keys.payeeList(budgetId), keys.payeesAll(budgetId),
+  // Income, spending and balances in the reports.
+  keys.reportsAll(budgetId),
+];
+
+/**
  * After a change to money in a budget: balances, the register, the budget and category spending may all move. A write
  * that answers with the month as it now stands passes `month`: it goes into the cache after the cancel and before the
  * refresh (`refreshAfterWrite`), with its undo step id kept out, as a GET's would be (undo history lives only in
@@ -150,13 +160,8 @@ export const useValuations = (b: string, accountId: string | null) =>
  */
 export function useInvalidateMoney() {
   const qc = useQueryClient();
-  return (budgetId: string, month?: BudgetMonth) => refreshAfterWrite(qc, budgetId, [
-    keys.accounts(budgetId), keys.registerAll(budgetId), keys.budgetAll(budgetId), keys.categoryTransactionsAll(budgetId),
-    // A transaction may have used, made or stopped using a payee: its count and suggestion change.
-    keys.payeeList(budgetId), keys.payeesAll(budgetId),
-    // Income, spending and balances in the reports.
-    keys.reportsAll(budgetId),
-  ], month && (() => qc.setQueryData(keys.budget(month.budgetId, month.month, month.scale, month.mode), { ...month, undoStepId: null })));
+  return (budgetId: string, month?: BudgetMonth) => refreshAfterWrite(qc, budgetId, moneyKeys(budgetId),
+    month && (() => qc.setQueryData(keys.budget(month.budgetId, month.month, month.scale, month.mode), { ...month, undoStepId: null })));
 }
 
 /**
@@ -178,11 +183,9 @@ export function useInvalidateHidden() {
  */
 export function useInvalidateMerge() {
   const qc = useQueryClient();
-  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
-    keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId), keys.categoryTransactionsAll(budgetId),
-    keys.payeeList(budgetId), keys.payeesAll(budgetId), keys.reportsAll(budgetId),
-  ]);
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [...moneyKeys(budgetId), keys.categories(budgetId), keys.scheduled(budgetId)]);
 }
+
 /**
  * After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure, and the
  * reports, which show categories by name under their group and parent.

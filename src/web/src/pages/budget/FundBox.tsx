@@ -1,14 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { fundChoicesFor, type FundChoice, type FundKey, type FundPick, type FundSource } from '../../budget/fundChoices';
 import { formatMoney } from '../../money';
-
-/** A held Enter or Space never sends, opens or advances anything; stopping its default also stops the click. */
-function holdRepeat(e: KeyboardEvent<HTMLElement>) {
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); }
-}
-
-const FOCUSABLE = 'button, [tabindex="0"]';
+import { AnchoredBox } from '../../ui/AnchoredBox';
 
 /**
  * The Fund box (owner, 3 December 2026): opened from the headline's Fund it when Unallocated does not cover everything
@@ -29,35 +22,12 @@ export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onC
   onConfirm: (pick: FundPick) => void;
 }) {
   const id = useId();
-  const box = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const choices = fundChoicesFor(fromUnallocatedCents, sources);
   const [active, setActive] = useState<FundKey | null>(fromUnallocatedCents > 0 ? 'unallocated' : null);
   const chosen = choices.find((c) => c.key === active);
   // Two clicks before a render both see the box open; this ref sees the first.
   const sent = useRef(false);
-
-  // Below the button, kept on screen; placed before it is shown, then the list takes focus.
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const r = anchor.getBoundingClientRect(), b = el.getBoundingClientRect();
-    el.style.top = `${r.bottom + 6}px`;
-    el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - b.width - 8))}px`;
-    el.style.visibility = 'visible';
-    listRef.current?.focus();
-  }, [anchor]);
-
-  // A click anywhere else closes the box; focus stays where that click put it.
-  useEffect(() => {
-    const down = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (box.current?.contains(t) || anchor.contains(t)) return;
-      onClose(true);
-    };
-    document.addEventListener('mousedown', down);
-    return () => document.removeEventListener('mousedown', down);
-  }, [anchor, onClose]);
 
   function confirm() {
     if (!chosen || sent.current) return;
@@ -75,16 +45,6 @@ export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onC
     if (to) document.getElementById(optionId(to))?.scrollIntoView?.({ block: 'nearest' });
   }
 
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
-    if (e.key !== 'Tab') return;
-    const stops = Array.from(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
-    const first = stops[0], last = stops[stops.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-  }
-
   function onListKey(e: KeyboardEvent<HTMLUListElement>) {
     if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
@@ -92,9 +52,9 @@ export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onC
   }
 
   const optionId = (c: FundChoice) => `${id}-o-${c.key.replace(/[^\w-]/g, '-')}`;
-  return createPortal(
-    <div ref={box} className="move-box fund-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown}
-      onKeyDownCapture={holdRepeat} style={{ visibility: 'hidden' }}>
+  return (
+    <AnchoredBox at={anchor} className="fund-box" labelledBy={`${id}-t`} focusFirst={() => listRef.current?.focus()}
+      ownButton={() => anchor} onEscape={onClose} onAway={() => onClose(true)}>
       <h2 id={`${id}-t`}>{heading ?? `Fund ${formatMoney(totalCents)} underfunded`}</h2>
       <ul ref={listRef} className="move-list" role="listbox" tabIndex={0} aria-label="Fund from"
         aria-activedescendant={chosen ? optionId(chosen) : undefined} onKeyDown={onListKey}>
@@ -112,7 +72,6 @@ export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onC
           onClick={(e) => { if (e.detail > 1) return; confirm(); }}>Fund</button>
         <button type="button" className="btn ghost" onClick={() => onClose()}>Cancel</button>
       </div>
-    </div>,
-    document.body,
+    </AnchoredBox>
   );
 }

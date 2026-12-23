@@ -1,12 +1,7 @@
-import type { KeyboardEvent } from 'react';
 import type { BudgetCategory } from '../../api/types';
 import { FUND_BOX, L } from '../../labels';
 import { formatMoney } from '../../money';
-
-/** A held key repeats; a repeat never presses a funding box again. */
-function holdRepeat(e: KeyboardEvent<HTMLButtonElement>) {
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); }
-}
+import { holdRepeat } from '../../ui/heldKeys';
 
 /**
  * One funding box (mockups/buffer.html, state weekly): the figure shown, and pressing it adds what the server says it

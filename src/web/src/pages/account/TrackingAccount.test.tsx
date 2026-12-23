@@ -1,22 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api, BudgetApi } from '../../api/api';
 import type { ValuationEdit, ValuationHistory, ValuationRequest } from '../../api/types';
 
 // A tracking account's page (docs/SPEC.md 4.29, mockups/tracking.html): its valuations as a history, every figure the
 // server's, with add, edit in place and delete asked in the bar above the table.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  // The fixtures' day, so the add row's date and the server's 'today' agree.
-  return { ...real, useFixtures: false, api, fixtureToday: '2026-12-10' };
-});
+// The fixtures' day, so the add row's date and the server's 'today' agree.
+vi.mock('../../api', async (importOriginal) => ({ ...await (await import('../../testApi')).servedApi(importOriginal, server), fixtureToday: '2026-12-10' }));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 const { accountPath } = await import('../../budgets/paths');
 const { ApiError } = await import('../../api/api');
 
@@ -45,13 +39,7 @@ function serve(history?: (accountId: string) => ValuationHistory | undefined): C
 }
 
 function open(accountId = 'home') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[accountPath(B, accountId)]}><App /></MemoryRouter>
-    </QueryClientProvider>,
-  );
-  return qc;
+  return openApp(accountPath(B, accountId));
 }
 
 beforeEach(() => { sessionStorage.clear(); serve(); });

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
 import type { Account } from '../../api/types';
@@ -9,14 +8,10 @@ import type { FixtureOptions } from '../../api/fixtures';
 // The strip at the top of an account's page while its bank feed has stopped (docs/SPEC.md 4.18, "Web client"), in the
 // whole app against the invented server, fresh for each test. The Credit card's feed starts stopped, Everyday's working.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
-const { App } = await import('../../App');
+const { openApp } = await import('../../testApp');
 const { FeedBanner } = await import('./FeedBanner');
 const { keys } = await import('../../queries');
 
@@ -25,12 +20,7 @@ const MEMBER_WORDS = 'Bank feed stopped. An administrator can fix this.';
 const start = (extra: FixtureOptions = {}) => { server.api = createFixtureApi({ signedIn: true, ...extra }); };
 let qc: QueryClient;
 async function open(id: string) {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${B}/accounts/${id}`]}><App /></MemoryRouter>
-    </QueryClientProvider>,
-  );
+  qc = openApp(`/b/${B}/accounts/${id}`);
   // The header is drawn from the account list, so from here the strip is there or it is not.
   await waitFor(() => { if (!document.querySelector('.acct-head h1')) throw new Error('no account yet'); });
 }

@@ -1,22 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
+import type { QueryClient } from '@tanstack/react-query';
 import type { Api } from '../api/api';
 
 // The whole app runs against the invented server, fresh for each test, which reports a vanished budget as the real
 // client does.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
-  return { ...real, useFixtures: false, api };
-});
+vi.mock('../api', async (importOriginal) => (await import('../testApi')).servedApi(importOriginal, server));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../api/fixtures');
 const { reportBudgetGone } = await import('../api/budgetGone');
 const { ApiError } = await import('../api/api');
-const { App } = await import('../App');
+const { openApp } = await import('../testApp');
 const { LAST_BUDGET_KEY } = await import('../budgets/paths');
 const { NO_BUDGET_TEXT } = await import('./OpenBudget');
 const { keys } = await import('../queries');
@@ -28,16 +24,7 @@ function Where() {
 const where = () => screen.getByTestId('where').textContent;
 
 function open(url: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}>
-        <App />
-        <Where />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-  return qc;
+  return openApp(url, <Where />);
 }
 const fixtures = (viewer: 'admin' | 'member' = 'admin') => createFixtureApi({ signedIn: true, viewer, onBudgetNotFound: reportBudgetGone });
 const cached = (qc: QueryClient, budgetId: string) => qc.getQueryCache().findAll({ queryKey: keys.b(budgetId) }).length;
