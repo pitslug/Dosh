@@ -6,7 +6,7 @@ import type { AllAccountsRow } from '../types';
 // All accounts, Checked, learning, and the permission on the key, with the server's statuses, codes and words.
 const home = (options: FixtureOptions = {}) => createFixtureApi({ signedIn: true, viewer: 'admin', ...options }).forBudget(FIXTURE_BUDGET_ID);
 const withMarks = () => home({ assistantMarks: HOUSEHOLD_ASSISTANT_MARKS });
-const pw = { currentPassword: 'right' };
+const pw = { proof: { password: 'right' } };
 const NEEDS_PAYEES = 'The assistant can categorise and approve only while it reads payees and notes. Include them first.';
 
 async function rowsOf(b: ReturnType<typeof home>, category?: string): Promise<AllAccountsRow[]> {

@@ -1,7 +1,7 @@
 // The invented server's AI assistant key (docs/SPEC.md 4.40): one budget's, with the server's statuses, codes and words.
 // Every word is the server's own (pinned to its source by assistant.test.ts). The key is made up here and opens nothing.
 import { ApiError } from '../api';
-import type { AssistantChangesRequest, AssistantKeyMade, AssistantKeyRequest, AssistantPayeesRequest, AssistantView, IsoDate } from '../types';
+import type { AssistantChangesRequest, AssistantKeyMade, AssistantKeyRequest, AssistantPayeesRequest, AssistantView, IsoDate, SignInProof } from '../types';
 
 /** Where the household's AI assistant starts: by default off, at a public https address. */
 export interface FixtureAssistantSeed {
@@ -35,7 +35,7 @@ interface Deps {
   maker: () => string;
   today: IsoDate;
   newId: (prefix: string) => string;
-  requireFresh: (currentPassword: string | undefined) => void;
+  requireFresh: (proof: SignInProof | undefined) => void;
 }
 
 export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFresh }: Deps) {
@@ -65,7 +65,7 @@ export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFr
       if (body.replaces === null && body.mayChange === undefined) throw new ApiError(400, CHANGE_REQUIRED);
       if (body.replaces !== null && body.mayChange !== undefined) throw new ApiError(400, CHANGE_REFUSED);
       if (body.mayChange && !body.includePayees) throw new ApiError(400, CHANGE_NEEDS_PAYEES);
-      requireFresh(body.currentPassword);
+      requireFresh(body.proof);
       key = key
         ? { keyId: newId('ak'), includePayees: key.includePayees, mayChange: key.mayChange, madeOn: today, madeBy: maker(), lastUsedOn: null }
         : { keyId: newId('ak'), includePayees: body.includePayees ?? false, mayChange: body.mayChange ?? false, madeOn: today, madeBy: maker(), lastUsedOn: null };
@@ -74,7 +74,7 @@ export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFr
     setPayees(body: AssistantPayeesRequest): AssistantView {
       requireAdmin();
       if (key === null || body.keyId !== key.keyId) throw changed();
-      if (body.includePayees && !key.includePayees) requireFresh(body.currentPassword);
+      if (body.includePayees && !key.includePayees) requireFresh(body.proof);
       key.includePayees = body.includePayees;
       // Turning payees off turns this off in the same save (SPEC 4.42).
       if (!body.includePayees) key.mayChange = false;
@@ -84,7 +84,7 @@ export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFr
       requireAdmin();
       if (key === null || body.keyId !== key.keyId) throw changed();
       if (body.mayChange && !key.includePayees) throw new ApiError(409, ASSISTANT_NEEDS_PAYEES, null, 'assistant_needs_payees');
-      if (body.mayChange && !key.mayChange) requireFresh(body.currentPassword);
+      if (body.mayChange && !key.mayChange) requireFresh(body.proof);
       key.mayChange = body.mayChange;
       return view();
     },

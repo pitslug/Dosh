@@ -51,9 +51,9 @@ const control = (id: string) => () => {
   if (!el) return document.getElementById('ai-title');
   return (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.disabled ? null : el;
 };
-/** A proof box's password field, or its single sign-on button. */
+/** A proof box's password or code field, or its single sign-on button. */
 const proofControl = (prefix: string) => () =>
-  document.getElementById(`${prefix}-current`) ?? document.getElementById(`${prefix}-proof-msg`)?.parentElement?.querySelector('button') ?? null;
+  document.getElementById(`${prefix}-current`) ?? document.getElementById(`${prefix}-code`) ?? document.getElementById(`${prefix}-proof-msg`)?.parentElement?.querySelector('button') ?? null;
 
 /** A button that a held Enter never presses, and the second click of a double click neither: it may land on a control the first one drew. */
 function Press({ id, primary = false, disabled, onPress, children }: { id?: string; primary?: boolean; disabled: boolean; onPress: () => void; children: ReactNode }) {
@@ -146,7 +146,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     const body = replaces === null ? { replaces, includePayees: want ?? false, mayChange: (want ?? false) && (wantChange ?? false) } : { replaces };
     setProblem({ text: '' });
     void g.act(
-      (proof) => api.forBudget(budgetId).makeAssistantKey(proof ? { ...body, currentPassword: proof } : body),
+      (proof) => api.forBudget(budgetId).makeAssistantKey({ ...body, proof }),
       (answer: AssistantKeyMade) => {
         setMade({ keyId: answer.assistant.keyId, key: answer.key });
         setAsking(null);
@@ -176,7 +176,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     if (include === stored) return;   // unticked while being confirmed: nothing was saved, so nothing is sent
     if (include) {
       void payeesOn.act(
-        (proof) => api.forBudget(budgetId).setAssistantPayees(proof ? { keyId, includePayees: true, currentPassword: proof } : { keyId, includePayees: true }),
+        (proof) => api.forBudget(budgetId).setAssistantPayees({ keyId, includePayees: true, proof }),
         (answer) => void saved(answer, 'It can read payees and notes'),
         (e) => { if (!askedForProof(e)) { setWant(null); void refused(e, 'ai-payees'); } else if (payeesOn.holding()) focus(proofControl('ai-payees')); });
       return;
@@ -209,7 +209,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     if (allow === stored) return;   // unticked while being confirmed: nothing was saved, so nothing is sent
     if (allow) {
       void changesOn.act(
-        (proof) => api.forBudget(budgetId).setAssistantChanges(proof ? { keyId, mayChange: true, currentPassword: proof } : { keyId, mayChange: true }),
+        (proof) => api.forBudget(budgetId).setAssistantChanges({ keyId, mayChange: true, proof }),
         (answer) => void savedChange(answer, RECONNECT),
         // Refused because payees are off: the focus goes to the payees tick, the one that would make this available.
         (e) => { if (!askedForProof(e)) { setWantChange(null); void refused(e, e instanceof ApiError && e.code === 'assistant_needs_payees' ? 'ai-payees' : 'ai-change'); } else if (changesOn.holding()) focus(proofControl('ai-change')); });

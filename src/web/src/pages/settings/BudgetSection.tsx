@@ -159,7 +159,7 @@ function DeleteBudget({ budget: b, onCancel, onDeleted }: { budget: Budget; onCa
   async function remove(e: FormEvent) {
     e.preventDefault();
     const confirmName = typed;
-    await g.act((proof) => api.deleteBudget(b.id, proof ? { confirmName, currentPassword: proof } : { confirmName }), () => {
+    await g.act((proof) => api.deleteBudget(b.id, { confirmName, proof }), () => {
       qc.setQueryData<Budget[]>(keys.budgets, (old) => old?.filter((x) => x.id !== b.id));
       void qc.invalidateQueries({ queryKey: keys.budgets });
       void qc.invalidateQueries({ queryKey: keys.users });

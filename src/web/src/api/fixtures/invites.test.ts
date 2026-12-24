@@ -13,8 +13,8 @@ describe('fixture invites', () => {
   it('asks for a fresh sign-in before creating an invite, then gives the token once', async () => {
     const api = admin();
     await expect(api.createInvite({ displayName: 'Robin', isAdmin: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    await expect(api.createInvite({ displayName: 'Robin', isAdmin: false, currentPassword: 'wrong' })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    const made = await api.createInvite({ displayName: 'Robin', isAdmin: true, currentPassword: 'right' });
+    await expect(api.createInvite({ displayName: 'Robin', isAdmin: false, proof: { password: 'wrong' } })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    const made = await api.createInvite({ displayName: 'Robin', isAdmin: true, proof: { password: 'right' } });
     expect(made.token).toMatch(/^[A-Za-z0-9_-]{20,}$/);
     expect(made.invite).toMatchObject({ displayName: 'Robin', isAdmin: true, isExpired: false });
     expect(JSON.stringify(await api.listInvites())).not.toContain(made.token);
@@ -26,7 +26,7 @@ describe('fixture invites', () => {
     const sam = (await api.listInvites())[0];
     if (!sam) throw new Error('no seeded invite');
     await expect(api.renewInvite(sam.id, {})).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    const renewed = await api.renewInvite(sam.id, { currentPassword: 'right' });
+    const renewed = await api.renewInvite(sam.id, { proof: { password: 'right' } });
     expect(renewed.token).not.toBe(FIXTURE_INVITE_TOKEN);
     await expect(api.lookupInvite(FIXTURE_INVITE_TOKEN)).rejects.toMatchObject(DEAD);
     await expect(api.lookupInvite(renewed.token)).resolves.toMatchObject({ displayName: 'Sam' });
@@ -37,7 +37,7 @@ describe('fixture invites', () => {
     const casey = (await api.listInvites()).find((i) => i.isExpired);
     if (!casey) throw new Error('no expired invite');
     await expect(api.lookupInvite(FIXTURE_EXPIRED_INVITE_TOKEN)).rejects.toMatchObject(DEAD);
-    const renewed = await api.renewInvite(casey.id, { currentPassword: 'right' });
+    const renewed = await api.renewInvite(casey.id, { proof: { password: 'right' } });
     expect(renewed.invite.isExpired).toBe(false);
   });
 
@@ -77,7 +77,7 @@ describe('fixture own account', () => {
     await expect(api.updateMe({ displayName: 'Alexis' })).resolves.toMatchObject({ displayName: 'Alexis' });
     await expect(api.updateMe({ displayName: 'Lex', password: 'new-password-1' })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
     expect((await api.getMe()).displayName).toBe('Alexis');
-    await expect(api.updateMe({ password: 'new-password-1', currentPassword: 'right' })).resolves.toMatchObject({ hasPassword: true });
+    await expect(api.updateMe({ password: 'new-password-1', proof: { password: 'right' } })).resolves.toMatchObject({ hasPassword: true });
   });
 
   it('shows the time of each person’s latest sign-in', async () => {

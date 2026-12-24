@@ -147,7 +147,7 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
   useEffect(() => { if (replacing) document.getElementById('bf-rq')?.focus(); }, [replacing]);
 
   const make = (replace: boolean) => g.act(
-    (proof) => api.makeBankFeedKeys(proof ? { replace, currentPassword: proof } : { replace }),
+    (proof) => api.makeBankFeedKeys({ replace, proof }),
     (answer) => {
       setReplacing(false);
       toast(replace ? 'Bank feed keys replaced' : 'Bank feed keys made. Give openfeed the key address or paste the key.');

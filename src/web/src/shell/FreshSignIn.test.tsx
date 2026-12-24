@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ApiError } from '../api/api';
+import type { SignInProof } from '../api/types';
 
 const reauthUrl = vi.hoisted(() => vi.fn((returnUrl: string) => `/api/auth/oidc/reauth/start?returnUrl=${encodeURIComponent(returnUrl)}`));
 vi.mock('../api', async (importOriginal) => {
@@ -10,7 +11,7 @@ vi.mock('../api', async (importOriginal) => {
 
 const { FreshProof, useFreshSignIn } = await import('./FreshSignIn');
 
-function Harness({ send, beforeLeave }: { send: (pw?: string) => Promise<string>; beforeLeave?: () => void }) {
+function Harness({ send, beforeLeave }: { send: (proof?: SignInProof) => Promise<string>; beforeLeave?: () => void }) {
   const fresh = useFreshSignIn();
   return (
     <>
@@ -24,14 +25,14 @@ afterEach(cleanup);
 
 describe('confirming it is you', () => {
   it('resends with the password typed in the box, then empties it', async () => {
-    const send = vi.fn((pw?: string) => (pw ? Promise.resolve('ok') : Promise.reject(new ApiError(403, 'Enter your current password.', 'password'))));
+    const send = vi.fn((proof?: SignInProof) => (proof ? Promise.resolve('ok') : Promise.reject(new ApiError(403, 'Enter your current password.', 'password'))));
     render(<Harness send={send} />);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const box = await screen.findByLabelText('Your current password');
     fireEvent.change(box, { target: { value: 'right' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(send.mock.calls[1]).toEqual(['right']);
+    expect(send.mock.calls[1]).toEqual([{ password: 'right' }]);
     await waitFor(() => expect(screen.queryByLabelText('Your current password')).toBeNull());
   });
 
@@ -47,5 +48,66 @@ describe('confirming it is you', () => {
     expect(beforeLeave).toHaveBeenCalledOnce();
     expect(reauthUrl).toHaveBeenCalledWith('/settings?section=sso&step=edit');
     expect(beforeLeave.mock.invocationCallOrder[0]).toBeLessThan(reauthUrl.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  const codeBox = () => screen.findByLabelText('Code from your authenticator app') as Promise<HTMLInputElement>;
+  const WRONG = 'That code is not right. Codes change every 30 seconds and work once.';
+
+  it('asks for the code alone when the server asks for it: Confirm sends it, the sixth digit does not (SPEC 4.45)', async () => {
+    const send = vi.fn((proof?: SignInProof) => (proof ? Promise.resolve('ok') : Promise.reject(new ApiError(403, 'Enter the code.', 'code'))));
+    render(<Harness send={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const box = await codeBox();
+    expect(document.activeElement).toBe(box);
+    expect(screen.queryByLabelText('Your current password')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: '123 456' } });
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull());
+    expect(send.mock.calls).toEqual([[undefined], [{ code: '123456' }]]);
+  });
+
+  it('a wrong code keeps the box, empties and marks it, and takes the focus back; typing takes the mark off', async () => {
+    const send = vi.fn((proof?: SignInProof) => Promise.reject(proof ? new ApiError(403, WRONG, 'code', 'second_factor_wrong') : new ApiError(403, 'Enter the code.', 'code')));
+    render(<Harness send={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(await codeBox(), { target: { value: '000000' } });
+    screen.getByRole('button', { name: 'Confirm' }).focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(new RegExp(WRONG.slice(0, 20)))).toBeTruthy();
+    const box = await codeBox();
+    expect(box.value).toBe('');
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toContain(WRONG);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    fireEvent.change(box, { target: { value: '1' } });
+    expect(box.getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('asks for both together, and a backup code stands in for the code', async () => {
+    const send = vi.fn((proof?: SignInProof) => (proof ? Promise.resolve('ok') : Promise.reject(new ApiError(403, 'Enter both.', 'password_and_code'))));
+    render(<Harness send={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const pw = await screen.findByLabelText('Your current password');
+    expect(document.activeElement).toBe(pw);
+    fireEvent.change(pw, { target: { value: 'right' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use a backup code' }));
+    const box = screen.getByLabelText('Backup code') as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect((pw as HTMLInputElement).value).toBe('right');
+    expect((screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: 'abcd-efgh-jkmn-pqrs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(send).toHaveBeenLastCalledWith({ password: 'right', code: 'abcd-efgh-jkmn-pqrs' }));
+  });
+
+  it('Escape in the code box, or on its link, closes the question and sends nothing', async () => {
+    const send = vi.fn(() => Promise.reject(new ApiError(403, 'Enter the code.', 'code')));
+    render(<Harness send={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.keyDown(await codeBox(), { key: 'Escape' });
+    expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

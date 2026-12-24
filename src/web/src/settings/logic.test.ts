@@ -7,7 +7,7 @@ import {
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
 const user = (over: Partial<UserSummary> = {}): UserSummary => ({
-  id: 'u', username: 'u', displayName: 'U', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: null, lastUsedOn: null, budgets: [], ...over,
+  id: 'u', username: 'u', displayName: 'U', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, hasSecondFactor: false, lastSignedInAt: null, lastUsedOn: null, budgets: [], ...over,
 });
 const invite = (over: Partial<Invite> = {}): Invite => ({
   id: 'i', displayName: 'Sam', isAdmin: false, createdAt: at(2026, 12, 8).toISOString(), expiresAt: at(2026, 12, 15, 9).toISOString(), isExpired: false, creatorLapsed: false, budgets: [], ...over,

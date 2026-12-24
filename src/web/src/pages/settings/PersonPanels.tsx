@@ -3,17 +3,20 @@ import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../api';
 import { SIGN_IN_PATH } from '../../api/http';
-import type { AuthConfig, BudgetGrant, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
-import { keys, useAuthConfig, useBudgets, useMe, useOwnBudgetsChanged } from '../../queries';
+import type { AuthConfig, BudgetGrant, Id, Invite, InviteWithToken, Me, SignInProof, UpdateUserRequest, UserSummary } from '../../api/types';
+import { keys, useAuthConfig, useBudgets, useMe, useOwnBudgetsChanged, useSecondFactor } from '../../queries';
 import { gainWords, grantsText, inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, sameGrants, signsInWith, type SettingsSection } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
 import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
+import { CodeField } from '../../ui/CodeInput';
 import { PasswordInput } from '../../ui/PasswordInput';
 import { now } from '../../clock';
 import { useToast } from '../../ui/Toast';
 import { useFocusTarget } from '../../ui/useFocusTarget';
 import { AccessChoice } from './AccessChoice';
+import { Row } from './Row';
+import { OtherTwoStepRow, TwoStepRow } from './TwoStep';
 import { useCopy, useGuarded } from './useGuarded';
 
 /** After you change your own password: this browser stays signed in, every other session ends. */
@@ -21,16 +24,13 @@ export const OWN_PASSWORD_CHANGED = 'Your password was changed. Other devices ha
 /** Shown on the sign-in page if, after that, this browser turns out to be signed out too. */
 export const OWN_PASSWORD_SIGNED_OUT = 'Your password was changed, so you were signed out. Sign in with the new password.';
 const INVITE_DAYS = 7;
+const NO_PASSWORDS = { current: '', code: '', next: '', again: '' };
 
 type Ways = Pick<AuthConfig, 'passwordEnabled' | 'oidcEnabled' | 'oidcLabel' | 'oidcIconUrl'>;
 const NO_CONFIG: Ways = { passwordEnabled: false, oidcEnabled: false, oidcLabel: 'Single sign-on', oidcIconUrl: null };
 const useWays = (): Ways => useAuthConfig().data ?? NO_CONFIG;
 /** Whether the server's sign-in set-up has arrived; until then nothing is explained from it. */
 const useWaysLoaded = (): boolean => !!useAuthConfig().data;
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="prow"><span className="lbl">{label}</span><div>{children}</div></div>;
-}
 
 /**
  * Which budgets someone else may use, and whether they may change them (SPEC 4.10 and 4.39). An administrator sees every budget,
@@ -63,7 +63,7 @@ function BudgetsRow({ u }: { u: UserSummary }) {
   async function save(e: FormEvent) {
     e.preventDefault();
     const body = { budgets: given };
-    await g.act((proof) => api.setUserBudgets(u.id, proof ? { ...body, currentPassword: proof } : body), (saved) => {
+    await g.act((proof) => api.setUserBudgets(u.id, { ...body, proof }), (saved) => {
       qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
       void qc.invalidateQueries({ queryKey: keys.users });
       // The choice is now what is stored, and is forgotten with the next read that says so.
@@ -215,7 +215,8 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
   const sso = useGuarded();
   const [draftName, setDraftName] = useState(me.displayName);
   const [editingPw, setEditingPw] = useState(false);
-  const [f, setF] = useState({ current: '', next: '', again: '' });
+  const [f, setF] = useState(NO_PASSWORDS);
+  const twoStepOn = useSecondFactor(me).data?.state === 'on';
   const [pwProblem, setPwProblem] = useState('');
   const [ssoAction, setSsoAction] = useState<'connect' | 'disconnect'>('connect');
   const [leaving, setLeaving] = useState(false);
@@ -242,18 +243,21 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
   async function savePassword(e: FormEvent) {
     e.preventDefault();
     setPwProblem('');
-    if (f.next !== f.again) { setF({ current: '', next: '', again: '' }); setPwProblem('The two new passwords do not match. Type them again.'); return; }
+    if (f.next !== f.again) { setF(NO_PASSWORDS); setPwProblem('The two new passwords do not match. Type them again.'); return; }
     const sent = { ...f };
-    setF({ current: '', next: '', again: '' }); // every box is emptied as the request goes
-    // The typed current password is the proof on the first send; a resend after the server asks uses the proof box.
+    setF(NO_PASSWORDS); // every box is emptied as the request goes
+    // What was typed here, the current password and, with two-step sign-in on, the code, is the proof on the first send; a
+    // resend after the server asks uses the proof box.
+    const typed: SignInProof = { ...(sent.current && { password: sent.current }), ...(sent.code && { code: sent.code }) };
     let first = true;
-    await pw.act((proof) => {
-      const currentPassword = first ? sent.current || proof : proof;
+    await pw.act((asked) => {
+      const proof = first ? typed : asked;
       first = false;
-      return api.updateMe({ password: sent.next, ...(currentPassword ? { currentPassword } : {}) });
+      return api.updateMe({ password: sent.next, ...(proof && Object.keys(proof).length ? { proof } : {}) });
     }, (m) => {
       qc.setQueryData(keys.me, m);
       void qc.invalidateQueries({ queryKey: keys.users });
+      void qc.invalidateQueries({ queryKey: keys.secondFactor(me.id) }); // a first password makes it possible; a backup code may have been used
       setEditingPw(false);
       afterOwnPassword();
     });
@@ -261,23 +265,23 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
 
   /** Typing in the password form drops a request held for proof: Confirm only ever sends what the form shows. */
   function editPw(change: Partial<typeof f>) { pw.drop(); setF((p) => ({ ...p, ...change })); }
-  function cancelPw() { pw.drop(); setEditingPw(false); setF({ current: '', next: '', again: '' }); setPwProblem(''); }
+  function cancelPw() { pw.drop(); setEditingPw(false); setF(NO_PASSWORDS); setPwProblem(''); }
 
   async function connect() {
     setSsoAction('connect');
-    await sso.act((proof) => api.startOidcLink({ ...(proof ? { currentPassword: proof } : {}), returnUrl: settingsReturnUrl('people') }),
+    await sso.act((proof) => api.startOidcLink({ proof, returnUrl: settingsReturnUrl('people') }),
       ({ url }) => window.location.assign(url));
   }
   async function disconnect() {
     setSsoAction('disconnect');
-    await sso.act((proof) => api.unlinkOidc(proof ? { currentPassword: proof } : {}), () => {
+    await sso.act((proof) => api.unlinkOidc({ proof }), () => {
       toast('Single sign-on disconnected. Your other devices have been signed out.');
       // The server re-issued this session and ended the others: check it again.
       void refresh();
     });
   }
   async function stepDown(role: ReturnType<typeof useGuarded>) {
-    await role.act((proof) => api.updateUser(me.id, proof ? { isAdmin: false, currentPassword: proof } : { isAdmin: false }), () => {
+    await role.act((proof) => api.updateUser(me.id, { isAdmin: false, proof }), () => {
       toast('You are no longer an administrator');
       // Become a member on screen first, so the administrator-only lists unmount; then drop them rather than refetch (a member gets 403).
       qc.setQueryData<Me>(keys.me, (old) => (old ? { ...old, isAdmin: false } : old));
@@ -348,6 +352,7 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
           <div className="field sm"><label htmlFor="pw-cur">Current password</label>
             <PasswordInput id="pw-cur" autoComplete="current-password" value={f.current} autoFocus onChange={(e) => editPw({ current: e.target.value })} /></div>
         )}
+        {twoStepOn && <CodeField id="pw-code" value={f.code} onChange={(code) => editPw({ code })} />}
         <div className="field sm"><label htmlFor="pw-new">New password</label>
           <PasswordInput id="pw-new" autoComplete="new-password" value={f.next} autoFocus={!me.hasPassword} onChange={(e) => editPw({ next: e.target.value })} />
           <small>At least 10 characters.</small></div>
@@ -387,6 +392,7 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
         {pwBody}
         <FreshProof fresh={pw.fresh} idPrefix="self-pw" section="people" onRetry={() => void pw.retry()} onCancel={pw.drop} />
       </Row>
+      <TwoStepRow me={me} />
       <Row label="Single sign-on">
         {ssoBody}
         <FreshProof fresh={sso.fresh} idPrefix={`self-${ssoAction}`} section="people" onRetry={() => void sso.retry()} onCancel={sso.drop} />
@@ -420,7 +426,7 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
   const label = ways.oidcLabel;
 
   function update(body: UpdateUserRequest, done: string, after?: (saved: UserSummary) => void, guard = g) {
-    return guard.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), (saved) => {
+    return guard.act((proof) => api.updateUser(u.id, { ...body, proof }), (saved) => {
       after?.(saved);
       void qc.invalidateQueries({ queryKey: keys.users });
       void qc.invalidateQueries({ queryKey: keys.invites });
@@ -492,6 +498,7 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
             </>
           )}
       </Row>
+      <OtherTwoStepRow key={u.id} u={u} />
       <FreshProof fresh={g.fresh} idPrefix={`row-${u.id}`} section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
     </>
   );
@@ -519,7 +526,7 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
   const expiry = inviteExpiryLine(inv);
 
   async function renew() {
-    await g.act((proof) => api.renewInvite(inv.id, proof ? { currentPassword: proof } : {}), (r) => {
+    await g.act((proof) => api.renewInvite(inv.id, { proof }), (r) => {
       void qc.invalidateQueries({ queryKey: keys.invites });
       toast('New link made. The old one no longer works.');
       onRenewed(r);
@@ -595,7 +602,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
     if (pwMode) {
       const body = { username: f.username.trim(), displayName, isAdmin: f.isAdmin, ...(f.password ? { password: f.password } : {}) };
       setF((p) => ({ ...p, password: '' })); // the box is emptied as the request goes
-      await g.act((proof) => api.createUser(proof ? { ...body, currentPassword: proof } : body), (u) => {
+      await g.act((proof) => api.createUser({ ...body, proof }), (u) => {
         void qc.invalidateQueries({ queryKey: keys.users });
         toast(`${u.displayName} added`);
         onAdded(u);
@@ -603,7 +610,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
     } else {
       // An administrator sees every budget, so an administrator's invite carries none.
       const body = { displayName, isAdmin: f.isAdmin, budgets: f.isAdmin ? [] : f.budgets };
-      await g.act((proof) => api.createInvite(proof ? { ...body, currentPassword: proof } : body), (r) => {
+      await g.act((proof) => api.createInvite({ ...body, proof }), (r) => {
         void qc.invalidateQueries({ queryKey: keys.invites });
         toast(`Invite link made for ${r.invite.displayName}`);
         onInvited(r);

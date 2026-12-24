@@ -62,7 +62,7 @@ describe('view only, per budget (SPEC 4.39)', () => {
 
   it('gives a person, and an invite, each budget with its access, and refuses what the server refuses', async () => {
     const api = createFixtureApi({ signedIn: true, viewer: 'admin' });
-    const set = (budgets: unknown, currentPassword?: string) => api.setUserBudgets('u4', { budgets, ...(currentPassword ? { currentPassword } : {}) } as never);
+    const set = (budgets: unknown, password?: string) => api.setUserBudgets('u4', { budgets, ...(password ? { proof: { password } } : {}) } as never);
     const home = (access?: string) => ({ budgetId: FIXTURE_BUDGET_ID, ...(access ? { access } : {}) });
     // View to edit is a rise; edit to view, and none, are not.
     await expect(set([home('edit')])).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
@@ -87,7 +87,7 @@ describe('view only, per budget (SPEC 4.39)', () => {
     await expect(inviting(' ', [])).rejects.toMatchObject({ status: 400, message: 'Enter a name.' });
     await expect(inviting('Robin', [home('view')])).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
 
-    const { invite, token } = await api.createInvite({ displayName: 'Robin', isAdmin: false, budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'view' }], currentPassword: 'right' });
+    const { invite, token } = await api.createInvite({ displayName: 'Robin', isAdmin: false, budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'view' }], proof: { password: 'right' } });
     expect(invite.budgets).toEqual([home('view')]);
     await api.logout();
     await api.acceptInvite({ token, username: 'robin', password: 'ten letters' });

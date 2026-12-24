@@ -143,7 +143,7 @@ describe('the budget menu', () => {
   });
 
   it('for an administrator with one budget, has no Switch to but keeps New budget', async () => {
-    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', currentPassword: 'right' });
+    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', proof: { password: 'right' } });
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { groups, links } = await openMenu('Household');
     expect(groups).toEqual(['This budget']);
@@ -384,7 +384,7 @@ describe('a budget that is gone', () => {
     await screen.findByText('Food and drink', { selector: 'b, td *, td' });
     expect(cached(qc, FIXTURE_SECOND_BUDGET_ID)).toBeGreaterThan(0);
     // Another administrator deletes it; the next refresh of the page is refused.
-    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', currentPassword: 'right' });
+    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', proof: { password: 'right' } });
     void qc.invalidateQueries({ queryKey: keys.b(FIXTURE_SECOND_BUDGET_ID) });
     // Through / to the budget that is left.
     await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/budget`));
@@ -427,7 +427,7 @@ describe('someone with no budget', () => {
 
   it('as an administrator, is offered Create a budget, which opens the new budget', async () => {
     for (const [id, name] of [[FIXTURE_BUDGET_ID, 'Household'], [FIXTURE_SECOND_BUDGET_ID, 'Trying things out']] as const) {
-      await server.api.deleteBudget(id, { confirmName: name, currentPassword: 'right' });
+      await server.api.deleteBudget(id, { confirmName: name, proof: { password: 'right' } });
     }
     const create = vi.spyOn(server.api, 'createBudget');
     open('/accounts');
@@ -480,7 +480,7 @@ describe('a vanished budget is forgotten', () => {
     localStorage.setItem(LAST_BUDGET_KEY, FIXTURE_SECOND_BUDGET_ID);
     const qc = open('/settings?section=budget');
     await screen.findByRole('article', { name: 'Trying things out' });
-    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', currentPassword: 'right' });
+    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', proof: { password: 'right' } });
     void qc.invalidateQueries({ queryKey: keys.budgets });
     await waitFor(() => expect(screen.queryByRole('article', { name: 'Trying things out' })).toBeNull());
     expect(where()).toBe('/settings?section=budget');

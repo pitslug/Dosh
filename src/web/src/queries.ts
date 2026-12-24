@@ -3,7 +3,7 @@ import { useQuery, useQueryClient, type Query, type QueryKey } from '@tanstack/r
 import { api } from './api';
 import { refreshAfterWrite } from './refresh';
 import { useUndoHistory } from './shell/UndoProvider';
-import type { AllAccountsQuery, BudgetMonth, IsoMonth, Mode, RegisterQuery, ReportFilters, ReportTab, Scale } from './api/types';
+import type { AllAccountsQuery, BudgetMonth, IsoMonth, Me, Mode, RegisterQuery, ReportFilters, ReportTab, Scale } from './api/types';
 
 export { refreshAfterWrite };
 
@@ -15,6 +15,8 @@ export const keys = {
   authConfig: ['auth-config'] as const,
   version: ['version'] as const,
   me: ['me'] as const,
+  /** Your two-step sign-in: whether it is on and how many backup codes are left. Never the key or a code (SPEC 4.45). */
+  secondFactor: (userId: string) => ['second-factor', userId] as const,
   users: ['users'] as const,
   invites: ['invites'] as const,
   signInSettings: ['sign-in-settings'] as const,
@@ -83,6 +85,11 @@ export const useAuthConfig = () => useQuery({ queryKey: keys.authConfig, queryFn
  */
 export const useVersion = () => useQuery({ queryKey: keys.version, queryFn: () => api.getVersion(), staleTime: Infinity, gcTime: Infinity });
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.getMe(), retry: false });
+/** Whether you have two-step sign-in on, and how many backup codes are left. Read afresh each time the panel opens: a code may have been used elsewhere. */
+export function useSecondFactor(me: Me) {
+  const usable = !!useAuthConfig().data?.passwordEnabled && me.hasPassword;
+  return useQuery({ queryKey: keys.secondFactor(me.id), queryFn: () => api.getSecondFactor(), staleTime: 0, enabled: usable });
+}
 /** The budgets the signed-in person may see, by name. */
 export const budgetsQuery = { queryKey: keys.budgets, queryFn: () => api.listBudgets() };
 export const useBudgets = () => useQuery(budgetsQuery);

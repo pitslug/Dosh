@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { ApiError } from '../../api/api';
+import type { SignInProof } from '../../api/types';
 import { useGuarded } from './useGuarded';
 
 const askPassword = () => new ApiError(403, 'Enter your current password to make this change.', 'password');
 
 describe('a request held for a fresh sign-in', () => {
   it('is held when the server asks for proof, and resent with the typed password on Confirm', async () => {
-    const send = vi.fn((pw?: string) => (pw ? Promise.resolve('saved') : Promise.reject(askPassword())));
+    const send = vi.fn((proof?: SignInProof) => (proof ? Promise.resolve('saved') : Promise.reject(askPassword())));
     const done = vi.fn();
     const { result } = renderHook(() => useGuarded());
     await act(async () => { await result.current.act(send, done); });
@@ -15,10 +16,21 @@ describe('a request held for a fresh sign-in', () => {
     expect(result.current.holding()).toBe(true);
     act(() => result.current.fresh.setPassword('right'));
     await act(async () => { await result.current.retry(); });
-    expect(send.mock.calls).toEqual([[undefined], ['right']]);
+    expect(send.mock.calls).toEqual([[undefined], [{ password: 'right' }]]);
     expect(done).toHaveBeenCalledWith('saved');
     expect(result.current.holding()).toBe(false);
     expect(result.current.fresh.password).toBe('');
+  });
+
+  it('resends with the code, or both, whichever the server asked for, and empties them (SPEC 4.45)', async () => {
+    const send = vi.fn((proof?: SignInProof) => (proof ? Promise.resolve('saved') : Promise.reject(new ApiError(403, 'Both.', 'password_and_code'))));
+    const { result } = renderHook(() => useGuarded());
+    await act(async () => { await result.current.act(send, vi.fn()); });
+    expect(result.current.fresh.need).toBe('password_and_code');
+    act(() => { result.current.fresh.setPassword('right'); result.current.fresh.setCode('123456'); });
+    await act(async () => { await result.current.retry(); });
+    expect(send.mock.calls).toEqual([[undefined], [{ password: 'right', code: '123456' }]]);
+    expect([result.current.fresh.password, result.current.fresh.code]).toEqual(['', '']);
   });
 
   it('is dropped, and the proof box closed, when its form is edited or cancelled: Confirm then sends nothing', async () => {

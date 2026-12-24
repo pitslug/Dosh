@@ -17,13 +17,13 @@ describe('the fixtures refuse the passwords the server does', () => {
     const api = createFixtureApi();
     await api.login({ username: 'someone', password: 'right' });
     const refusal = { status: 400, message: OBVIOUS.word };
-    await expect(api.createUser({ username: 'robin.wattle', displayName: 'Robin Wattle', password: OBVIOUS_ONE, isAdmin: false, currentPassword: 'right' })).rejects.toMatchObject(refusal);
-    await expect(api.createUser({ username: 'robin.wattle', displayName: 'Robin Wattle', password: 'wattle20261', isAdmin: false, currentPassword: 'right' }))
+    await expect(api.createUser({ username: 'robin.wattle', displayName: 'Robin Wattle', password: OBVIOUS_ONE, isAdmin: false, proof: { password: 'right' } })).rejects.toMatchObject(refusal);
+    await expect(api.createUser({ username: 'robin.wattle', displayName: 'Robin Wattle', password: 'wattle20261', isAdmin: false, proof: { password: 'right' } }))
       .rejects.toMatchObject({ status: 400, message: OBVIOUS.name });
-    const made = await api.createUser({ username: 'sam', displayName: 'Sam', password: 'seven-crates-of-limes', isAdmin: false, currentPassword: 'right' });
-    await expect(api.updateUser(made.id, { password: OBVIOUS_ONE, currentPassword: 'right' })).rejects.toMatchObject(refusal);
-    await expect(api.updateMe({ password: OBVIOUS_ONE, currentPassword: 'right' })).rejects.toMatchObject(refusal);
-    const { token } = await api.createInvite({ displayName: 'Robin Wattle', isAdmin: false, currentPassword: 'right' });
+    const made = await api.createUser({ username: 'sam', displayName: 'Sam', password: 'seven-crates-of-limes', isAdmin: false, proof: { password: 'right' } });
+    await expect(api.updateUser(made.id, { password: OBVIOUS_ONE, proof: { password: 'right' } })).rejects.toMatchObject(refusal);
+    await expect(api.updateMe({ password: OBVIOUS_ONE, proof: { password: 'right' } })).rejects.toMatchObject(refusal);
+    const { token } = await api.createInvite({ displayName: 'Robin Wattle', isAdmin: false, proof: { password: 'right' } });
     await api.logout();
     await expect(api.acceptInvite({ token, username: 'r.w', password: OBVIOUS_ONE })).rejects.toMatchObject(refusal);
     await expect(api.acceptInvite({ token, username: 'r.w', password: 'wattle20261' })).rejects.toMatchObject({ status: 400, message: OBVIOUS.name });

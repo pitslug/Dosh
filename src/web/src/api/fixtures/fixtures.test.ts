@@ -563,7 +563,7 @@ describe('fixture api', () => {
     const api = signedIn();
     await expect(putSignIn(api, { oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } }))
       .rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    const saved = await putSignIn(api, { currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } });
+    const saved = await putSignIn(api, { proof: { password: 'right' }, oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } });
     expect(saved.oidc.secretSet).toBe(true);
     expect(JSON.stringify(saved)).not.toContain('s3cret');
     // A label is not sensitive: no password needed.
@@ -590,20 +590,20 @@ describe('fixture api', () => {
 
   it('refuses to turn password sign-in off before your own account is connected', async () => {
     const api = signedIn();
-    await putSignIn(api, { currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
-    await expect(putSignIn(api, { currentPassword: 'right', passwordEnabled: false })).rejects.toMatchObject({ status: 409 });
-    await api.startOidcLink({ currentPassword: 'right', returnUrl: '/budget?settings=me' });
-    await expect(putSignIn(api, { currentPassword: 'right', passwordEnabled: false })).resolves.toMatchObject({ passwordEnabled: { value: false } });
+    await putSignIn(api, { proof: { password: 'right' }, oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await expect(putSignIn(api, { proof: { password: 'right' }, passwordEnabled: false })).rejects.toMatchObject({ status: 409 });
+    await api.startOidcLink({ proof: { password: 'right' }, returnUrl: '/budget?settings=me' });
+    await expect(putSignIn(api, { proof: { password: 'right' }, passwordEnabled: false })).resolves.toMatchObject({ passwordEnabled: { value: false } });
     // Now single sign-on is the way in: a change needs the provider round trip instead of a password.
     await expect(putSignIn(api, { oidc: { autoCreate: true } })).rejects.toMatchObject({ status: 403, freshSignIn: 'oidc' });
   });
 
   it('refuses to disconnect when it would leave no way in', async () => {
     const api = signedIn();
-    await putSignIn(api, { currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
-    await api.startOidcLink({ currentPassword: 'right', returnUrl: '/' });
+    await putSignIn(api, { proof: { password: 'right' }, oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await api.startOidcLink({ proof: { password: 'right' }, returnUrl: '/' });
     await expect(api.unlinkOidc({})).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    await expect(api.unlinkOidc({ currentPassword: 'right' })).resolves.toBeUndefined();
+    await expect(api.unlinkOidc({ proof: { password: 'right' } })).resolves.toBeUndefined();
     expect((await api.getMe()).hasOidc).toBe(false);
   });
 
@@ -611,13 +611,13 @@ describe('fixture api', () => {
     const api = signedIn();
     const newcomer = { username: 'sam', displayName: 'Sam', password: 'temporary-limes-1', isAdmin: false };
     await expect(api.createUser(newcomer)).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    const sam = await api.createUser({ ...newcomer, currentPassword: 'right' });
+    const sam = await api.createUser({ ...newcomer, proof: { password: 'right' } });
     await expect(api.updateUser(sam.id, { isAdmin: true })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
     await expect(api.updateUser(sam.id, { password: 'another-pass-1' })).rejects.toMatchObject({ status: 403 });
     await expect(api.updateUser(sam.id, { displayName: 'Samantha' })).resolves.toMatchObject({ displayName: 'Samantha' });
     await expect(api.updateUser(sam.id, { isDisabled: true })).resolves.toMatchObject({ isDisabled: true });
     await expect(api.updateUser(sam.id, { isDisabled: false })).rejects.toMatchObject({ status: 403 });
-    await expect(api.updateUser(sam.id, { isDisabled: false, currentPassword: 'right' })).resolves.toMatchObject({ isDisabled: false });
+    await expect(api.updateUser(sam.id, { isDisabled: false, proof: { password: 'right' } })).resolves.toMatchObject({ isDisabled: false });
   });
 
   it('refuses to delete a category that holds money', async () => {

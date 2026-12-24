@@ -138,7 +138,7 @@ describe('bank feed section', () => {
     const jwks = await screen.findByLabelText('Public key address') as HTMLInputElement;
     expect(jwks.value).toBe(s.jwksUrl);
     expect(post).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenLastCalledWith({ replace: false, currentPassword: 'right' });
+    expect(post).toHaveBeenLastCalledWith({ replace: false, proof: { password: 'right' } });
     expect((screen.getByLabelText('Public key') as HTMLInputElement).value).toBe((await served()).jwksText);
     expect(await screen.findByText('Bank feed keys made. Give openfeed the key address or paste the key.')).toBeTruthy();
   });
@@ -170,7 +170,7 @@ describe('bank feed section', () => {
     type(await screen.findByLabelText('Your current password'), 'right');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     expect(await screen.findByText('Bank feed keys replaced')).toBeTruthy();
-    expect(post.mock.calls).toEqual([[{ replace: true }], [{ replace: true, currentPassword: 'right' }]]);
+    expect(post.mock.calls).toEqual([[{ replace: true }], [{ replace: true, proof: { password: 'right' } }]]);
     // The new key to paste is the server's new one.
     const after = await served();
     expect(after.jwksText).not.toBe(s.jwksText);
