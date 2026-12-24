@@ -29,8 +29,10 @@ export const L = {
   loanSimulator: 'Loan simulator',
   reports: 'Reports',
   allAccounts: 'All accounts',
-  /** The side panel's last line: the running version, from the server (SPEC 4.16). */
+  /** At the side panel's foot: the running version, from the server (SPEC 4.16). */
   version: (v: string) => `Version ${v}`,
+  /** Under it, the side panel's last line: the link to the project's own page for reports (SPEC 4.16, owner 25 December 2026). */
+  report: 'Report a problem or idea',
   /** The box above it while a newer release exists (SPEC 4.36, owner 18 December 2026): the words before the version, in bold. */
   newVersion: 'New version available: ',
   whatsNew: "What's new",

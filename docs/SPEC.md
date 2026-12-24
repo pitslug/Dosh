@@ -1972,9 +1972,11 @@ The start-up line (6.1) and the read below both take it from `AppVersion.Current
 |---|---|---|
 | GET `/version` | | `{ version }` |
 
-Signed-in people only (401 otherwise), so nobody outside can tell which version an instance runs. It says the version and nothing else. The web client shows it as the last line of the accounts side panel, "Version 0.1.0", from this read, kept for the life of the page (a new image shows after a reload), and never from a value of its own; nothing is shown until it answers. The fixtures answer `9.9.9-fixtures`.
+Signed-in people only (401 otherwise), so nobody outside can tell which version an instance runs. It says the version and nothing else. The web client shows it at the foot of the accounts side panel, "Version 0.1.0", from this read, kept for the life of the page (a new image shows after a reload), and never from a value of its own; nothing is shown until it answers. The fixtures answer `9.9.9-fixtures`.
 
 **Update available.** 4.36 adds the newest release to this read (owner, 17 December 2026).
+
+**Report a problem or idea** (owner, 25 December 2026). Under the version, the side panel's last line is one link, for everyone, to the project's page on GitHub that offers two forms, a problem and an idea (`.github/ISSUE_TEMPLATE`), in a new tab. The address carries the running version, which both forms hold a box for, and nothing else: no budget, no page, no person, and no referrer. Reports are public, so each form says so before its first box and asks for names, account numbers and real amounts to be left out. The server sends nothing itself. The phone app has no such link yet.
 
 ### 4.17 Bank feed: the public key (owner, 6 December 2026; privacy notice removed 17 December 2026)
 

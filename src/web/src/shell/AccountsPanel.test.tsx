@@ -308,12 +308,37 @@ describe('the version at the bottom of the panel', () => {
     expect(line.classList.contains('version')).toBe(true);
     const foot = line.parentElement as HTMLElement;
     expect(foot.className).toBe('acct-foot');
-    expect(foot.lastElementChild).toBe(line);
+    // Only the link to report a problem or an idea comes after it.
+    expect(line.nextElementSibling).toBe(foot.lastElementChild);
+    expect(foot.lastElementChild?.textContent).toBe('Report a problem or idea');
     // Outside the list that scrolls, as the panel's last part.
     expect(foot.closest('.acct-scroll')).toBeNull();
     expect(foot.previousElementSibling?.className).toBe('acct-scroll');
     expect((foot.closest('.acct-list') as HTMLElement).lastElementChild).toBe(foot);
     expect(screen.getByRole('button', { name: '+ Add account' }).closest('.acct-scroll')).toBeTruthy();
+  });
+
+  // Report a problem or idea (SPEC 4.16, owner 25 December 2026).
+  it('links to the page that takes reports, giving it the version and nothing about the budget', () => {
+    served.version = view({ version: '4.5.6-dev.7+0a1b2c3' });
+    show([account('a1', 'Everyday', 0)]);
+    const report = screen.getByRole('link', { name: 'Report a problem or idea' });
+    const url = new URL(report.getAttribute('href') as string);
+    expect(url.origin + url.pathname).toBe('https://github.com/pitslug/Dosh/issues/new/choose');
+    // A + left as it is would arrive as a space.
+    expect([...url.searchParams]).toEqual([['version', '4.5.6-dev.7+0a1b2c3']]);
+    expect(report.getAttribute('target')).toBe('_blank');
+    // The page it is pressed on names the budget in its address, so that is never sent.
+    expect(report.getAttribute('rel')).toBe('noreferrer');
+  });
+
+  it.each(['problem', 'idea'])('the %s form takes the version the link gives it, and says first that reports are public', async (name) => {
+    const form = await css(`../../.github/ISSUE_TEMPLATE/${name}.yml`);
+    expect(form).toMatch(/^ {4}id: version\r?$/m);
+    const first = form.slice(form.indexOf('body:'), form.indexOf('- type:', form.indexOf('- type:') + 1));
+    expect(first).toContain('- type: markdown');
+    expect(first).toContain('This is public.');
+    expect(first).toContain('real amounts');
   });
 
   it('shows no version line until the read has answered, and never one of its own', () => {

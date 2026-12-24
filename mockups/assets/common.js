@@ -21,7 +21,8 @@ function updateBoxHtml() {
     return `<div class="update-box warn" role="status"><p class="ub-head">${NEW_VERSION} did not install</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Try again</button></div></div>`;
   return `<div class="update-box" role="status">${head}<p>${notes}</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Install</button></div></div>`;
 }
-/* The panel's foot: the update box (when there is one) above the version, outside the scrolling list. */
+/* The panel's foot: the update box (when there is one) above the version, outside the scrolling list; under the version,
+   the link to report a problem or an idea (owner, 25 December 2026). */
 /* Check for updates beside the version (proposed 19 December 2026, for the owner to approve): an administrator's
    button, a circular arrow. On Windows the page asks the tray; on a server the server asks GitHub (at most once a
    minute). &check=checking | uptodate | failed shows those moments; a check that finds one shows the box above. On Windows
@@ -41,7 +42,7 @@ function checkHtml() {
 }
 function panelFootHtml() {
   const version = UPDATE_STEP === 'updated' ? NEW_VERSION : RUNNING_VERSION;
-  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}${checkHtml()}</p></div>`;
+  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}${checkHtml()}</p><p class="version"><a href="https://github.com/" target="_blank" rel="noreferrer">Report a problem or idea</a></p></div>`;
 }
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-check]')) return;
