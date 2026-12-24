@@ -150,7 +150,8 @@ public static class OidcSetup
 
     /// <summary>
     /// The ID token's signature, issuer, audience and lifetime have been checked. Its nonce has not: the framework checks
-    /// that after this event, so a success here never calls <c>HandleResponse</c>, which would skip the check. Hand the
+    /// that after this event, so a success here never calls <c>HandleResponse</c>, which would skip the check. What is
+    /// saved here would be saved before it, so the first step below refuses a nonce that is not this browser's. Hand the
     /// identity to the service for this kind of round trip, and replace the provider's claims with this app's own session principal.
     /// </summary>
     private static async Task OnTokenValidatedAsync(TokenValidatedContext context)
@@ -160,6 +161,15 @@ public static class OidcSetup
         var mode = OidcFlow.ModeOf(context.Properties);
         var returnUrl = context.Properties?.RedirectUri;
         var ct = context.HttpContext.RequestAborted;
+
+        // The framework has looked the token's nonce up among this browser's own nonce cookies and hands over what it found:
+        // nothing for a nonce that is missing or that this browser was never given. Its own refusal comes too late, after
+        // everything below has been saved.
+        if (string.IsNullOrEmpty(context.Nonce))
+        {
+            Refuse(context, mode, returnUrl, OidcRefusal.Failed);
+            return;
+        }
 
         // Joining creates a new account and signs it in, so it must never replace a session this browser already has.
         // Checked before anything else about the identity; a valid session is left exactly as it was.
