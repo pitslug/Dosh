@@ -28,11 +28,18 @@ public static class ObviousPasswords
     /// <summary>Three known words together are a phrase, and let through.</summary>
     private const int MostKnownWords = 2;
 
-    /// <summary>The alphabet, the numbers, the keyboard's rows, its slanting columns and its two rows taken in turn; each is read both ways.</summary>
+    /// <summary>This many letters left beside a known word are still little added ("password1a").</summary>
+    private const int LettersBesideAWord = 1;
+
+    /// <summary>More than this many characters beside the names, words, runs and years make a password too long to guess that way.</summary>
+    private const int MostAdded = 8;
+
+    /// <summary>The alphabet, the numbers, the keyboard's rows, its slanting columns, its rows taken in turn, the number pad's columns, and the numbers in pairs; each is read both ways.</summary>
     private static readonly string[] Runs =
     [
         "abcdefghijklmnopqrstuvwxyz", "01234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm",
         "1qaz", "2wsx", "3edc", "4rfv", "5tgb", "6yhn", "7ujm", "1q2w3e4r5t6y7u8i9o0p",
+        "q1w2e3r4t5y6u7i8o9p0", "147", "258", "369", "11223344556677889900",
     ];
 
     /// <summary>Longest first, so a word inside another is not counted twice.</summary>
@@ -56,15 +63,18 @@ public static class ObviousPasswords
 
         // A 1 may stand for an i or an l, so both readings are tried.
         var names = NamesIn(username).Concat(NamesIn(displayName)).Distinct().OrderByDescending(n => n.Length).ToArray();
+        var expected = RunsIn(text);
+        MarkYears(text, expected);
         foreach (var one in "il")
         {
             var folded = Fold(text, one);
             var taken = new bool[text.Length];
             var named = names.Count(n => Take(folded, Fold(n, one), taken)) > 0;
             var known = Words.Count(w => Take(folded, w, taken));
+            if (text.Where((c, i) => !taken[i] && !expected[i] && !char.IsWhiteSpace(c)).Count() > MostAdded) continue;
             var left = text.Where((c, i) => !taken[i] && char.IsLetter(c)).Count();
             if (named && left < LettersBesideAName) return Name;
-            if (known is > 0 and <= MostKnownWords && left == 0) return Word;
+            if (known is > 0 and <= MostKnownWords && left <= LettersBesideAWord) return Word;
         }
         return null;
     }
@@ -108,14 +118,32 @@ public static class ObviousPasswords
     private static bool IsAllRuns(string text)
     {
         var plain = string.Concat(text.Where(char.IsLetterOrDigit));
-        var beside = 0;
-        for (var at = 0; at < plain.Length;)
+        var beside = RunsIn(plain).Count(inRun => !inRun);
+        return beside <= CharactersBesideRuns && plain.Length > beside;
+    }
+
+    /// <summary>Which characters are part of a run.</summary>
+    private static bool[] RunsIn(string text)
+    {
+        var marked = new bool[text.Length];
+        for (var at = 0; at < text.Length;)
         {
-            var length = LongestRunAt(plain, at);
-            if (length < ShortestRun && ++beside > CharactersBesideRuns) return false;
-            at += length < ShortestRun ? 1 : length;
+            var length = LongestRunAt(text, at);
+            if (length >= ShortestRun) marked.AsSpan(at, length).Fill(true);
+            at += length >= ShortestRun ? length : 1;
         }
-        return plain.Length > beside;
+        return marked;
+    }
+
+    /// <summary>Marks each year from 1900 to 2099.</summary>
+    private static void MarkYears(string text, bool[] marked)
+    {
+        for (var at = 0; at + 4 <= text.Length; at++)
+        {
+            if (text.AsSpan(at, 2) is not ("19" or "20") || !char.IsAsciiDigit(text[at + 2]) || !char.IsAsciiDigit(text[at + 3])) continue;
+            marked.AsSpan(at, 4).Fill(true);
+            at += 3;
+        }
     }
 
     private static int LongestRunAt(string text, int at)

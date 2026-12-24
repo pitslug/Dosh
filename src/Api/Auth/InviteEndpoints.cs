@@ -2,6 +2,7 @@ using System.Text.Json;
 using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Auth;
@@ -178,8 +179,9 @@ public static class InviteEndpoints
     /// Accepts with a password. Order: reserve; refuse a signed-in browser; check the invite; validate; refuse if
     /// password sign-in is off; refuse a username in use; hash (busy gate: 429, nothing consumed); then the one save.
     /// Neither an invalid token nor a taken username costs a hash. The reservation is given back only when the token
-    /// was never judged (a signed-in browser), no work was done (a busy gate), or the account was created; every other
-    /// answer, including a 400 or 409 after a valid token, counts against the limit, so a valid link cannot be used to
+    /// was never judged (a signed-in browser), no work was done (a busy gate, or after a valid token a password refused as it
+    /// stands: a few poor choices must not lock a household out), or the account was created; every other
+    /// answer, including any other 400 or a 409 after a valid token, counts against the limit, so a valid link cannot be used to
     /// keep the hasher busy.
     /// </summary>
     private static async Task<IResult> AcceptAsync(AcceptRequest body, HttpContext http, InviteService invites, InviteThrottle throttle,
@@ -197,8 +199,12 @@ public static class InviteEndpoints
         if (invite is null) return Invalid();
 
         var error = UsernameRules.ValidateUsername(body.Username)
-            ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
-            ?? UsernameRules.ValidateNewPassword(body.Password, body.Username, body.DisplayName ?? invite.DisplayName);
+            ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName));
+        if (error is null && UsernameRules.ValidateNewPassword(body.Password, body.Username, body.DisplayName ?? invite.DisplayName) is { } weak)
+        {
+            throttle.Release(address);
+            error = weak;
+        }
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         if (!settings.Current.PasswordEnabled.Value)
@@ -222,6 +228,7 @@ public static class InviteEndpoints
             case InviteOutcome.Created:
                 throttle.Release(address);
                 await AuthEndpoints.SignInAsync(http, result.User!, result.SessionId!.Value);
+                AppEvents.SignInSucceeded(AppEvents.Logger(http, AppEvents.SignInCategory), result.User!.Id, address);
                 return Results.NoContent();
             case InviteOutcome.UsernameTaken:
                 return UsernameTaken();

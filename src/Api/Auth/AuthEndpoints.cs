@@ -87,6 +87,7 @@ public static class AuthEndpoints
         AppEvents.FirstAdminCreated(AppEvents.Logger(http, AppEvents.PeopleCategory), user.Id);
 
         await SignInAsync(http, user, sessionId);
+        AppEvents.SignInSucceeded(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id, ClientAddress.Of(http));
         return Results.NoContent();
     }
 

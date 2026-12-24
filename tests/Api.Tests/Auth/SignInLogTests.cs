@@ -80,6 +80,34 @@ public class SignInLogTests
     }
 
     [Fact]
+    public async Task Joining_with_a_password_is_a_sign_in_too()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var (_, token) = await InviteKit.CreateInviteAsync(admin);
+        var joiner = At(app);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await InviteKit.Accept(joiner, token, Username, "seven-crates-of-limes")).StatusCode);
+
+        var id = (await joiner.GetFromJsonAsync<Budgeting.Api.Auth.AuthEndpoints.MeResponse>("/api/auth/me"))!.Id;
+        AssertOne(app, $"Password sign-in succeeded {id} {Address}");
+    }
+
+    [Fact]
+    public async Task First_set_up_is_a_sign_in_too()
+    {
+        await using var app = AuthApp.Start();
+        var first = At(app);
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await first.PostAsJsonAsync("/api/auth/setup", new { username = Username, displayName = "First", password = "seven-crates-of-limes" })).StatusCode);
+
+        var id = (await first.GetFromJsonAsync<Budgeting.Api.Auth.AuthEndpoints.MeResponse>("/api/auth/me"))!.Id;
+        AssertOne(app, $"Password sign-in succeeded {id} {Address}");
+    }
+
+    [Fact]
     public async Task A_link_a_proof_and_a_refused_round_trip_are_not_logged_as_sign_ins()
     {
         await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
