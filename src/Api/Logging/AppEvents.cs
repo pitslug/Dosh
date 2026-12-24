@@ -43,6 +43,29 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Fresh sign-in proof throttled {UserId} {Address}")]
     public static partial void FreshSignInThrottled(ILogger logger, Guid userId, string address);
 
+    // Two-step sign-in (docs/SPEC.md 4.45): user ids and addresses only, never a code or a secret.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in turned on {UserId} {Address}")]
+    public static partial void SecondFactorOn(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in turned off {UserId} {Address}")]
+    public static partial void SecondFactorOff(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in turned off by an administrator {UserId} {By} {Address}")]
+    public static partial void SecondFactorOffByAdmin(ILogger logger, Guid userId, Guid? by, string address);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Two-step sign-in turned off by the recovery file {UserId}")]
+    public static partial void SecondFactorOffByRecovery(ILogger logger, Guid userId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in code wrong {UserId} {Address}")]
+    public static partial void SecondFactorWrong(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Two-step sign-in: too many wrong codes {UserId} {Address}")]
+    public static partial void SecondFactorTooMany(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in backup code used {UserId} {Address} {Left} left")]
+    public static partial void BackupCodeUsed(ILogger logger, Guid userId, string address, int left);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "App sign-in confirmed in the browser {UserId}")]
     public static partial void AppSignInConfirmed(ILogger logger, Guid userId);
 

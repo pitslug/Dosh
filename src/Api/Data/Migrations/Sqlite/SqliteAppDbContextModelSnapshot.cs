@@ -297,6 +297,27 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
                         });
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Auth.BackupCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("BackupCodes", (string)null);
+                });
+
             modelBuilder.Entity("Budgeting.Api.Auth.Invite", b =>
                 {
                     b.Property<Guid>("Id")
@@ -338,6 +359,31 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
                         .IsUnique();
 
                     b.ToTable("Invites", (string)null);
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Auth.SecondFactor", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LastStep")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("OnSince")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Secret")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("SecondFactors", (string)null);
                 });
 
             modelBuilder.Entity("Budgeting.Api.Auth.Session", b =>
@@ -1632,11 +1678,29 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Auth.BackupCode", b =>
+                {
+                    b.HasOne("Budgeting.Api.Auth.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Budgeting.Api.Auth.Invite", b =>
                 {
                     b.HasOne("Budgeting.Api.Auth.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Auth.SecondFactor", b =>
+                {
+                    b.HasOne("Budgeting.Api.Auth.User", null)
+                        .WithOne()
+                        .HasForeignKey("Budgeting.Api.Auth.SecondFactor", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

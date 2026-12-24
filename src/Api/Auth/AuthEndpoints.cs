@@ -15,7 +15,12 @@ public static class AuthEndpoints
     public const string LoginFailedDetail = "That username and password did not match an account.";
 
     public sealed record SetupRequest(string? Username, string? DisplayName, string? Password);
-    public sealed record LoginRequest(string? Username, string? Password);
+    /// <summary><c>code</c> is asked for (<c>second_factor_needed</c>) after the password was right, of someone with two-step sign-in on.</summary>
+    public sealed record LoginRequest(string? Username, string? Password, string? Code = null)
+    {
+        /// <summary>Never the password or the code.</summary>
+        public override string ToString() => nameof(LoginRequest);
+    }
     /// <summary>The one message for every refused swap of the phone app's code, whatever the cause.</summary>
     public const string AppCodeRefusedDetail = "That sign-in has expired or was already used. Start again.";
 
@@ -91,7 +96,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext http, SignInSettingsService settings,
-        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, TimeProvider time, CancellationToken ct)
+        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, SecondFactorService factors, TimeProvider time, CancellationToken ct)
     {
         if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off", "Password sign-in is turned off. Use single sign-on.");
@@ -136,6 +141,28 @@ public static class AuthEndpoints
         {
             AppEvents.SignInFailed(logger, address);
             return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
+        }
+
+        // Only now, so a wrong password answers the same whether or not the person has two-step sign-in, and reads nothing of it.
+        if (await factors.IsOnAsync(user.Id, ct))
+        {
+            if (string.IsNullOrWhiteSpace(body.Code))
+            {
+                throttle.RecordSuccess(normalised, address); // the password was right
+                return SecondFactorProblem.Needed();
+            }
+            switch (await factors.SpendAsync(user.Id, body.Code, CodePurpose.SignIn, address, ct))
+            {
+                case CodeOutcome.Right:
+                    break;
+                case CodeOutcome.Unreadable:
+                    throttle.RecordSuccess(normalised, address); // the password was right and no code was judged
+                    return SecondFactorProblem.Unreadable();
+                case CodeOutcome.TooMany:
+                    return SecondFactorProblem.Tries(); // the reservation stands, here and for a wrong code
+                default:
+                    return SecondFactorProblem.Wrong(StatusCodes.Status401Unauthorized);
+            }
         }
 
         var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
@@ -263,7 +290,7 @@ public static class AuthEndpoints
             var current = settings.Current;
             if (!current.PasswordEnabled.Value)
                 return Problem(StatusCodes.Status409Conflict, "Password sign-in is turned off", "Password sign-in is turned off, so a password cannot be set.");
-            if (await fresh.RequireAsync(http, user, current, body.CurrentPassword, ct) is { } refused) return refused;
+            if (await fresh.RequireAsync(http, user, current, FreshStrength.Both, body.CurrentPassword, ct) is { } refused) return refused;
 
             var (ran, hash) = await gate.TryRunAsync(() => hasher.Hash(body.Password), ct);
             if (!ran) return Busy();
