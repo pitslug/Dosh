@@ -17,7 +17,6 @@ internal sealed class FakePeers : IPeers
 
     public bool ProgramExists { get; set; } = true;
     public string? AccountSid { get; set; } = Me;
-    public bool InstalledSystemService { get; set; }
     public Exception? Throws { get; set; }
 
     public List<(IPEndPoint Client, IPEndPoint Server)> Asked { get; } = [];
@@ -38,8 +37,6 @@ internal sealed class FakePeers : IPeers
     }
 
     public IPeerProgram? Open(int processId) => ProgramExists ? new Program(this) : null;
-
-    public bool IsInstalledSystemService(int processId) => InstalledSystemService;
 
     private sealed class Program : IPeerProgram
     {

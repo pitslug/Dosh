@@ -1,4 +1,5 @@
 using Budgeting.Api.About;
+using Budgeting.Api.Auth;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.Connections;
@@ -20,6 +21,7 @@ public sealed class SameAccountFeature : IFeature
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPeers>(_ => OperatingSystem.IsWindows() ? new WindowsPeers() : new NoPeers());
         services.AddSingleton<SameAccountRule>();
+        services.AddSingleton(sp => new RefusalPage(sp.GetRequiredService<IOptions<AuthSettings>>().Value.AppName, RefusalPage.Patience));
         services.AddSingleton(sp => new RefusalNotes(
             sp.GetRequiredService<ILoggerFactory>().CreateLogger(StartupSummary.Category), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IConfigureOptions<KestrelServerOptions>, SameAccountConnections>();
@@ -33,22 +35,20 @@ public sealed class SameAccountFeature : IFeature
         public string? OwnAccountSid => null;
         public int? ClientProcess(System.Net.IPEndPoint client, System.Net.IPEndPoint server) => null;
         public IPeerProgram? Open(int processId) => null;
-        public bool IsInstalledSystemService(int processId) => false;
     }
 }
 
 /// <summary>
 /// Asks <see cref="SameAccountRule"/> once for each connection, on every address the web server listens on, before a byte of
-/// it is read, and closes a refused one. Kestrel keeps one set of endpoint defaults, the last given: nothing else in the app
+/// it is read, and gives a refused one <see cref="RefusalPage"/>. Kestrel keeps one set of endpoint defaults, the last given: nothing else in the app
 /// may call <c>ConfigureEndpointDefaults</c> (<c>SameAccountConnectionTests</c> goes through the real web server).
 /// </summary>
-public sealed class SameAccountConnections(SameAccountRule rule, RefusalNotes notes) : IConfigureOptions<KestrelServerOptions>
+public sealed class SameAccountConnections(SameAccountRule rule, RefusalNotes notes, RefusalPage page) : IConfigureOptions<KestrelServerOptions>
 {
     public void Configure(KestrelServerOptions options) => options.ConfigureEndpointDefaults(endpoint => endpoint.Use(next => connection =>
     {
         if (rule.Accepts(connection.RemoteEndPoint, connection.LocalEndPoint)) return next(connection);
         notes.Refused();
-        connection.Abort();
-        return Task.CompletedTask;
+        return page.GiveAsync(connection);
     }));
 }

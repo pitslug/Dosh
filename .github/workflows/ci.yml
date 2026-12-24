@@ -207,7 +207,7 @@ jobs:
       - run: dotnet test tests/Tray.Rules.Tests -c Release --no-build
       - name: Smoke test of the published server
         run: dotnet run --project tests/Tray.Smoke -c Release --no-build -- out/server
-      # Makes a second Windows account on this throwaway runner and asks as it: the Windows app must give it no answer
+      # Makes a second Windows account on this throwaway runner and asks as it: the Windows app must give it only the refusal page
       # (docs/SPEC.md 4.34 "This Windows account only"). The script refuses to run anywhere but here.
       - name: Another Windows account is refused
         if: ${{ !cancelled() }}

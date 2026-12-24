@@ -76,26 +76,17 @@ public class SameAccountRuleTests
         Assert.Equal(0, peers.Held);
     }
 
+    /// <summary>
+    /// A service that passes connections on carries every account's, and says only whose the service is: Windows' own (BITS) and
+    /// a product someone installed alike, wherever its program is.
+    /// </summary>
     [Theory]
-    [InlineData(null)]
-    [InlineData(SameAccountRule.SystemSid)]
-    public void An_installed_service_running_as_SYSTEM_is_answered(string? sid) =>
-        Assert.True(Accepts(new FakePeers { AccountSid = sid, InstalledSystemService = true }));
-
-    [Fact]
-    public void SYSTEM_that_is_no_installed_service_is_refused() =>
-        Assert.False(Accepts(new FakePeers { AccountSid = SameAccountRule.SystemSid }));
-
-    [Fact]
-    public void An_installed_service_whose_connection_has_changed_hands_is_refused() =>
-        Assert.False(Accepts(new FakePeers { AccountSid = null, InstalledSystemService = true, LaterProcessId = () => 9 }));
-
-    [Theory]
+    [InlineData("S-1-5-18")] // SYSTEM
+    [InlineData(null)] // SYSTEM as an ordinary account sees it: its token cannot be read
     [InlineData("S-1-5-19")] // LocalService
     [InlineData("S-1-5-20")] // NetworkService
-    [InlineData(FakePeers.SomeoneElse)]
-    public void A_program_known_to_run_under_another_account_is_never_taken_for_SYSTEM(string sid) =>
-        Assert.False(Accepts(new FakePeers { AccountSid = sid, InstalledSystemService = true }));
+    public void A_service_of_the_PC_is_refused_wherever_its_program_is(string? sid) =>
+        Assert.False(Accepts(new FakePeers { AccountSid = sid }));
 
     [Fact]
     public void A_connection_that_is_not_over_TCP_is_refused()

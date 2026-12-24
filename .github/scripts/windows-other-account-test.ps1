@@ -7,7 +7,8 @@ refuses to run anywhere else.
 .DESCRIPTION
 Starts the published server twice on empty databases in a temporary folder: once as the Windows app (INSTALL_KIND=windows)
 and once as a server, which answers anyone. A second, ordinary account then asks both with curl. The server's answer to it
-shows that the account can reach a port here and read an answer, so the Windows app giving it none is the check's doing. The
+shows that the account can reach a port here and read an answer, so the Windows app giving it only the refusal page is the
+check's doing. The
 runner's own account is answered by both, before and after. Any failure stops with a non-zero exit.
 
 .EXAMPLE
@@ -53,7 +54,7 @@ function Start-Server([string]$Kind, [int]$Port) {
     return [pscustomobject]@{ Process = $process; Log = $process.StandardOutput.ReadToEndAsync() }
 }
 
-# The status curl was given, 000 when the connection was closed with no answer.
+# The status curl was given, 000 when there was no answer.
 function Get-Own([int]$Port) {
     return [string](& $curl --silent --max-time 20 --output NUL --write-out '%{http_code}' "http://127.0.0.1:$Port/api/health")
 }
@@ -66,13 +67,15 @@ function Invoke-AsOther([string]$Program, [string[]]$Arguments) {
     }
     if ($Arguments.Count -gt 0) { $options.ArgumentList = $Arguments }
     $process = Start-Process @options
-    $null = $process.Handle # kept, or the exit code is lost with the process
     if (-not $process.WaitForExit(60000)) { $process.Kill(); throw "A program run as the second account did not end: $Program" }
-    return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = ([string](Get-Content -Raw -LiteralPath $out)).Trim() }
+    return ([string](Get-Content -Raw -LiteralPath $out)).Trim()
 }
 
-function Get-AsOther([int]$Port) {
-    return Invoke-AsOther $curl @('--silent', '--max-time', '20', '--output', 'NUL', '--write-out', '%{http_code}', "http://127.0.0.1:$Port/api/health")
+# What the second account is given: the body, and the status on a last line of its own.
+function Get-AsOther([int]$Port, [string]$Path) {
+    $text = Invoke-AsOther $curl @('--silent', '--max-time', '20', '--write-out', '\n%{http_code}', "http://127.0.0.1:$Port$Path")
+    $at = $text.LastIndexOf("`n")
+    return [pscustomobject]@{ Status = $text.Substring($at + 1).Trim(); Body = $text.Substring(0, [Math]::Max($at, 0)).Trim() }
 }
 
 function Assert-That([bool]$Condition, [string]$Words) {
@@ -95,23 +98,29 @@ try {
     }
     Assert-That $true 'the Windows app and the server both answer this account.'
 
+    # In PowerShell 7 itself New-LocalUser makes the account and then throws, for want of a type only Windows PowerShell has.
+    Import-Module Microsoft.PowerShell.LocalAccounts -UseWindowsPowerShell
+
     # Random, for an account that lives for this step; never written anywhere.
     $password = ConvertTo-SecureString ('aA1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    $made = $true # before the call, which can make the account and still fail
     New-LocalUser -Name $user -Password $password -Description 'Test account, deleted when the test ends' | Out-Null
-    $made = $true
-    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user -ErrorAction SilentlyContinue
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
     $credential = [pscredential]::new("$env:COMPUTERNAME\$user", $password)
 
     $name = Invoke-AsOther $whoami @()
-    Assert-That ($name.Text -like "*\$user") 'programs run as the second account.'
+    Assert-That ($name -like "*\$user") 'programs run as the second account.'
 
-    $control = Get-AsOther $serverPort
-    Assert-That ($control.Text -eq '200') "the second account is answered by a server that asks nobody ($($control.Text))."
+    $pages = foreach ($path in '/api/health', '/') {
+        $control = Get-AsOther $serverPort $path
+        Assert-That ($control.Status -eq '200' -and $control.Body) "the second account is answered by a server that asks nobody ($path, $($control.Status))."
 
-    $refused = Get-AsOther $appPort
-    Assert-That ($refused.Text -eq '000' -and $refused.ExitCode -ne 0) "the second account gets no answer from the Windows app ($($refused.Text), curl exit $($refused.ExitCode))."
-    # 7 is 'could not connect', 28 'timed out': the connection must have been made and then closed.
-    Assert-That ($refused.ExitCode -notin 7, 28) 'its connection was made and then closed.'
+        $refused = Get-AsOther $appPort $path
+        Assert-That ($refused.Status -eq '403' -and $refused.Body -like '*<h1>* cannot open here</h1>*') "the Windows app refuses the second account ($path, $($refused.Status))."
+        Assert-That (-not $refused.Body.Contains($control.Body) -and $refused.Body -notlike '*<script*') 'the refusal holds none of the app.'
+        $refused.Body
+    }
+    Assert-That ($pages[0] -ceq $pages[1]) 'the refusal is the same page whatever is asked for.'
 
     Assert-That ((Get-Own $appPort) -eq '200') 'the Windows app still answers this account.'
 
@@ -125,6 +134,6 @@ finally {
     foreach ($started in $servers) {
         if (-not $started.Process.HasExited) { $started.Process.Kill(); $started.Process.WaitForExit() }
     }
-    if ($made) { Remove-LocalUser -Name $user }
+    if ($made) { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue }
     Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
 }

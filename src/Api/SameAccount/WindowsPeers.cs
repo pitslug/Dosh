@@ -16,8 +16,6 @@ namespace Budgeting.Api.SameAccount;
 [SupportedOSPlatform("windows")]
 public sealed class WindowsPeers : IPeers
 {
-    private readonly string _windowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-
     public WindowsPeers()
     {
         using var me = WindowsIdentity.GetCurrent();
@@ -82,13 +80,11 @@ public sealed class WindowsPeers : IPeers
     {
         var process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
         if (!process.IsInvalid) return new Program(process);
-        var error = Marshal.GetLastPInvokeError();
         process.Dispose();
-        // There, but not ours to look at: another account's, or SYSTEM's, which the services may still tell.
-        return error == ErrorAccessDenied ? new Program(null) : null;
+        return null; // gone, or not ours to look at
     }
 
-    private sealed class Program(SafeProcessHandle? process) : IPeerProgram
+    private sealed class Program(SafeProcessHandle process) : IPeerProgram
     {
         public string? AccountSid
         {
@@ -96,7 +92,7 @@ public sealed class WindowsPeers : IPeers
             {
                 // An ordinary program is refused the token of one run as administrator, this account's own included, and no
                 // documented call tells the account without that right.
-                if (process is null || !OpenProcessToken(process, TokenQuery, out var token)) return null;
+                if (!OpenProcessToken(process, TokenQuery, out var token)) return null;
                 string sid;
                 using (token)
                 {
@@ -117,138 +113,18 @@ public sealed class WindowsPeers : IPeers
             }
         }
 
-        public void Dispose() => process?.Dispose();
-    }
-
-    // ---- SYSTEM's services, which any account may list.
-
-    public bool IsInstalledSystemService(int processId)
-    {
-        var manager = OpenSCManagerW(null, null, ScManagerEnumerateService);
-        if (manager == 0) return false;
-        try
-        {
-            var installed = false;
-            foreach (var (name, type) in RunningServices(manager, processId))
-            {
-                // A process several services share counts only when every one of them does.
-                var (account, command) = Config(manager, name);
-                if (!IsInstalledSystemProgram(type, account, command, _windowsFolder)) return false;
-                installed = true;
-            }
-            return installed;
-        }
-        finally
-        {
-            CloseServiceHandle(manager);
-        }
-    }
-
-    /// <summary>
-    /// Whether a service with these settings runs as SYSTEM and is a program from outside Windows' own folder. Windows' own
-    /// (BITS, Windows Installer) act for whoever asks them. A service each signed-in person has a copy of runs as that person
-    /// whatever its settings say, so its kind is refused.
-    /// </summary>
-    public static bool IsInstalledSystemProgram(uint serviceType, string? account, string? command, string windowsFolder)
-    {
-        if ((serviceType & ~ServiceInteractive) is not (ServiceOwnProcess or ServiceShareProcess)) return false;
-        if (account is null || !(account.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase)
-                || account.Equals(@".\LocalSystem", StringComparison.OrdinalIgnoreCase)
-                || account.Equals(@"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase))) return false;
-
-        var path = Environment.ExpandEnvironmentVariables(command ?? "").Trim().TrimStart('"').Replace('/', '\\');
-        if (path.StartsWith(@"\??\", StringComparison.Ordinal) || path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path[4..];
-        return path.Length > 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\'
-            && !path.Contains(@"\..\", StringComparison.Ordinal)
-            && !path.StartsWith(windowsFolder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static List<(string Name, uint Type)> RunningServices(nint manager, int processId)
-    {
-        var found = new List<(string, uint)>();
-        uint resume = 0;
-        const int size = 256 * 1024; // the most Windows takes
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            bool more;
-            do
-            {
-                more = false;
-                if (!EnumServicesStatusExW(manager, 0, ServiceWin32, ServiceActive, buffer, size, out _, out var count, ref resume, null))
-                {
-                    if (Marshal.GetLastPInvokeError() != ErrorMoreData) throw new Win32Exception();
-                    more = true;
-                }
-                for (var i = 0; i < count; i++)
-                {
-                    var service = Marshal.PtrToStructure<ServiceStatusProcess>(buffer + i * Marshal.SizeOf<ServiceStatusProcess>());
-                    if (service.ProcessId == processId) found.Add((Marshal.PtrToStringUni(service.Name)!, service.Type));
-                }
-            } while (more);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
-        return found;
-    }
-
-    private static (string? Account, string? Command) Config(nint manager, string name)
-    {
-        var service = OpenServiceW(manager, name, ServiceQueryConfig);
-        if (service == 0) return default;
-        const int size = 8 * 1024; // the most Windows gives
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            if (!QueryServiceConfigW(service, buffer, size, out _)) return default;
-            var config = Marshal.PtrToStructure<QueryServiceConfig>(buffer);
-            return (Marshal.PtrToStringUni(config.StartName), Marshal.PtrToStringUni(config.BinaryPathName));
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-            CloseServiceHandle(service);
-        }
+        public void Dispose() => process.Dispose();
     }
 
     // ---- Windows.
 
     private const int Established = 5; // MIB_TCP_STATE_ESTAB
     private const int TcpTableOwnerPidConnections = 4;
-    private const int ErrorAccessDenied = 5;
     private const int ErrorInsufficientBuffer = 122;
-    private const int ErrorMoreData = 234;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint TokenQuery = 8;
     private const int TokenUser = 1;
     private const uint StillActive = 259;
-    private const uint ScManagerEnumerateService = 4;
-    private const uint ServiceQueryConfig = 1;
-    private const uint ServiceWin32 = 0x30;
-    private const uint ServiceActive = 1;
-    private const uint ServiceOwnProcess = 0x10;
-    private const uint ServiceShareProcess = 0x20;
-    private const uint ServiceInteractive = 0x100;
-
-    /// <summary>ENUM_SERVICE_STATUS_PROCESSW.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ServiceStatusProcess
-    {
-        public nint Name, DisplayName;
-        public uint Type, State, ControlsAccepted, Win32ExitCode, ServiceExitCode, CheckPoint, WaitHint, ProcessId, Flags;
-    }
-
-    /// <summary>QUERY_SERVICE_CONFIGW.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct QueryServiceConfig
-    {
-        public uint Type, StartType, ErrorControl;
-        public nint BinaryPathName, LoadOrderGroup;
-        public uint TagId;
-        public nint Dependencies, StartName, DisplayName;
-    }
 
     [DllImport("iphlpapi.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -269,25 +145,4 @@ public sealed class WindowsPeers : IPeers
     [DllImport("advapi32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int what, nint buffer, int size, out int needed);
-
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern nint OpenSCManagerW(string? machine, string? database, uint access);
-
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool EnumServicesStatusExW(nint manager, int infoLevel, uint type, uint state, nint buffer, int size,
-        out int needed, out int count, ref uint resume, string? group);
-
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern nint OpenServiceW(nint manager, string name, uint access);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool QueryServiceConfigW(nint service, nint buffer, int size, out int needed);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool CloseServiceHandle(nint handle);
 }

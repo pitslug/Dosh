@@ -104,7 +104,7 @@ public class WindowsPeersWindowsOnlyTests
     }
 
     [WindowsFact]
-    public void Windows_own_services_are_not_taken_for_an_installed_one()
+    public void A_service_running_as_SYSTEM_is_never_taken_for_this_account()
     {
         // Task Scheduler runs as SYSTEM on every PC, inside Windows' own svchost.
         using var query = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), ["queryex", "Schedule"]) { RedirectStandardOutput = true })!;
@@ -113,36 +113,9 @@ public class WindowsPeersWindowsOnlyTests
         var pid = int.Parse(System.Text.RegularExpressions.Regex.Match(said, @"PID\s*:\s*(\d+)").Groups[1].Value);
 
         Assert.True(pid > 4);
-        Assert.False(_peers.IsInstalledSystemService(pid));
-        Assert.False(_peers.IsInstalledSystemService(Environment.ProcessId));
+        using var service = _peers.Open(pid);
+        Assert.NotEqual(Me, service?.AccountSid);
     }
-
-    private const string Windows = @"C:\Windows";
-
-    [WindowsTheory]
-    [InlineData(0x10u, "LocalSystem", "\"C:\\Program Files\\Shield\\shield.exe\" -service", true)]
-    [InlineData(0x110u, "localsystem", @"C:\Program Files\Shield\shield.exe", true)]
-    [InlineData(0x20u, @".\LocalSystem", @"C:\ProgramData\Shield\shield.exe", true)]
-    [InlineData(0x10u, @"NT AUTHORITY\SYSTEM", @"\??\D:\Shield\shield.exe", true)]
-    [InlineData(0x10u, @"NT AUTHORITY\LocalService", @"C:\Program Files\Shield\shield.exe", false)]
-    [InlineData(0x10u, @"NT AUTHORITY\NetworkService", @"C:\Program Files\Shield\shield.exe", false)]
-    [InlineData(0x10u, @".\someone", @"C:\Program Files\Shield\shield.exe", false)]
-    [InlineData(0x10u, null, @"C:\Program Files\Shield\shield.exe", false)]
-    // A service each signed-in person has a copy of runs under their account, whatever its settings say.
-    [InlineData(0x50u, "LocalSystem", @"C:\Program Files\Shield\shield.exe", false)]
-    [InlineData(0xE0u, "LocalSystem", @"C:\Program Files\Shield\shield.exe", false)]
-    [InlineData(0x01u, "LocalSystem", @"C:\Program Files\Shield\shield.sys", false)]
-    // Windows' own fetch addresses for any account that asks: BITS, Windows Installer.
-    [InlineData(0x20u, "LocalSystem", @"C:\WINDOWS\System32\svchost.exe -k netsvcs -p", false)]
-    [InlineData(0x10u, "LocalSystem", "\"c:/windows/system32/msiexec.exe\" /V", false)]
-    [InlineData(0x10u, "LocalSystem", @"\??\C:\Windows\System32\a.exe", false)]
-    [InlineData(0x10u, "LocalSystem", @"%SystemRoot%\System32\svchost.exe -k a", false)]
-    [InlineData(0x10u, "LocalSystem", @"\SystemRoot\System32\a.exe", false)]
-    [InlineData(0x10u, "LocalSystem", @"system32\a.exe", false)]
-    [InlineData(0x10u, "LocalSystem", "", false)]
-    [InlineData(0x10u, "LocalSystem", null, false)]
-    public void An_installed_service_is_known_by_its_kind_account_and_place(uint kind, string? account, string? command, bool installed) =>
-        Assert.Equal(installed, WindowsPeers.IsInstalledSystemProgram(kind, account, command, Windows));
 
     /// <summary>Not a check of a figure: what one look costs, printed (Windows only).</summary>
     [MeasurementFact("MEASURE_SAME_ACCOUNT")]
@@ -157,9 +130,6 @@ public class WindowsPeersWindowsOnlyTests
             var from = Stopwatch.GetTimestamp();
             for (var i = 0; i < 500; i++) rule.Accepts(server.RemoteEndPoint, server.LocalEndPoint);
             Console.WriteLine($"One look: {Stopwatch.GetElapsedTime(from).TotalMilliseconds / 500:F3} ms");
-            from = Stopwatch.GetTimestamp();
-            for (var i = 0; i < 100; i++) _peers.IsInstalledSystemService(Environment.ProcessId);
-            Console.WriteLine($"One look through the services: {Stopwatch.GetElapsedTime(from).TotalMilliseconds / 100:F3} ms");
         }
     }
 }
