@@ -13,7 +13,8 @@ services:
       - no-new-privileges:true
     user: "$PUID:$PGID"                         # the image has no PUID/PGID handling; run it as this user directly
     networks:
-      - docker_net
+      - docker_net                              # shared with Traefik
+      - dosh_db_net                             # the database, and nothing else
     ports:
       - "127.0.0.1:$DOSH_PORT:8080"             # this host only: Traefik reaches the app over docker_net (docs/DEPLOY.md)
     volumes:
@@ -44,6 +45,8 @@ services:
         condition: service_healthy
     labels:
       - "traefik.enable=true"
+      # The app is on two networks, so Traefik is told which one is its own: the name `docker network ls` shows.
+      - "traefik.docker.network=docker_net"
       ## HTTP Routers
       - "traefik.http.routers.dosh-rtr.entrypoints=websecure"
       - "traefik.http.routers.dosh-rtr.rule=Host(`dosh.$DOMAINNAME`)"
@@ -61,7 +64,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - docker_net
+      - dosh_db_net
     volumes:
       - $DATADIR/dosh/db:/var/lib/postgresql/data
     secrets:
@@ -77,6 +80,12 @@ services:
       timeout: 10s
       retries: 2
       start_period: 30s
+
+networks:
+  # docker_net is the stack's own, declared in the root file. This one holds only the app and its database, so no other
+  # container Traefik serves can reach the database; internal, because the database needs nothing from outside.
+  dosh_db_net:
+    internal: true
 
 secrets:
   dosh_db_password:

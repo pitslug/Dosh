@@ -40,6 +40,8 @@ jobs:
         share: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
@@ -74,6 +76,8 @@ jobs:
       TEST_POSTGRES: Host=localhost;Port=5432;Username=budget;Password=ci-only-password;Database=budget
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # Started by hand, not as a service container, because a service cannot pass server settings. The server is
       # throwaway, so durability is switched off (it changes no query's result, only how often the disk is flushed:
       # each test host's database is created, written and dropped within seconds). The connection limit leaves room
@@ -123,6 +127,8 @@ jobs:
         working-directory: src/web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
@@ -137,6 +143,8 @@ jobs:
       - run: bash ../../.github/scripts/delete-test-builds.test.sh
       # The script that asks whether a release can be completed (.github/scripts/release-ready.sh), against a fake gh.
       - run: bash ../../.github/scripts/release-ready.test.sh
+      # The check of the files a release publishes (.github/scripts/release-files.mjs).
+      - run: node --test ../../.github/scripts/release-files.test.mjs
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -156,6 +164,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
@@ -234,19 +243,20 @@ jobs:
       # release tag is on main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       # Refreshes main to what GitHub has now, so a release tag is checked against main as it stands, not as the
-      # checkout found it.
+      # checkout found it. No token is kept for it: the repository is public.
       - if: startsWith(github.ref, 'refs/tags/')
         run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
       # X.Y.Z for a release tag (refused unless exactly vX.Y.Z on a commit on main and above every other release tag, since
       # its image becomes latest), X.Y.(Z+1)-dev.<n>+<commit> otherwise.
       - id: version
         run: node .github/scripts/version.mjs
-      # What would stop the Windows release job, which runs after the image and latest are public, is asked here first, so
+      # What would stop the Windows release, which runs after the image and latest are public, is asked here first, so
       # nothing can leave a published image whose release can never be completed: the notes file, no GitHub Release of that
       # name, and a signing key named with no secret to sign with. The same script runs in windows-release.yml, so every
       # test build runs it first (.github/scripts/release-ready.sh).
@@ -308,8 +318,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: APP_VERSION=${{ steps.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # A release is built from nothing kept: a build on main can write what every tag would read back.
+          cache-from: ${{ !startsWith(github.ref, 'refs/tags/') && 'type=gha' || '' }}
+          cache-to: ${{ !startsWith(github.ref, 'refs/tags/') && 'type=gha,mode=max' || '' }}
       # The README's "Deploy with Docker", run as written on this pull request's image: the compose file
       # starts the app with Postgres, a backup is taken, and the app answers again on the restored database.
       - name: Try the README's Docker instructions
@@ -338,7 +349,8 @@ jobs:
     # version not already published; docs/SPEC.md 4.35). The test jobs it skips on a push would skip this job too under
     # the default condition, so the image's result is asked directly.
     if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.image.result == 'success' && needs.android-release.result == 'success' }}
-    # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
+    # The reusable workflow's publishing job asks for contents: write (its build job only reads); a caller can only pass on
+    # what it holds.
     permissions:
       contents: write
     uses: ./.github/workflows/windows-release.yml
@@ -349,6 +361,7 @@ jobs:
       # Written by the coordinator before tagging; the image job refuses the tag without it, before anything is published.
       notes: docs/release-notes/v${{ needs.image.outputs.version }}.md
       apk: ${{ needs.android-release.outputs.artifact }}
+      apk_sha256: ${{ needs.android-release.outputs.sha256 }}
 
   remove-test-builds:
     name: Remove test builds
@@ -359,6 +372,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # Once a release is out every test build's tray moves on to it, so every test build's release and tag goes. This never
       # fails the release (docs/SPEC.md 4.35): a failure is reported on the step only.
       - name: Delete every test build's release and tag

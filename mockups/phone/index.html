@@ -167,6 +167,8 @@ small { color: var(--muted); font-size: 14px; display: block; }
 .sign { background: var(--ink); color: #fff; padding: 72px 24px 32px; display: flex; flex-direction: column; gap: 14px; }
 .sign h1 { font-size: 36px; margin: 22px 0 6px; } .sign label { display: grid; gap: 6px; color: #b4c5c2; } .sign input { min-height: 54px; border: 1px solid #52686f; border-radius: 12px; background: #20363e; color: #fff; padding: 0 14px; width: 100%; }
 .sign .secret { position: relative; display: block; } .sign .secret input { padding-right: 54px; } .sign .eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; display: grid; place-content: center; color: #b4c5c2; }
+.sign .six { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 2px repeat(3, minmax(0, 1fr)); gap: 8px; } .sign .six i { display: grid; place-items: center; height: 60px; border: 1px solid #52686f; border-radius: 12px; background: #20363e; color: #fff; font-style: normal; font-size: 26px; font-weight: 600; } .sign .six i:nth-of-type(4) { grid-column: 5; } .sign .six i.on { border-color: #9fe0d2; box-shadow: inset 0 0 0 1px #9fe0d2; }
+.sign .six input { position: absolute; inset: 0; opacity: 0; min-height: 0; height: 100%; }
 .sign .link.full { align-self: center; margin-top: 6px; } .sign p { color: #b4c5c2; margin: 0; }
 .sign .btn { background: #dff1ec; color: var(--ink); margin-top: 8px; } .sign .btn.ghost { background: none; color: #fff; box-shadow: inset 0 0 0 1px #6a8087; margin-top: 0; } .sign .link { color: #9fe0d2; align-self: flex-start; }
 </style>
@@ -337,7 +339,11 @@ const tabs = () => `<nav class="tabs" aria-label="Main"><button data-a="tab" dat
 /* The password box's eye: a real button, the box starts hidden whenever it is drawn afresh (docs/SPEC.md 4.44). */
 const secret = () => `<label>Password<span class="secret"><input id="pwd" readonly value="${S.shown ? 'correct horse' : '\u2022'.repeat(13)}"><button class="eye" data-a="eye" aria-label="${S.shown ? 'Hide password' : 'Show password'}" aria-pressed="${!!S.shown}">${S.shown ? ICON.eyeOff : ICON.eye}</button></span></label>`;
 /* step 1 and 2: the Android app; 'web' and 'weboff': the phone version on the web, which has no address page */
-const signin = step => `<div class="screen sign">${MARK}${step === 1
+/* Two-step sign-in (docs/SPEC.md 4.45): six drawn boxes over one real text box, here with three digits typed. */
+const signin = step => `<div class="screen sign">${MARK}${step === 'code'
+  ? `<h1>Sign in</h1><label>Code from your authenticator app<span class="six"><input id="code" readonly value="481">${['4', '8', '1', '', '', ''].map((d, i) => `<i aria-hidden="true" class="${i === 3 ? 'on' : ''}">${d}</i>`).join('')}</span></label><button class="btn" data-a="signed">Sign in</button><button class="link" data-a="backup">Use a backup code</button><button class="link" data-a="signback">Back</button>`
+  : step === 'backup' ? `<h1>Sign in</h1><label>Backup code<input id="code" readonly value="7kqm-x2dp-94tr-b6hn"></label><button class="btn" data-a="signed">Sign in</button><button class="link" data-a="code">Use your authenticator app</button><button class="link" data-a="signback">Back</button>`
+  : step === 1
   ? `<h1>Connect to your Dosh</h1><label>Server address<input id="srv" readonly value="dosh.example.net"></label><button class="btn" data-a="sign2">Continue</button>`
   : step === 'weboff' ? `<h1>Sign in</h1><button class="btn ghost" data-a="signed">Use single sign-on</button><button class="link full" data-a="fullsite">Full site</button>`
   : step === 'web' ? `<h1>Sign in</h1><label>Username<input id="usr" readonly value="alex"></label>${secret()}<button class="btn" data-a="signed">Sign in</button><button class="btn ghost" data-a="signed">Use single sign-on</button><button class="link full" data-a="fullsite">Full site</button>`
@@ -393,7 +399,7 @@ function found(q) {
 }
 
 /* ---------- drawing ---------- */
-const VIEWS = [['budget', 'Budget'], ['category', 'A category'], ['allocate', 'Allocate on pay day'], ['cover', 'Cover an overspend'], ['add', 'Add a purchase'], ['split', 'Split a transaction'], ['accounts', 'Accounts'], ['transactions', 'All transactions, some to approve'], ['signin', 'First sign-in'], ['web', 'On the web: sign in'], ['weboff', 'On the web: passwords off'], ['webmenu', 'On the web: the menu']];
+const VIEWS = [['budget', 'Budget'], ['category', 'A category'], ['allocate', 'Allocate on pay day'], ['cover', 'Cover an overspend'], ['add', 'Add a purchase'], ['split', 'Split a transaction'], ['accounts', 'Accounts'], ['transactions', 'All transactions, some to approve'], ['signin', 'First sign-in'], ['code', 'Two-step sign-in'], ['web', 'On the web: sign in'], ['weboff', 'On the web: passwords off'], ['webmenu', 'On the web: the menu']];
 let shown = '', at = 'budget';
 function draw() {
   const y = document.getElementById('scroll')?.scrollTop || 0, sy = phone.querySelector('.sheet .body')?.scrollTop || 0;
@@ -414,7 +420,7 @@ function effect(x, dir) { S.accts.find(a => a.name === x.acct).bal += x.amt * di
 function setApproved(x, id) { if (x.cat !== id) { effect(x, -1); x.cat = id; effect(x, 1); } x.wait = false; }
 const DO = {
   tab(v) { S.tab = v; S.acct = null; S.find = ''; S.sheet = null; }, acct(v) { S.acct = v; S.find = ''; }, back() { S.acct = null; S.find = ''; }, twist() { S.open = !S.open; }, open(v) { S.sheet = { type: 'category', id: v }; }, menu() { S.sheet = { type: 'menu' }; }, update() { S.up = 'loading'; }, check() { S.up = S.up || 'new'; }, unupdate() { S.up = 'new'; },
-  budget(v) { S.budget = v; S.sheet = null; }, sign1() { S.sign = 1; S.sheet = null; S.toast = null; }, sign2() { S.sign = 2; S.shown = false; }, signed() { S.sign = 0; S.tab = 'budget'; }, eye() { S.shown = !S.shown; },
+  budget(v) { S.budget = v; S.sheet = null; }, sign1() { S.sign = 1; S.sheet = null; S.toast = null; }, sign2() { S.sign = 2; S.shown = false; }, code() { S.sign = 'code'; }, backup() { S.sign = 'backup'; }, signback() { S.sign = S.web ? 'web' : 2; S.shown = false; }, signed() { S.sign = 0; S.tab = 'budget'; }, eye() { S.shown = !S.shown; },
   fullsite() { say('Opens the full site, and stays there on this phone'); }, webout() { S.sign = 'web'; S.shown = false; S.sheet = null; S.toast = null; },
   month(v) { turnTo(S.off + Number(v)); }, now() { while (S.off) turnTo(S.off + (S.off > 0 ? -1 : 1)); },
   allocate() { S.sheet = { type: 'allocate' }; }, one() { openMove('Allocate', 'un', null); },
@@ -457,7 +463,7 @@ const DO = {
 };
 function jump(id) {
   S = START(); S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0); at = id; clearTimeout(timer);
-  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.was = 'null'; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1; if (id === 'web' || id === 'weboff') S.sign = id; if (id.startsWith('web')) S.web = true; if (id === 'webmenu') DO.menu();
+  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.was = 'null'; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1; if (id === 'code') S.sign = 'code'; if (id === 'web' || id === 'weboff') S.sign = id; if (id.startsWith('web')) S.web = true; if (id === 'webmenu') DO.menu();
   draw();
 }
 document.addEventListener('click', e => {
