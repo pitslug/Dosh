@@ -60,24 +60,28 @@ Password sign-in and single sign-on can be set up under Settings, "Signing in", 
 
 ## If you are locked out
 
-Create a file containing two lines, a username and a new password, somewhere only the server's owner can write. Point `AUTH_RESET_ADMIN_PASSWORD_FILE` at it and restart. That existing user is given the password, made an administrator, and password sign-in is turned on. Then remove the variable and the file. Anyone who can write to that path can become an administrator, so do not put it on a shared volume.
+`AUTH_RESET_ADMIN_PASSWORD_FILE` names a file with a username on its first line and a new password on its second. At the next start that existing user is given the password, made an administrator, and password sign-in is turned on. Lines after the second are ignored, so a third line of random characters is added: the server keeps a hash of the whole file, and the random line stops anyone guessing the password from it. Anyone who can write to that path can become an administrator, so do not put it on a shared volume.
 
-With the README's `deploy/docker-compose.yml`, in the folder it is in:
+These steps keep the file in the config folder, where only the app's own user can read it. Run them in the folder your compose file is in:
 
-1. Make `reset.txt` with the two lines: your username, then a new password of at least 10 characters.
-2. Make `docker-compose.override.yml`:
+1. Make the file. Type your username, press Enter, then type a new password of at least 10 characters and press Enter. The random line is added for you:
+
+   ```sh
+   docker compose run --rm --no-deps --entrypoint sh dosh -c 'umask 077; read -r name; IFS= read -r word; printf "%s\n%s\n%s\n" "$name" "$word" "$(head -c 24 /dev/urandom | base64)" > /config/reset.txt'
+   ```
+
+2. Name it. With the README's `docker-compose.yml`, make `docker-compose.override.yml` beside it; with `deploy/compose.traefik.yml`, add the last line under `environment:` in your compose file instead:
 
    ```yaml
    services:
      dosh:
        environment:
-         AUTH_RESET_ADMIN_PASSWORD_FILE: /run/reset.txt
-       volumes:
-         - ./reset.txt:/run/reset.txt:ro
+         AUTH_RESET_ADMIN_PASSWORD_FILE: /config/reset.txt
    ```
 
-3. Run `docker compose up -d` and sign in with the new password. If Dosh does not start, check that other users can read `reset.txt` (`chmod 644 reset.txt`): Dosh does not run as you. If the new password is not accepted, `docker compose logs dosh` says why: correct `reset.txt`, then run `docker compose restart dosh`.
-4. Delete both files and run `docker compose up -d` again.
+3. Run `docker compose up -d dosh` and sign in with the new password. If it is not accepted, `docker compose logs dosh` says why: do step 1 again, then `docker compose restart dosh`.
+4. Delete the file, because it holds your password: `docker compose exec dosh rm /config/reset.txt`. Then delete `docker-compose.override.yml` (or the line you added) and run `docker compose up -d dosh` again.
+5. Change your password in Settings, Users, so the one that was in the file no longer works.
 
 ## Things to know
 

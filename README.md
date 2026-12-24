@@ -116,10 +116,10 @@ volumes:
 
 </details>
 
-**2. Make a password for the database.** It goes in a file named `.env` beside the compose file. You won't need to type it again:
+**2. Make a password for the database.** It goes in a file named `.env` beside the compose file, which only you can read. You won't need to type it again:
 
 ```sh
-echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env
+(umask 077; echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env)
 ```
 
 **3. Start it:**
