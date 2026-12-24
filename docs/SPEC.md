@@ -3182,7 +3182,7 @@ It matters only while password sign-in is on and the person has a password. With
 
 `Totp` (`src/Api/Auth/Totp.cs`) is a pure function of the secret and a time: RFC 6238 with SHA-1, 30-second steps and six digits, the shape every authenticator app takes, tested against the RFC's own vectors. The secret is 20 random bytes. A code is accepted for the current step and the one either side, compared in constant time, and only when its step is later than the last one accepted, so a code seen over a shoulder or caught in transit is dead once used. Time is the injected `TimeProvider`'s.
 
-A backup code is 16 random characters (80 bits) of `0123456789abcdefghjkmnpqrstvwxyz`, shown as `xxxx-xxxx-xxxx-xxxx` and read with case, spaces and hyphens ignored, `o` as `0`, and `i` and `l` as `1`. Six digits is judged as an app's code, 16 characters of the alphabet as a backup code, anything else is wrong without a look at the database.
+A backup code is 16 random characters (80 bits) of `0123456789abcdefghjkmnpqrstvwxyz`, shown as `xxxx-xxxx-xxxx-xxxx` and read with case, spaces and hyphens ignored, `o` as `0`, and `i` and `l` as `1`. Six digits is judged as an app's code, 16 characters of the alphabet as a backup code, anything else is wrong without a look at the database, and is not counted against the person, since it could never have been right.
 
 #### Data
 
@@ -3212,6 +3212,7 @@ POST `/auth/login` takes an optional `code`. Everything up to the password is un
 - no `code`: 401 with code `second_factor_needed`, "Enter the code from your authenticator app. If this app has no box for it, update the app." `LoginThrottle` is told the password was right (`RecordSuccess`). No session, no cookie, nothing stored: the client sends the username, password and code together next.
 - wrong: 401 `second_factor_wrong`, "That code is not right. Codes change every 30 seconds and work once." The reservation in `LoginThrottle` stands.
 - too many tries: 429 `second_factor_tries`, "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it."
+- the secret cannot be read: 401 `second_factor_unreadable`, "Codes from your authenticator app cannot be checked: this server has lost the key that protects them. Use a backup code, or ask an administrator to turn two-step sign-in off."
 - right: the session starts as it does today.
 
 Two of these tell someone the password was right. That is so of every sign-in with two steps, and is why the code has a limit of its own.
@@ -3225,7 +3226,7 @@ POST `/auth/setup` and an accepted invite make a new account, which has none, so
 `FreshSignIn.RequireAsync` stays the one check behind every sensitive change. For a person with a password, while password sign-in is on:
 
 - two-step sign-in off: the password, as today;
-- on: the code, read by `FreshSignIn` itself from the request header `X-Sign-In-Code`, never from a body, so no endpoint needs to know and none can be missed. Missing: 403 with `freshSignIn: "code"`, "Enter the code from your authenticator app to make this change." A `currentPassword` sent instead proves nothing.
+- on: the code, read by `FreshSignIn` itself from the request header `X-Sign-In-Code`, never from a body, so no endpoint needs to know and none can be missed. Missing: 403 with `freshSignIn: "code"`, "Enter the code from your authenticator app to make this change." A `currentPassword` sent instead proves nothing. A wrong code is 403 `second_factor_wrong`, an unreadable secret 403 `second_factor_unreadable`, both with the same `freshSignIn` word, and too many tries 429 `second_factor_tries`, each in the words it has at sign-in.
 
 Each caller names the strength it needs, `Fresh` or `Both`. `Both` is for exactly two: changing one's own password, and turning two-step sign-in off. For a person with it off, `Both` is `Fresh`. With it on, `Both` wants the header and `currentPassword`, 403 `freshSignIn: "password_and_code"` when either is missing, and judges the password first, so a wrong password spends no code.
 
