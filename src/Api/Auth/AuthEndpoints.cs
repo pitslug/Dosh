@@ -52,7 +52,7 @@ public static class AuthEndpoints
         auth.MapPost("/logout/everywhere", LogoutEverywhereAsync);
         auth.MapGet("/me", MeAsync);
         auth.MapPatch("/me", UpdateMeAsync);
-        auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous();
+        auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous().OnlyOpenedByTheBrowser();
         auth.MapPost("/app/session", AppSessionAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
     }
 

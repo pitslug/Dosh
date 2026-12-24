@@ -387,7 +387,7 @@ The YNAB import (16 KB) and the sign-in icon (64 KB) hold themselves to less and
 | POST `/auth/logout` | | 204; removes this session's row and clears the cookie (4.1d) |
 | POST `/auth/logout/everywhere` | | 204; signed in only; ends every session of the signed-in user, this one included (4.1d) |
 | GET `/auth/me` | | `{ id, username, displayName, isAdmin }` or 401 |
-| GET `/auth/oidc/start?returnUrl=` | | redirect to the provider |
+| GET `/auth/oidc/start?returnUrl=` | | redirect to the provider; 400 when a page loads it (4.1d "A start is opened, never loaded") |
 | GET `/users` (admin) | | `[{ id, username, displayName, isAdmin, isDisabled, hasPassword, hasOidc }]` |
 | POST `/users` (admin) | `{ username, displayName, password?, isAdmin }` | the user |
 | PATCH `/users/{id}` (admin) | `{ displayName?, isAdmin?, isDisabled?, password? }` | the user; the last enabled admin cannot be demoted or disabled, and of two such changes made at once one is refused 409 (4.1d); 409 `password_changed` if the person's password changed after this request read it (4.1d) |
@@ -456,7 +456,7 @@ Rules:
 - `PUT /auth/settings` takes `{ version, currentPassword?, passwordEnabled?, oidc?: { issuer?, clientId?, clientSecret?, scopes?, label?, autoCreate? } }`. A missing field is left alone; `null` or an empty string clears the app's value so the default applies. 200 returns the GET shape; 400 a bad value, a missing or unreadable `version`, or a failed discovery check; 403 a fresh sign-in is needed, with `freshSignIn: "password" | "oidc"` in the problem body; 409 the field is set by the environment or a no-lock-out rule refused it, or `code: "settings_changed"` (the web client branches on it) when the settings moved on since `version`; 429 throttled or busy.
 - `POST /auth/settings/test` with `{ issuer }` returns 200 `{ ok, detail }` with a fixed `detail`, or 429 without making any request once the instance has made 10 test calls in 15 minutes (`ProbeThrottle`, 4.1d).
 - `GET /auth/settings` adds the plain-HTTP warning of 4.1d to `warnings` when the request is plain HTTP and not to a loopback host.
-- `GET /auth/oidc/reauth/start?returnUrl=` redirects to the provider with `max_age=0`; 404 if single sign-on is not set up, 409 if the user has no link under the current issuer.
+- `GET /auth/oidc/reauth/start?returnUrl=` redirects to the provider with `max_age=0`; 404 if single sign-on is not set up, 409 if the user has no link under the current issuer; 400 when a page loads it (4.1d "A start is opened, never loaded").
 - `POST /auth/oidc/unlink` with `{ currentPassword? }` returns 204 and ends the user's other sessions.
 - The provider returns the browser to `/signin-oidc` with a GET (`response_mode=query`), so the session cookie is present for link mode.
 - A refused sign-in goes to `/login?error=<code>` (`/phone/?error=<code>` from the phone version, 4.44); a refused link or re-authentication goes back to `returnUrl` with `error=<code>`. Codes: `oidc_no_account`, `oidc_disabled`, `oidc_failed`, `oidc_setup_required`, `oidc_settings_changed`, `oidc_link_in_use`, `oidc_session_mismatch`, `oidc_reauth_mismatch`, `oidc_reauth_not_fresh`, `oidc_needs_https` (4.1d; also the `code` of the 409 from the two JSON starts).
@@ -670,6 +670,10 @@ With the provider returning by GET, the one-time code and state reach the proxy'
 #### Fetches from the provider
 
 The single-sign-on handler's back channel (discovery, key set, token endpoint) is an `HttpClient` the app builds itself in `OidcSetup.Configure`, setting `OpenIdConnectOptions.Backchannel` (so the framework does not build its own): on the handler from `OidcHttpHandlerFactory.Create()`, with a 10 second timeout and `MaxResponseContentBufferSize` of 256 KB. A larger response fails the fetch, which fails the round trip with `oidc_failed`. The test call keeps its own 64 KB cap (`OidcDiscoveryProbe.MaxBytes`).
+
+#### A start is opened, never loaded
+
+`GET /auth/oidc/start` (the phone app's included) and `GET /auth/oidc/reauth/start` each leave about 390 bytes of cookies in the browser, so another site loading one in hidden pictures could pile cookies up until the browser's requests were too large to answer (security review, 25 December 2026). Both refuse, before anything else about the start and with no cookie set, a request whose `Sec-Fetch-Dest` header is present and is not exactly `document`: 400, "Open single sign-on from its button, not from inside another page." The browser sets that header itself and no page can change it. A person opening the address, the website's button, the phone version and the Android app opening the phone's browser all send `document`; a browser that sends no such header is let through (`OpenedByTheBrowser`). The starts the web client asks for with a request of its own (link and join) are POSTs, which another site cannot send.
 
 #### The nonce comes first
 

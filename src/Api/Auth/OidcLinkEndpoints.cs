@@ -17,7 +17,7 @@ public static class OidcLinkEndpoints
     {
         // Not anonymous: these act on the signed-in user, so the /api group's sign-in requirement applies.
         api.MapPost("/auth/oidc/link/start", LinkStartAsync);
-        api.MapGet("/auth/oidc/reauth/start", ReauthStartAsync);
+        api.MapGet("/auth/oidc/reauth/start", ReauthStartAsync).OnlyOpenedByTheBrowser();
         api.MapPost("/auth/oidc/unlink", UnlinkAsync);
     }
 
