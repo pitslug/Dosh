@@ -29,6 +29,7 @@ There are two ways to run it. The app is the same either way.
   - [Reports](#reports)
   - [Loans and the loan simulator](#loans-and-the-loan-simulator)
   - [More people and more budgets](#more-people-and-more-budgets)
+- [Check a download](#check-a-download)
 - [Help](#help) · [Privacy](#privacy) · [Licence](#licence)
 
 ---
@@ -351,6 +352,34 @@ The **Loan simulator** shows what would happen if you did something different: p
 **Another person.** An administrator can go to **Settings**, **Users**, **+ Add a user**, choose the invite link, and choose **Can edit** or **View only** for each budget they should see. View only suits someone like a financial planner: they see everything in the budget, the reports included, and can change nothing. Adding people is most useful on a server, where they can sign in from their own device.
 
 **Another budget.** An administrator can choose **New budget** in the menu under your budget's name. Each budget has its own accounts, categories and transactions.
+
+---
+
+# Check a download
+
+You don't have to do this. It is for anyone who wants to be sure of a file before opening it.
+
+**The Windows setup file or the Android app.** With [GitHub's command line](https://cli.github.com) installed and signed in, run this in the folder the file is in, with your file's version:
+
+```sh
+gh release verify-asset v1.5.2 Dosh-1.5.2-Setup.exe --repo pitslug/Dosh
+```
+
+"Verification succeeded" means the file is exactly the one published in that release here. It doesn't say what is in the file.
+
+**The Android app's signature.** `apksigner` comes with the Android SDK's build tools:
+
+```sh
+apksigner verify --print-certs Dosh-1.5.2.apk
+```
+
+The certificate's SHA-256 digest must be the one in [`src/phone/signing-cert.sha256`](src/phone/signing-cert.sha256):
+
+```
+e21cce96557b8da889a085373c9cf2d41b2f549da25cd9cba7d13b8ad8c77cc4
+```
+
+That means the app was signed with this project's key. It doesn't say which release it is from.
 
 ---
 
