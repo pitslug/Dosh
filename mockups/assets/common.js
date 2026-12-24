@@ -458,6 +458,26 @@ document.addEventListener('click', e => {
   eye.innerHTML = show ? EYE_OFF_ICON : EYE_ICON;
 });
 
+/* ---------- the six-digit code (SPEC 4.45) ---------- */
+/* Six drawn boxes under ONE real input, never six inputs: so a paste, a password manager, a phone's own filling in, Backspace
+   and a screen reader all work as in any box. The drawn boxes are hidden from a screen reader; the next one to fill is lit
+   while the input has the focus. Anything but a digit is dropped, and the caret stays at the end. */
+const digitsOf = text => text.replace(/\D/g, '').slice(0, 6);
+const codeCells = text => Array.from({ length: 6 }, (_, i) => `<i class="${i === Math.min(text.length, 5) ? 'on' : ''}">${text[i] || ''}</i>`).join('');
+const codeInput = (attrs, value = '') => `<span class="code6"><input type="text" inputmode="numeric" autocomplete="one-time-code" value="${digitsOf(value)}" ${attrs}><span class="cells" aria-hidden="true">${codeCells(digitsOf(value))}</span></span>`;
+/* A backup code has letters, so it is typed in one plain box. */
+const backupInput = (attrs, value = '') => `<input type="text" class="codebox" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24" value="${value}" ${attrs}>`;
+document.addEventListener('input', e => {
+  if (!e.target.matches || !e.target.matches('.code6 > input')) return;
+  const typed = digitsOf(e.target.value);
+  if (typed !== e.target.value) e.target.value = typed;
+  e.target.nextElementSibling.innerHTML = codeCells(typed);
+}, true);
+document.addEventListener('selectionchange', () => {
+  const box = document.activeElement; if (!box || !box.matches('.code6 > input')) return;
+  const end = box.value.length; if (box.selectionStart !== end && box.selectionStart === box.selectionEnd) box.setSelectionRange(end, end);
+});
+
 /* ---------- accounts side panel: grouped, collapsible, with add and edit ---------- */
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };

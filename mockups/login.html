@@ -30,7 +30,7 @@ function card() {
     ${field('dn', 'Your name', 'text', 'name')}${field('un', 'Username', 'text', 'username')}${field('pw', 'Password', 'password', 'new-password')}${field('pw2', 'Password again', 'password', 'new-password')}
     <button class="btn blue" data-go="setup">Create account and sign in</button></div>`;
   if (mode === 'code') return `<div class="card"><div class="wordmark">${wordmarkHtml(APP_NAME)}</div>${err}
-    <div class="field sm"><label for="code">${backup ? 'Backup code' : 'Code from your authenticator app'}</label><input id="code" type="text" class="codebox" autocomplete="${backup ? 'off' : 'one-time-code'}" inputmode="${backup ? 'text' : 'numeric'}" autocapitalize="none" spellcheck="false" maxlength="${backup ? 24 : 7}"></div>
+    <div class="field sm"><label for="code">${backup ? 'Backup code' : 'Code from your authenticator app'}</label>${backup ? backupInput('id="code"') : codeInput(`id="code"${error ? ' aria-invalid="true"' : ''}`)}</div>
     <button class="btn blue" data-go="code">Sign in</button>
     <div class="codelinks"><button type="button" class="linkbtn" data-go="swap">${backup ? 'Use your authenticator app' : 'Use a backup code'}</button><button type="button" class="linkbtn" data-go="back">Back</button></div></div>`;
   const password = mode !== 'sso' ? `${field('un', 'Username', 'text', 'username')}${field('pw', 'Password', 'password', 'current-password')}
@@ -67,6 +67,8 @@ document.addEventListener('click', e => {
   const m = e.target.closest('[data-mode]'), g = e.target.closest('[data-go]');
   if (m) { mode = m.dataset.mode; error = ''; backup = false; render(); } else if (g) go(g.dataset.go);
 });
+/* The sixth digit signs in by itself, here only: the button stays for a code that was refused. */
+document.addEventListener('input', e => { if (e.target.matches('.code6 > input') && e.target.value.length === 6) go('code'); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) go(mode === 'setup' ? 'setup' : mode === 'code' ? 'code' : 'login'); });
 render();
 </script>

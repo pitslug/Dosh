@@ -105,12 +105,17 @@ function needProof(where, why, run, both = false) {
 }
 /* With two-step sign-in on (SPEC 4.45) the code stands in for the password; `both` (changing the password, turning two-step
    sign-in off) asks for the two together. */
+/* The six boxes, or one box for a backup code, with the link that swaps them. */
+function codeField(id, backup, swap, attrs = '', value = '') {
+  return `<div class="field sm"><label for="${id}">${backup ? 'Backup code' : 'Code from your authenticator app'}</label>${(backup ? backupInput : codeInput)(`id="${id}" ${attrs}`, esc(value))}
+    <div style="margin-top:4px"><button type="button" class="linkbtn" data-go="${swap}">${backup ? 'Use your authenticator app' : 'Use a backup code'}</button></div></div>`;
+}
 function proofHtml(where) {
   const p = S.pending; if (!p || p.where !== where) return '';
   const usePw = passwordsOn() && me().hasPassword;
   if (usePw && me().two) return `<div class="proof" role="group" aria-labelledby="proof-msg"><p id="proof-msg"><b>Confirm it is you.</b> ${p.why}</p>
-    ${p.both ? `<div class="field sm"><label for="proof-pw">Your current password</label>${pwInput('id="proof-pw" autocomplete="current-password"')}</div>` : ''}
-    <div class="field sm"><label for="proof-code">Code from your authenticator app, or a backup code</label><input id="proof-code" type="text" class="codebox" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" data-enter="proof-ok"></div>
+    ${p.both ? `<div class="field sm"><label for="proof-pw">Your current password</label>${pwInput(`id="proof-pw" autocomplete="current-password" value="${esc(p.typed || '')}"`)}</div>` : ''}
+    ${codeField('proof-code', p.backup, 'proof-swap', 'data-enter="proof-ok"')}
     <div class="btnrow" style="margin-top:0">${btn('proof-ok', 'Confirm', 'blue sm')}${btn('proof-cancel', 'Cancel')}</div></div>`;
   return `<div class="proof" role="group" aria-labelledby="proof-msg"><p id="proof-msg"><b>Confirm it is you.</b> ${p.why}</p>` + (usePw
     ? `<div class="field sm"><label for="proof-pw">Your current password</label>${pwInput('id="proof-pw" autocomplete="current-password" data-enter="proof-ok"')}</div>
@@ -148,7 +153,7 @@ function twoStepDialog() {
       <div class="btnrow"><button class="btn blue" type="submit">Continue</button>${btn('sf-close', 'Cancel', 'ghost')}</div></form>`
     : f.step === 'scan' ? `<form class="sf-steps" data-form="sf-scan"><p class="note">Scan this with an authenticator app, such as Google Authenticator or 1Password.</p>
       <div class="sf-scan"><div class="sf-qr" style="flex:0 0 auto">${fakePicture()}</div><div>${copyField('sf-key', SETUP_KEY, 'sf-copykey', 'Setup key')}
-      <div class="field sm"><label for="sf-code">Code from the app</label><input id="sf-code" class="codebox" inputmode="numeric" autocomplete="one-time-code" maxlength="7">${f.error ? `<small class="err" role="alert">${f.error}</small>` : ''}</div></div></div>
+      <div class="field sm"><label for="sf-code">Code from the app</label>${codeInput(`id="sf-code"${f.error ? ' aria-invalid="true"' : ''}`)}${f.error ? `<small class="err" role="alert">${f.error}</small>` : ''}</div></div></div>
       <div class="btnrow"><button class="btn blue" type="submit">Turn on</button>${btn('sf-close', 'Cancel', 'ghost')}</div></form>`
     : `<div class="sf-steps"><p class="note">Use one of these if you lose your phone. Each works once. They are not shown again.</p>
       <ul class="sf-codes">${f.codes.map(c => `<li>${c}</li>`).join('')}</ul>
@@ -271,7 +276,7 @@ function selfBody(p) {
   let pw;
   if (!passwordsOn()) pw = `<p class="note">Password sign-in is turned off.</p>`;
   else if (S.edit[id] === 'pw') pw = `<form data-form="pw-save" data-id="${id}">
-      ${p.hasPassword ? pwFld('pw-cur', 'Current password', 'draft.pwcur', 'autocomplete="current-password"') : ''}${p.two ? fld('pw-code', 'Code from your authenticator app, or a backup code', 'draft.pwcode', 'class="codebox" autocomplete="one-time-code" autocapitalize="none" spellcheck="false"') : ''}
+      ${p.hasPassword ? pwFld('pw-cur', 'Current password', 'draft.pwcur', 'autocomplete="current-password"') : ''}${p.two ? codeField('pw-code', d.pwbackup, 'pwcode-swap', 'data-bind="draft.pwcode"', d.pwcode || '') : ''}
       ${pwFld('pw-new', 'New password', 'draft.pwnew', 'autocomplete="new-password"', '<small>At least 10 characters.</small>')}
       ${pwFld('pw-new2', 'New password again', 'draft.pwnew2', 'autocomplete="new-password"')}
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">${p.hasPassword ? 'Change password' : 'Set password'}</button>${btn('pw-cancel', 'Cancel', 'ghost sm', id)}</div>
@@ -604,7 +609,7 @@ function render() {
 
 /* ---------- actions ---------- */
 const P = id => PEOPLE.find(p => p.id === id);
-const clearPw = () => { ['pwcur', 'pwcode', 'pwnew', 'pwnew2', 'reset', 'add-temp'].forEach(k => delete S.draft[k]); };
+const clearPw = () => { ['pwcur', 'pwcode', 'pwbackup', 'pwnew', 'pwnew2', 'reset', 'add-temp'].forEach(k => delete S.draft[k]); };
 function copyText(text, inputId, what) {
   const fallback = () => { const i = inputId && document.getElementById(inputId); if (i) { i.focus(); i.select(); } toast('Could not copy here. It is selected: press Ctrl+C.'); };
   if (!navigator.clipboard) return fallback();
@@ -632,6 +637,8 @@ const GO = {
   'sf-new'(id) { needProof('sf-' + id, 'New backup codes replace the old ones.', () => { me().left = 10; S.sf = { step: 'codes', codes: backupCodes(), saved: false }; S.focus = 'sf-t'; }); },
   'sf-off'(id) { needProof('sf-' + id, 'Your password alone will sign you in.', () => { P(id).two = false; S.focus = 'pp-title'; toast('Two-step sign-in is off'); }, true); },
   'sf-off-other'(id) { needProof('row-' + id, `${P(id).name}'s password alone will sign them in.`, () => { P(id).two = false; toast(`Two-step sign-in turned off for ${P(id).name}`); }); },
+  'proof-swap'() { const w = $('#proof-pw'); S.pending.typed = w ? w.value : ''; S.pending.backup = !S.pending.backup; S.focus = 'proof-code'; },
+  'pwcode-swap'() { S.draft.pwbackup = !S.draft.pwbackup; S.draft.pwcode = ''; S.focus = 'pw-code'; },
   'proof-ok'() { const c = $('#proof-code'), w = $('#proof-pw'); if (c) { if (w && !w.value) { S.focus = 'proof-pw'; return toast('Type your current password'); } if (!c.value.trim()) { S.focus = 'proof-code'; return toast('Enter the code'); } const run = S.pending.run; S.pending = null; return run(); } const v = $('#proof-pw') && $('#proof-pw').value; if (!v) { toast('Type your current password'); S.focus = 'proof-pw'; return; } const r = S.pending.run; S.pending = null; r(); },
   'proof-sso'() { const r = S.pending.run; S.pending = null; S.freshUntil = Date.now() + 5 * 60000; toast('Back from ' + label() + ': confirmed'); r(); },
   'proof-cancel'() { S.pending = null; clearPw(); },
