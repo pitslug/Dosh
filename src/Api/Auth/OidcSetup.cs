@@ -311,9 +311,15 @@ public static class OidcSetup
     /// </summary>
     private static Task OnTicketReceived(TicketReceivedContext context)
     {
-        if (OidcFlow.ModeOf(context.Properties) != OidcFlowMode.App) return Task.CompletedTask;
-
+        var mode = OidcFlow.ModeOf(context.Properties);
         var principal = context.Principal;
+        if (mode != OidcFlowMode.App)
+        {
+            if (mode is OidcFlowMode.SignIn or OidcFlowMode.Join && OidcFlow.FromPrincipal(principal) is { } signedIn)
+                AppEvents.SingleSignOnSucceeded(AppEvents.Logger(context.HttpContext, AppEvents.SignInCategory), signedIn.UserId, ClientAddress.Of(context.HttpContext));
+            return Task.CompletedTask;
+        }
+
         if (OidcFlow.ChallengeOf(context.Properties) is not { } challenge
             || OidcFlow.FromPrincipal(principal) is not { } user || AuthPrincipal.SessionId(principal) is not { } sessionId)
         {

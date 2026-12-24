@@ -21,11 +21,15 @@ public static partial class AppEvents
 
     // Sign-in. A failed attempt names the address only: the username may be a mistyped password.
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in succeeded {UserId}")]
-    public static partial void SignInSucceeded(ILogger logger, Guid userId);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in succeeded {UserId} {Address}")]
+    public static partial void SignInSucceeded(ILogger logger, Guid userId, string address);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Signed in to the app {UserId}")]
-    public static partial void AppSignedIn(ILogger logger, Guid userId);
+    /// <summary>A browser signed in, or joined by an invite, with single sign-on. A link and a proof of who you are are not sign-ins.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Single sign-on succeeded {UserId} {Address}")]
+    public static partial void SingleSignOnSucceeded(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Signed in to the app {UserId} {Address}")]
+    public static partial void AppSignedIn(ILogger logger, Guid userId, string address);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in failed {Address}")]
     public static partial void SignInFailed(ILogger logger, string address);

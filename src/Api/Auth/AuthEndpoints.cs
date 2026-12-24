@@ -153,7 +153,7 @@ public static class AuthEndpoints
         }
         throttle.RecordSuccess(normalised, address);
         await SignInAsync(http, user, sessionId);
-        AppEvents.SignInSucceeded(logger, user.Id);
+        AppEvents.SignInSucceeded(logger, user.Id, address);
         return Results.NoContent();
     }
 
@@ -332,7 +332,7 @@ public static class AuthEndpoints
         if (user is null || user.IsDisabled || !string.Equals(user.SessionStamp, signIn.Stamp, StringComparison.Ordinal)) return AppCodeRefused();
 
         await SignInAsync(http, user, signIn.SessionId);
-        AppEvents.AppSignedIn(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id);
+        AppEvents.AppSignedIn(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id, ClientAddress.Of(http));
         return Results.NoContent();
     }
 

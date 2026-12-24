@@ -143,7 +143,7 @@ public class AppSignInTests
         Assert.Equal("phone.person", (await phone.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.Username);
         var session = Assert.Single(await SessionsOfAsync(app, personId));
         Assert.Equal(session.Id, SessionIdOf(app, CookieFrom(swapped)!));
-        Assert.Single(app.Logs.Lines, l => l.EndsWith($"Signed in to the app {personId} ", StringComparison.Ordinal));
+        Assert.Single(app.Logs.Lines, l => l.Contains($"Signed in to the app {personId} ", StringComparison.Ordinal));
     }
 
     // ---- The confirm page (owner, 21 December 2026) ----
