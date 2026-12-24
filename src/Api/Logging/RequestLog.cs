@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Budgeting.Api.Auth;
+using Budgeting.Api.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Budgeting.Api.Logging;
@@ -34,6 +35,13 @@ public static partial class RequestLog
         // words, never the reader's own, which can quote the value.
         if (context.ProblemDetails.Status == StatusCodes.Status400BadRequest && context.ProblemDetails.Detail is null)
             context.ProblemDetails.Detail = UnreadableDetail;
+        // A bare 413 is a body over its endpoint's limit, met while binding (docs/SPEC.md 4, "Request sizes").
+        if (context.ProblemDetails.Status == StatusCodes.Status413PayloadTooLarge && context.ProblemDetails.Detail is null)
+        {
+            context.ProblemDetails.Title = BodyLimits.TooLargeTitle;
+            context.ProblemDetails.Detail = BodyLimits.TooLargeDetail;
+            context.ProblemDetails.Extensions["code"] = BodyLimits.TooLargeCode;
+        }
         var extensions = context.ProblemDetails.Extensions;
         if (!extensions.TryGetValue("traceId", out var trace) || trace is null)
             extensions["traceId"] = trace = TraceId(context.HttpContext);
@@ -89,9 +97,11 @@ public static partial class RequestLog
                 http.Response.Clear();
                 http.Response.StatusCode = bad.StatusCode;
                 // Never the exception's message, which can quote what was sent. Any 400 gets the bind words, though not every
-                // one is a bind failure (a client that drops mid-body gets them too, harmlessly); another status (413, too
-                // large) gets plainer words.
-                await WriteProblemAsync(http, bad.StatusCode, "Bad request",
+                // one is a bind failure (a client that drops mid-body gets them too, harmlessly); a body over its
+                // endpoint's limit gets the 413's own words, and another status plainer ones.
+                if (bad.StatusCode == StatusCodes.Status413PayloadTooLarge)
+                    await WriteProblemAsync(http, bad.StatusCode, BodyLimits.TooLargeTitle, BodyLimits.TooLargeDetail, BodyLimits.TooLargeCode);
+                else await WriteProblemAsync(http, bad.StatusCode, "Bad request",
                     bad.StatusCode == StatusCodes.Status400BadRequest ? UnreadableDetail : "The request could not be read.");
             }
             catch (Exception ex) when (!http.Response.HasStarted && Budget.BudgetService.IsDatabaseBusy(ex))

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Auth;
@@ -43,9 +44,9 @@ public static class InviteEndpoints
 
         // POST, so a link-preview robot fetching an address can neither probe nor consume an invite.
         var anonymous = api.MapGroup("/auth/invites");
-        anonymous.MapPost("/lookup", LookupAsync).AllowAnonymous();
-        anonymous.MapPost("/accept", AcceptAsync).AllowAnonymous();
-        anonymous.MapPost("/oidc/start", JoinStartAsync).AllowAnonymous();
+        anonymous.MapPost("/lookup", LookupAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        anonymous.MapPost("/accept", AcceptAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        anonymous.MapPost("/oidc/start", JoinStartAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
     }
 
     private static InviteResponse ToResponse(Invite i, InviteService invites, IReadOnlyList<BudgetGrant> budgets, bool creatorLapsed = false) =>

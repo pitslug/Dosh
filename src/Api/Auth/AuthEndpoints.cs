@@ -1,4 +1,5 @@
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Budgeting.Api.PhoneWeb;
 using Microsoft.AspNetCore.Authentication;
@@ -41,17 +42,18 @@ public static class AuthEndpoints
 
     public static void Map(IEndpointRouteBuilder api)
     {
-        // Each anonymous endpoint opts out individually: an AllowAnonymous on the group would also cover /me.
+        // Each anonymous endpoint opts out individually: an AllowAnonymous on the group would also cover /me. One that takes a
+        // body has the small limit (docs/SPEC.md 4, "Request sizes"; BodyLimitTests).
         var auth = api.MapGroup("/auth");
         auth.MapGet("/config", GetConfigAsync).AllowAnonymous();
-        auth.MapPost("/setup", SetupAsync).AllowAnonymous();
-        auth.MapPost("/login", LoginAsync).AllowAnonymous();
-        auth.MapPost("/logout", LogoutAsync).AllowAnonymous();
+        auth.MapPost("/setup", SetupAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        auth.MapPost("/login", LoginAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
         auth.MapPost("/logout/everywhere", LogoutEverywhereAsync);
         auth.MapGet("/me", MeAsync);
         auth.MapPatch("/me", UpdateMeAsync);
         auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous();
-        auth.MapPost("/app/session", AppSessionAsync).AllowAnonymous();
+        auth.MapPost("/app/session", AppSessionAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
     }
 
     private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> environment, SignInSettingsService settings, FirstUserSetup firstUser,
