@@ -96,7 +96,7 @@ export function refusePassword(password: string, username?: string, displayName?
     const taken = text.split('').map(() => false);
     const named = names.filter((n) => take(folded, fold(n, one), taken)).length > 0;
     const known = words().filter((w) => take(folded, w, taken)).length;
-    if (text.split('').filter((c, i) => !taken[i] && !expected[i] && !/\s/.test(c)).length > MOST_ADDED) continue;
+    if (text.split('').filter((c, i) => !taken[i] && !expected[i] && !/\s/.test(c) && text[i - 1] !== c).length > MOST_ADDED) continue;
     const left = text.split('').filter((c, i) => !taken[i] && /\p{L}/u.test(c)).length;
     if (named && left < LETTERS_BESIDE_A_NAME) return OBVIOUS.name;
     if (known > 0 && known <= MOST_KNOWN_WORDS && left <= LETTERS_BESIDE_A_WORD) return OBVIOUS.word;

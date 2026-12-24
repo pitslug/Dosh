@@ -31,7 +31,7 @@ public static class ObviousPasswords
     /// <summary>This many letters left beside a known word are still little added ("password1a").</summary>
     private const int LettersBesideAWord = 1;
 
-    /// <summary>More than this many characters beside the names, words, runs and years make a password too long to guess that way.</summary>
+    /// <summary>More than this many characters beside the names, words, runs and years, one typed again and again counted once, make a password too long to guess that way.</summary>
     private const int MostAdded = 8;
 
     /// <summary>The alphabet, the numbers, the keyboard's rows, its slanting columns, its rows taken in turn, the number pad's columns, and the numbers in pairs; each is read both ways.</summary>
@@ -71,7 +71,7 @@ public static class ObviousPasswords
             var taken = new bool[text.Length];
             var named = names.Count(n => Take(folded, Fold(n, one), taken)) > 0;
             var known = Words.Count(w => Take(folded, w, taken));
-            if (text.Where((c, i) => !taken[i] && !expected[i] && !char.IsWhiteSpace(c)).Count() > MostAdded) continue;
+            if (text.Where((c, i) => !taken[i] && !expected[i] && !char.IsWhiteSpace(c) && (i == 0 || text[i - 1] != c)).Count() > MostAdded) continue;
             var left = text.Where((c, i) => !taken[i] && char.IsLetter(c)).Count();
             if (named && left < LettersBesideAName) return Name;
             if (known is > 0 and <= MostKnownWords && left <= LettersBesideAWord) return Word;
