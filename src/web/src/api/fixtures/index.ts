@@ -4652,10 +4652,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     }),
     createUser: (body) => signedInOnly(() => {
       requireAdmin();
-      requireFresh(body.currentPassword);
-      if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
       const weak = body.password === undefined ? null : refusePassword(body.password, body.username, body.displayName);
       if (weak) throw new ApiError(400, weak);
+      requireFresh(body.currentPassword);
+      if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
       const u: UserSummary = {
         id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, lastSignedInAt: null, lastUsedOn: null,
         budgets: [],

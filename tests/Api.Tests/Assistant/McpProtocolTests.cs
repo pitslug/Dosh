@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Budgeting.Api.Assistant;
+using Budgeting.Api.Infrastructure;
 using static Budgeting.Api.Tests.Assistant.AssistantKit;
 
 namespace Budgeting.Api.Tests.Assistant;
@@ -281,12 +282,18 @@ public class McpProtocolTests(McpProtocolTests.KeyedHost keyed) : IClassFixture<
             return start + new string('x', bytes - start.Length - end.Length) + end;
         }
         Assert.Equal(HttpStatusCode.OK, (await PostAsync(Client, Key, Sized(McpEndpoint.MaxBodyBytes))).StatusCode);
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await PostAsync(Client, Key, Sized(McpEndpoint.MaxBodyBytes + 1))).StatusCode);
+        static async Task AssertTooLargeAsync(HttpResponseMessage response)
+        {
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            var problem = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+            Assert.Equal((BodyLimits.TooLargeTitle, BodyLimits.TooLargeDetail, BodyLimits.TooLargeCode), ((string?)problem["title"], (string?)problem["detail"], (string?)problem["code"]));
+        }
+        await AssertTooLargeAsync(await PostAsync(Client, Key, Sized(McpEndpoint.MaxBodyBytes + 1)));
         // No length said: the limit is kept while reading.
         var unsized = Request(new StreamContent(new Unsized(Encoding.UTF8.GetBytes(Sized(McpEndpoint.MaxBodyBytes + 1)))));
         unsized.Content!.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         unsized.Headers.TransferEncodingChunked = true;
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await Client.SendAsync(unsized)).StatusCode);
+        await AssertTooLargeAsync(await Client.SendAsync(unsized));
     }
 
     private sealed class Unsized(byte[] bytes) : MemoryStream(bytes)

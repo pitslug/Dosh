@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Budgeting.Api.Scheduled;
 using Microsoft.Net.Http.Headers;
@@ -61,7 +62,7 @@ internal static class McpEndpoint
         }
         if (await BodyAsync(http.Request, ct) is not { } body)
         {
-            await RefuseAsync(http, StatusCodes.Status413PayloadTooLarge, "Too large", "The request is too large.");
+            await RefuseAsync(http, StatusCodes.Status413PayloadTooLarge, BodyLimits.TooLargeTitle, BodyLimits.TooLargeDetail, BodyLimits.TooLargeCode);
             return;
         }
 
@@ -91,9 +92,9 @@ internal static class McpEndpoint
         return read > MaxBodyBytes ? null : buffer[..read];
     }
 
-    private static Task RefuseAsync(HttpContext http, int status, string title, string detail)
+    private static Task RefuseAsync(HttpContext http, int status, string title, string detail, string? code = null)
     {
         http.Response.StatusCode = status;
-        return RequestLog.WriteProblemAsync(http, status, title, detail);
+        return RequestLog.WriteProblemAsync(http, status, title, detail, code);
     }
 }
