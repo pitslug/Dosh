@@ -16,14 +16,15 @@ const SHORTEST_RUN = 3;
 const CHARACTERS_BESIDE_RUNS = 2;
 const MOST_KNOWN_WORDS = 2;
 
-const RUNS = [
+// The two tables are made when asked for: a production build keeps calls made at module level, and would ship them.
+const runs = () => [
   'abcdefghijklmnopqrstuvwxyz', '01234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm',
   '1qaz', '2wsx', '3edc', '4rfv', '5tgb', '6yhn', '7ujm', '1q2w3e4r5t6y7u8i9o0p',
 ].flatMap((r) => [r, [...r].reverse().join('')]);
 
 const byLength = (a: string, b: string) => b.length - a.length;
 
-const WORDS = (
+const words = () => (
   'password passcode passphrase pass qwerty qwertz azerty letmein welcome changeme default '
   + 'admin administrator login master secret private guest user test testing temp temporary '
   + 'iloveyou sunshine princess dragon monkey football cricket baseball superman batman starwars '
@@ -52,7 +53,7 @@ function take(text: string, word: string, taken: boolean[]): boolean {
 
 function longestRunAt(text: string, at: number): number {
   let longest = 0;
-  for (const run of RUNS) {
+  for (const run of runs()) {
     for (let start = 0; start < run.length; start++) {
       let n = 0;
       while (at + n < text.length && run[start + n] === text[at + n]) n++;
@@ -84,7 +85,7 @@ export function refusePassword(password: string, username?: string, displayName?
     const folded = fold(text, one);
     const taken = text.split('').map(() => false);
     const named = names.filter((n) => take(folded, fold(n, one), taken)).length > 0;
-    const known = WORDS.filter((w) => take(folded, w, taken)).length;
+    const known = words().filter((w) => take(folded, w, taken)).length;
     const left = text.split('').filter((c, i) => !taken[i] && /\p{L}/u.test(c)).length;
     if (named && left < LETTERS_BESIDE_A_NAME) return OBVIOUS.name;
     if (known > 0 && known <= MOST_KNOWN_WORDS && left === 0) return OBVIOUS.word;

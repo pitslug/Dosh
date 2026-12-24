@@ -11,6 +11,8 @@ import { join } from 'node:path';
 // unbalanced token and invented loan, the one-name refusal the fixture answers as the server does, the monthly buffer's
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
 const MARKERS = [
+  // A password anyone would try first (SPEC 4.1): the server's refusals, which the client only shows from an answer.
+  'This password is too easy to guess',
   // The AI assistant's changes (SPEC 4.42): the seeded marks' bank import ids, and the server's refusals the client never sends.
   // Hide as the one way to hide (owner, 21 December 2026): the server's refusal of a patch that hides, which the client never sends.
   'A category is hidden with Hide, which gives back',
