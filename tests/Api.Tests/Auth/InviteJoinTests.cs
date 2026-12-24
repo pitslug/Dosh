@@ -94,10 +94,10 @@ public class InviteJoinTests
     {
         var (app, admin) = await StartAsync();
         await using var _ = app;
-        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var memberId = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var member = app.Client();
-        await Login(member, "member.one", "member-password-1");
-        await app.LinkAsync(member, "member-password-1", "taken-subject");
+        await Login(member, "member.one", "member-likes-limes-1");
+        await app.LinkAsync(member, "member-likes-limes-1", "taken-subject");
         if (holderDisabled) Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{memberId}", new { isDisabled = true })).StatusCode);
         var (_, token) = await CreateInviteAsync(admin);
         var browser = app.Client();
@@ -119,7 +119,7 @@ public class InviteJoinTests
         var browser = app.Client();
 
         var callback = await app.JoinAsync(browser, token, "wanted.name", "new-subject",
-            beforeCallback: () => CreateUserAsync(admin, "wanted.name", "member-password-1"));
+            beforeCallback: () => CreateUserAsync(admin, "wanted.name", "member-likes-limes-1"));
 
         Assert.Equal("/join?error=invite_username_taken", callback.Headers.Location!.OriginalString);
         Assert.Equal(HttpStatusCode.OK, (await Lookup(app.Client(), token)).StatusCode);

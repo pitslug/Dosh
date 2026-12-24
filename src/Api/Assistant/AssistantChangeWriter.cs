@@ -77,11 +77,11 @@ internal sealed class AssistantChangeWriter(AppDbContext db, CurrentBudget curre
             }
             else
             {
-                // What a person's tick does: cleared, approved, and its provisional payee confirmed (docs/SPEC.md 4.12, 4.20).
+                // What a person's tick does: cleared and approved (docs/SPEC.md 4.20). A tick also confirms a provisional payee; a row
+                // with one is refused here, so no payee is ever confirmed by an assistant.
                 gave = AssistantChanges.GaveIt(row, facts);
                 row.State = TransactionState.Cleared;
                 row.NeedsApproval = false;
-                ProvisionalPayees.Confirm(row.PayeeId is Guid payeeId ? facts.Payees.GetValueOrDefault(payeeId) : null);
             }
             if (row.CategoryId is Guid leaf) CategoryRules.HoldAsLeaf(db, facts.Categories[leaf]);
             if (mark is null) db.Add(AssistantMark.For(row, gave, approved: change == AssistantChange.Approve, today));
@@ -118,7 +118,7 @@ internal sealed class AssistantChangeWriter(AppDbContext db, CurrentBudget curre
 
     /// <summary>
     /// The facts for every row sent, read once: every account and category of the budget (tracked, for the holds), and for the rows their
-    /// split lines, bank matches, payees and marks (tracked, to confirm and rewrite), and every top-level row near them in amount (either
+    /// split lines, bank matches, payees and marks (the marks tracked, to rewrite), and every top-level row near them in amount (either
     /// sign) and date, with the rows sharing a pair id with any of those.
     /// </summary>
     private async Task<AssistantChangeFacts> FactsAsync(List<Transaction> rows, CancellationToken ct)
@@ -131,7 +131,7 @@ internal sealed class AssistantChangeWriter(AppDbContext db, CurrentBudget curre
             .Distinct().ToListAsync(ct)).ToHashSet();
         var matched = (await db.Set<BankMatch>().Where(m => ids.Contains(m.TransactionId)).Select(m => m.TransactionId).ToListAsync(ct)).ToHashSet();
         var payeeIds = rows.Where(r => r.PayeeId is not null).Select(r => r.PayeeId!.Value).Distinct().ToList();
-        var payees = await db.Set<Payee>().Where(p => payeeIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+        var payees = await db.Set<Payee>().AsNoTracking().Where(p => payeeIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
         var marks = await db.Set<AssistantMark>().Where(m => ids.Contains(m.TransactionId)).ToDictionaryAsync(m => m.TransactionId, ct);
 
         List<Transaction> nearby = [];

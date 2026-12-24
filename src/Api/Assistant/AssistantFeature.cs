@@ -32,7 +32,7 @@ public sealed class AssistantFeature : IFeature
     public void MapPublicEndpoints(IEndpointRouteBuilder root)
     {
         // Every method, so nothing falls through to the web client.
-        root.Map(McpEndpoint.Path, McpEndpoint.HandleAsync).AllowAnonymous();
+        root.Map(McpEndpoint.Path, McpEndpoint.HandleAsync).AllowAnonymous().WithBodyLimit(McpEndpoint.MaxBodyBytes);
         // An assistant refused with a 401 may look here for an OAuth server; there is none, and the web client's page is no answer.
         root.MapMethods(WellKnownPath, [HttpMethods.Get, HttpMethods.Head],
             http => BankFeedPublicEndpoints.NotFoundAsync(http, "There is nothing here.")).AllowAnonymous();

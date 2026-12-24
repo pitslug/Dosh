@@ -28,7 +28,7 @@ namespace Budgeting.Api.Tests.BankFeed;
 internal sealed class BankFeedApp : IAsyncDisposable
 {
     public const string WebClientMarker = "web-client-marker-7f3c";
-    public const string AdminPassword = "bank-feed-admin-password";
+    public const string AdminPassword = "bank-feed-admin-likes-limes";
 
     private readonly string _dataDir;
     private readonly string _webRoot;

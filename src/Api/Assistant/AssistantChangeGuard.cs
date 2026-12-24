@@ -58,8 +58,6 @@ internal static class AssistantChangeGuard
     private static bool IsAllowed(EntityEntry entry) => entry.Entity switch
     {
         Transaction => entry.State == EntityState.Modified && IsAllowedTransaction(entry),
-        Payee => entry.State == EntityState.Modified && Only(entry, [nameof(Payee.IsProvisional)])
-            && Original<bool>(entry, nameof(Payee.IsProvisional)) && !Current<bool>(entry, nameof(Payee.IsProvisional)),
         // A mark is added or written again, never removed: only Checked removes one.
         AssistantMark => entry.State is EntityState.Added or EntityState.Modified,
         Category => entry.State == EntityState.Modified && Only(entry, [nameof(Category.ItemsVersion)]) && Unchanged(entry),

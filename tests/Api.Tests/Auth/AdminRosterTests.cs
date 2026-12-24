@@ -15,7 +15,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// </summary>
 public class AdminRosterTests
 {
-    private const string Password = "roster-password-1";
+    private const string Password = "roster-likes-limes-1";
 
     private static async Task<Guid> AddUserAsync(TestHost host, string name, bool admin, bool disabled = false)
     {
@@ -196,7 +196,7 @@ public class AdminRosterTests
 /// </summary>
 public class AdminGrantRaceTests
 {
-    private const string Password = "roster-password-1";
+    private const string Password = "roster-likes-limes-1";
 
     private static async Task<Guid> AddUserAsync(TestHost host, string name, bool admin)
     {
@@ -258,7 +258,7 @@ public class AdminGrantRaceTests
         var acting = TestHost.As(host.CreateClient(), a);
         var response = grant == "patch"
             ? await acting.PatchAsJsonAsync($"/api/users/{t}", new { isAdmin = true, currentPassword = Password })
-            : await acting.PostAsJsonAsync("/api/users", new { username = "grant.new", displayName = "New", password = "new-person-password", isAdmin = true, currentPassword = Password });
+            : await acting.PostAsJsonAsync("/api/users", new { username = "grant.new", displayName = "New", password = "new-person-likes-limes", isAdmin = true, currentPassword = Password });
 
         Assert.True(aroundRead?.Ran ?? beforeSave!.Ran);
         Assert.Equal(HttpStatusCode.OK, demote!.StatusCode);

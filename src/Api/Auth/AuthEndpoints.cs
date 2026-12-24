@@ -1,4 +1,5 @@
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Budgeting.Api.PhoneWeb;
 using Microsoft.AspNetCore.Authentication;
@@ -41,17 +42,18 @@ public static class AuthEndpoints
 
     public static void Map(IEndpointRouteBuilder api)
     {
-        // Each anonymous endpoint opts out individually: an AllowAnonymous on the group would also cover /me.
+        // Each anonymous endpoint opts out individually: an AllowAnonymous on the group would also cover /me. One that takes a
+        // body has the small limit (docs/SPEC.md 4, "Request sizes"; BodyLimitTests).
         var auth = api.MapGroup("/auth");
         auth.MapGet("/config", GetConfigAsync).AllowAnonymous();
-        auth.MapPost("/setup", SetupAsync).AllowAnonymous();
-        auth.MapPost("/login", LoginAsync).AllowAnonymous();
-        auth.MapPost("/logout", LogoutAsync).AllowAnonymous();
+        auth.MapPost("/setup", SetupAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        auth.MapPost("/login", LoginAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
         auth.MapPost("/logout/everywhere", LogoutEverywhereAsync);
         auth.MapGet("/me", MeAsync);
         auth.MapPatch("/me", UpdateMeAsync);
-        auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous();
-        auth.MapPost("/app/session", AppSessionAsync).AllowAnonymous();
+        auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous().OnlyOpenedByTheBrowser();
+        auth.MapPost("/app/session", AppSessionAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
     }
 
     private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> environment, SignInSettingsService settings, FirstUserSetup firstUser,
@@ -70,7 +72,7 @@ public static class AuthEndpoints
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off",
                 "Password sign-in is turned off, so the first account is created by signing in with single sign-on.");
 
-        var error = UsernameRules.ValidateUsername(body.Username) ?? UsernameRules.ValidateDisplayName(body.DisplayName) ?? UsernameRules.ValidatePassword(body.Password);
+        var error = UsernameRules.ValidateUsername(body.Username) ?? UsernameRules.ValidateDisplayName(body.DisplayName) ?? UsernameRules.ValidateNewPassword(body.Password, body.Username, body.DisplayName);
         if (error is not null) return Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         if (await firstUser.IsCompleteAsync(ct)) return SetupAlreadyDone();
@@ -85,6 +87,7 @@ public static class AuthEndpoints
         AppEvents.FirstAdminCreated(AppEvents.Logger(http, AppEvents.PeopleCategory), user.Id);
 
         await SignInAsync(http, user, sessionId);
+        AppEvents.SignInSucceeded(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id, ClientAddress.Of(http));
         return Results.NoContent();
     }
 
@@ -151,7 +154,7 @@ public static class AuthEndpoints
         }
         throttle.RecordSuccess(normalised, address);
         await SignInAsync(http, user, sessionId);
-        AppEvents.SignInSucceeded(logger, user.Id);
+        AppEvents.SignInSucceeded(logger, user.Id, address);
         return Results.NoContent();
     }
 
@@ -252,7 +255,7 @@ public static class AuthEndpoints
         if (user is null) return Results.Unauthorized();
 
         var error = (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
-            ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
+            ?? (body.Password is null ? null : UsernameRules.ValidateNewPassword(body.Password, user.Username, body.DisplayName ?? user.DisplayName));
         if (error is not null) return Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         string? newHash = null;
@@ -330,7 +333,7 @@ public static class AuthEndpoints
         if (user is null || user.IsDisabled || !string.Equals(user.SessionStamp, signIn.Stamp, StringComparison.Ordinal)) return AppCodeRefused();
 
         await SignInAsync(http, user, signIn.SessionId);
-        AppEvents.AppSignedIn(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id);
+        AppEvents.AppSignedIn(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id, ClientAddress.Of(http));
         return Results.NoContent();
     }
 

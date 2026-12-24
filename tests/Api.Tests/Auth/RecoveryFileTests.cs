@@ -30,7 +30,7 @@ public sealed class RecoveryFileTests : IDisposable
         var app = AuthApp.Start(settings: AuthApp.EnvOidc());
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
         await app.SetRowsAsync((AuthSettingKeys.PasswordEnabled, "false"));
         return app;
@@ -42,9 +42,9 @@ public sealed class RecoveryFileTests : IDisposable
         await using var app = AuthApp.Start(settings: [.. AuthApp.EnvOidc(), ("AUTH_PASSWORD_ENABLED", "true")]);
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var memberId = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var member = app.Client();
-        await Login(member, "member.one", "member-password-1");
+        await Login(member, "member.one", "member-likes-limes-1");
         await PatchJson(admin, $"/api/users/{memberId}", new { isDisabled = true });
         await File.WriteAllTextAsync(_file, $"member.one\n{NewPassword}\n");
 
@@ -54,9 +54,23 @@ public sealed class RecoveryFileTests : IDisposable
 
         Assert.Equal(HttpStatusCode.NoContent, (await Login(client, "member.one", NewPassword)).StatusCode);
         Assert.True((await client.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.IsAdmin);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await Login(Client(restarted), "member.one", "member-password-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Login(Client(restarted), "member.one", "member-likes-limes-1")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/auth/me")).StatusCode); // signed out everywhere
         Assert.DoesNotContain(NewPassword, logs.All);
+    }
+
+    [Fact]
+    public async Task The_way_back_in_takes_a_password_that_would_be_refused_anywhere_else()
+    {
+        const string obvious = "Password2026!";
+        Assert.NotNull(UsernameRules.ValidateNewPassword(obvious, AdminUsername, "Admin One"));
+        await using var app = AuthApp.Start();
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await File.WriteAllTextAsync(_file, $"{AdminUsername}\n{obvious}\n");
+
+        var restarted = app.Restart(new LogCapture(), FileSetting);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(Client(restarted), AdminUsername, obvious)).StatusCode);
     }
 
     [Fact]
@@ -150,9 +164,9 @@ public sealed class RecoveryFileTests : IDisposable
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var memberId = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var member = app.Client();
-        await Login(member, "member.one", "member-password-1");
+        await Login(member, "member.one", "member-likes-limes-1");
         var epochBefore = -1;
         await app.Db(async db => epochBefore = (await db.Set<User>().SingleAsync(u => u.Id == memberId)).InviteEpoch);
         await File.WriteAllTextAsync(_file, $"member.one\n{NewPassword}\n");

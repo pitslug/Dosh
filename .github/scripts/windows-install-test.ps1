@@ -83,7 +83,7 @@ try {
 
     Write-Host '==> Create the first user and write an account'
     $headers = @{ 'X-Requested-With' = 'fetch' }
-    $setupBody = @{ username = 'installtest'; displayName = 'Install test'; password = 'install-test-password' } | ConvertTo-Json
+    $setupBody = @{ username = 'installtest'; displayName = 'Install test'; password = 'seven-crates-of-limes' } | ConvertTo-Json
     Invoke-WebRequest -Method Post -Uri "$base/api/auth/setup" -Headers $headers -ContentType 'application/json' -Body $setupBody `
         -SessionVariable session -UseBasicParsing | Out-Null
     $budgets = Get-List "$base/api/budgets" $session

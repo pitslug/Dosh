@@ -32,7 +32,8 @@ public class LogEventTests
         Assert.False(string.IsNullOrEmpty((string?)failed["Address"]));
 
         Assert.Equal(HttpStatusCode.NoContent, (await AuthTestKit.Login(client, AuthTestKit.AdminUsername, AuthTestKit.AdminPassword)).StatusCode);
-        Assert.Equal(adminId, Assert.Single(app.Logs.Where("Password sign-in succeeded"))["UserId"]);
+        // First set-up signs its person in too, so there are two.
+        Assert.Equal([adminId, adminId], app.Logs.Where("Password sign-in succeeded").Select(l => l["UserId"]));
 
         HttpStatusCode last = default;
         for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress + 1; i++)
@@ -53,7 +54,7 @@ public class LogEventTests
         await AuthTestKit.SetUpAdminAsync(admin);
         var adminId = await MeAsync(admin);
 
-        var person = await AuthTestKit.CreateUserAsync(admin, "person.platypus", "platypus-password-1");
+        var person = await AuthTestKit.CreateUserAsync(admin, "person.platypus", "platypus-likes-limes-1");
         var created = Assert.Single(app.Logs.Where("Person created"));
         Assert.Equal<(object?, object?)>((person, adminId), (created["UserId"], created["By"]));
 

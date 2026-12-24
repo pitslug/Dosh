@@ -11,7 +11,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// <summary>Your own account, <c>PATCH /auth/me</c>, and when each person last signed in (docs/SPEC.md 4.1b).</summary>
 public class OwnAccountTests
 {
-    private const string MemberPassword = "member-password-1";
+    private const string MemberPassword = "member-likes-limes-1";
 
     private static async Task<(AuthApp App, HttpClient Admin, HttpClient Member, Guid MemberId)> StartAsync(ManualClock? clock = null, params (string, string)[] settings)
     {
@@ -47,13 +47,13 @@ public class OwnAccountTests
         var (app, _, member, _) = await StartAsync();
         await using var _ = app;
 
-        var none = await PatchMe(member, new { password = "a-new-member-password" });
+        var none = await PatchMe(member, new { password = "a-new-member-likes-limes" });
         Assert.Equal(HttpStatusCode.Forbidden, none.StatusCode);
         Assert.Equal("password", (string?)JsonNode.Parse(await none.Content.ReadAsStringAsync())!["freshSignIn"]);
-        Assert.Equal(HttpStatusCode.Forbidden, (await PatchMe(member, new { password = "a-new-member-password", currentPassword = "wrong-password" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PatchMe(member, new { password = "a-new-member-likes-limes", currentPassword = "wrong-password" })).StatusCode);
 
-        Assert.Equal(HttpStatusCode.OK, (await PatchMe(member, new { password = "a-new-member-password", currentPassword = MemberPassword })).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await Login(app.Client(), "member.one", "a-new-member-password")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PatchMe(member, new { password = "a-new-member-likes-limes", currentPassword = MemberPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(app.Client(), "member.one", "a-new-member-likes-limes")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Login(app.Client(), "member.one", MemberPassword)).StatusCode);
     }
 
@@ -76,7 +76,7 @@ public class OwnAccountTests
         var (app, _, member, _) = await StartAsync();
         await using var _ = app;
 
-        var response = await PatchMe(member, new { displayName = "Should Not Stick", password = "a-new-member-password", currentPassword = "wrong-password" });
+        var response = await PatchMe(member, new { displayName = "Should Not Stick", password = "a-new-member-likes-limes", currentPassword = "wrong-password" });
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal("member.one", (await member.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.DisplayName);
@@ -104,7 +104,7 @@ public class OwnAccountTests
         await using var _ = app;
         var other = await SessionCookieAsync(app, "member.one", MemberPassword);
 
-        Assert.Equal(HttpStatusCode.OK, (await PatchMe(member, new { password = "a-new-member-password", currentPassword = MemberPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PatchMe(member, new { password = "a-new-member-likes-limes", currentPassword = MemberPassword })).StatusCode);
 
         Assert.Equal(HttpStatusCode.OK, (await member.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendWithCookie(app, other, HttpMethod.Get, "/api/auth/me")).StatusCode);
@@ -133,7 +133,7 @@ public class OwnAccountTests
         await using var _ = app;
         await app.SetRowsAsync((AuthSettingKeys.PasswordEnabled, "false"));
 
-        var response = await PatchMe(member, new { password = "a-new-member-password", currentPassword = MemberPassword });
+        var response = await PatchMe(member, new { password = "a-new-member-likes-limes", currentPassword = MemberPassword });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PatchMe(member, new { displayName = "Name Only" })).StatusCode);
@@ -177,7 +177,7 @@ public class OwnAccountTests
         Assert.Equal("/", (await app.RoundTripAsync(admin, "/api/auth/oidc/reauth/start", "admin-subject", authTime: clock.Now)).Headers.Location!.OriginalString);
         Assert.Equal(passwordAt, await AdminLastAsync());
         clock.Now += TimeSpan.FromMinutes(1);
-        Assert.Equal(HttpStatusCode.OK, (await PatchMe(admin, new { password = "another-admin-password", currentPassword = AdminPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PatchMe(admin, new { password = "another-admin-likes-limes", currentPassword = AdminPassword })).StatusCode);
         Assert.Equal(passwordAt, await AdminLastAsync());
 
         // 3. A single-sign-on sign-in.
@@ -188,7 +188,7 @@ public class OwnAccountTests
         Assert.Equal(ssoAt, await AdminLastAsync());
 
         // Not a refused sign-in.
-        var created = await PostJson(admin, "/api/users", new { username = "member.one", displayName = "Member", password = MemberPassword, isAdmin = false, currentPassword = "another-admin-password" });
+        var created = await PostJson(admin, "/api/users", new { username = "member.one", displayName = "Member", password = MemberPassword, isAdmin = false, currentPassword = "another-admin-likes-limes" });
         var memberId = (await created.Content.ReadFromJsonAsync<UserEndpoints.UserResponse>())!.Id;
         Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{memberId}", new { isDisabled = true })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Login(app.Client(), "member.one", MemberPassword)).StatusCode);
@@ -197,7 +197,7 @@ public class OwnAccountTests
         // 4. Accepting an invite.
         clock.Now += TimeSpan.FromMinutes(1);
         var acceptAt = clock.Now;
-        var invite = await admin.PostAsJsonAsync("/api/users/invites", new { displayName = "Joiner", isAdmin = false, currentPassword = "another-admin-password" });
+        var invite = await admin.PostAsJsonAsync("/api/users/invites", new { displayName = "Joiner", isAdmin = false, currentPassword = "another-admin-likes-limes" });
         var token = (await invite.Content.ReadFromJsonAsync<InviteEndpoints.CreatedInviteResponse>())!.Token;
         Assert.Equal(HttpStatusCode.NoContent, (await Accept(app.Client(), token, "joiner.one")).StatusCode);
         Assert.Equal(acceptAt, await LastOfAsync("joiner.one"));

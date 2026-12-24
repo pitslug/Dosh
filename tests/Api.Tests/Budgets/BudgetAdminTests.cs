@@ -77,16 +77,16 @@ public class BudgetAdminTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var memberId = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var shared = await BudgetKit.CreateBudgetAsync(admin, "Shared");
         Assert.Equal(HttpStatusCode.OK, (await PutBudgets(admin, memberId, [shared], AdminPassword)).StatusCode);
-        var member = await SignedInAsync(app, "member.one", "member-password-1");
+        var member = await SignedInAsync(app, "member.one", "member-likes-limes-1");
 
         Assert.Equal(["Shared"], (await BudgetsAsync(member)).Select(b => b.Name));
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync("/api/budgets", new { name = "Mine" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PatchAsJsonAsync($"/api/budgets/{shared}", new { name = "Mine" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await DeleteBudget(member, shared, "Shared", "member-password-1")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await PutBudgets(member, memberId, [], "member-password-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await DeleteBudget(member, shared, "Shared", "member-likes-limes-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PutBudgets(member, memberId, [], "member-likes-limes-1")).StatusCode);
     }
 
     [Fact]
@@ -96,8 +96,8 @@ public class BudgetAdminTests
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
         var budget = Assert.Single(await BudgetsAsync(admin)).Id;
-        var otherId = await CreateUserAsync(admin, "admin.two", "admin-two-password", isAdmin: true);
-        var other = await SignedInAsync(app, "admin.two", "admin-two-password");
+        var otherId = await CreateUserAsync(admin, "admin.two", "admin-two-likes-limes", isAdmin: true);
+        var other = await SignedInAsync(app, "admin.two", "admin-two-likes-limes");
         Assert.Single(await BudgetsAsync(other));
         Assert.Equal(HttpStatusCode.OK, (await other.GetAsync($"/api/budgets/{budget}/accounts")).StatusCode);
 
@@ -115,7 +115,7 @@ public class BudgetAdminTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var memberId = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var first = await BudgetKit.CreateBudgetAsync(admin, "First");
         var second = await BudgetKit.CreateBudgetAsync(admin, "Second");
 
@@ -143,7 +143,7 @@ public class BudgetAdminTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var memberId = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var known = await BudgetKit.CreateBudgetAsync(admin, "Known");
         Assert.Equal(HttpStatusCode.OK, (await PutBudgets(admin, memberId, [known], AdminPassword)).StatusCode);
 
@@ -173,7 +173,7 @@ public class BudgetAdminTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var person = await CreateUserAsync(admin, "person.one", "person-password-1", isAdmin: personIsAdmin);
+        var person = await CreateUserAsync(admin, "person.one", "person-likes-limes-1", isAdmin: personIsAdmin);
         var budget = await BudgetKit.CreateBudgetAsync(admin, "Given");
         object view = BudgetKit.View(budget), edit = BudgetKit.Edit(budget);
 
@@ -209,7 +209,7 @@ public class BudgetAdminTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var person = await CreateUserAsync(admin, "person.one", "person-password-1");
+        var person = await CreateUserAsync(admin, "person.one", "person-likes-limes-1");
         var raised = await BudgetKit.CreateBudgetAsync(admin, "Raised");
         var lowered = await BudgetKit.CreateBudgetAsync(admin, "Lowered");
         var removed = await BudgetKit.CreateBudgetAsync(admin, "Removed");
@@ -266,7 +266,7 @@ public class BudgetAdminTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var person = await CreateUserAsync(admin, "person.one", "person-password-1");
+        var person = await CreateUserAsync(admin, "person.one", "person-likes-limes-1");
         var known = await BudgetKit.CreateBudgetAsync(admin, "Known");
         Assert.Equal(HttpStatusCode.OK, (await PutAccess(admin, person, [BudgetKit.View(known)], AdminPassword)).StatusCode);
 
@@ -322,7 +322,7 @@ public class BudgetAdminTests
         }
 
         var made = await admin.PostAsJsonAsync("/api/users",
-            new { username = "person.one", displayName = "Person One", password = "person-password-1", isAdmin = false, currentPassword = AdminPassword });
+            new { username = "person.one", displayName = "Person One", password = "person-likes-limes-1", isAdmin = false, currentPassword = AdminPassword });
         Assert.Equal(HttpStatusCode.Created, made.StatusCode);
         var person = Has(await ProblemBody.Read(made)).Id();
 
@@ -337,10 +337,10 @@ public class BudgetAdminTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var person = await CreateUserAsync(admin, "person.one", "person-password-1");
+        var person = await CreateUserAsync(admin, "person.one", "person-likes-limes-1");
         Guid looked = await BudgetKit.CreateBudgetAsync(admin, "Looked at"), shared = await BudgetKit.CreateBudgetAsync(admin, "Shared");
         Assert.Equal(HttpStatusCode.OK, (await PutAccess(admin, person, [BudgetKit.View(looked), BudgetKit.Edit(shared)], AdminPassword)).StatusCode);
-        var member = await SignedInAsync(app, "person.one", "person-password-1");
+        var member = await SignedInAsync(app, "person.one", "person-likes-limes-1");
 
         Assert.Equal([("Looked at", false), ("Shared", true)], (await BudgetsAsync(member)).Select(b => (b.Name, b.CanEdit)));
         Assert.All(await BudgetsAsync(admin), b => Assert.True(b.CanEdit));
@@ -488,10 +488,10 @@ public class BudgetAdminTests
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
         var given = await BudgetKit.CreateBudgetAsync(admin, "Given");
-        var otherId = await CreateUserAsync(admin, "admin.two", "admin-two-password", isAdmin: true);
-        var other = await SignedInAsync(app, "admin.two", "admin-two-password");
+        var otherId = await CreateUserAsync(admin, "admin.two", "admin-two-likes-limes", isAdmin: true);
+        var other = await SignedInAsync(app, "admin.two", "admin-two-likes-limes");
         var response = await other.PostAsJsonAsync("/api/users/invites",
-            new { displayName = "Their Invitee", isAdmin = false, currentPassword = "admin-two-password", budgets = new[] { BudgetKit.Edit(given) } });
+            new { displayName = "Their Invitee", isAdmin = false, currentPassword = "admin-two-likes-limes", budgets = new[] { BudgetKit.Edit(given) } });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.True(await app.Db(db => db.Set<InviteBudget>().AnyAsync(b => b.BudgetId == given)));
 

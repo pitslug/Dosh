@@ -24,10 +24,10 @@ public class SessionTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "member.one", "member-password-1");
+        await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
 
         var member = NewClient(host);
-        await Login(member, "member.one", "member-password-1");
+        await Login(member, "member.one", "member-likes-limes-1");
         var response = await member.GetAsync("/api/users");
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -70,9 +70,9 @@ public class SessionTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var member = NewClient(host);
-        await Login(member, "member.one", "member-password-1");
+        await Login(member, "member.one", "member-likes-limes-1");
         Assert.Equal(HttpStatusCode.OK, (await member.GetAsync("/api/auth/me")).StatusCode);
 
         await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
@@ -102,11 +102,11 @@ public class SessionTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
-        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
+        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-likes-limes-1");
         Assert.Equal(HttpStatusCode.OK, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
 
-        await PatchJson(admin, $"/api/users/{id}", new { password = "member-password-2", currentPassword = AdminPassword });
+        await PatchJson(admin, $"/api/users/{id}", new { password = "member-likes-limes-2", currentPassword = AdminPassword });
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
     }
@@ -117,8 +117,8 @@ public class SessionTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
-        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
+        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-likes-limes-1");
 
         await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
         await PatchJson(admin, $"/api/users/{id}", new { isDisabled = false, currentPassword = AdminPassword });
@@ -132,8 +132,8 @@ public class SessionTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
-        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
+        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-likes-limes-1");
 
         await PatchJson(admin, $"/api/users/{id}", new { displayName = "Member One" });
 
@@ -146,9 +146,9 @@ public class SessionTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "second.admin", "second-password-1", isAdmin: true);
+        var id = await CreateUserAsync(admin, "second.admin", "second-likes-limes-1", isAdmin: true);
         var second = NewClient(host);
-        await Login(second, "second.admin", "second-password-1");
+        await Login(second, "second.admin", "second-likes-limes-1");
         Assert.Equal(HttpStatusCode.OK, (await second.GetAsync("/api/users")).StatusCode);
 
         await PatchJson(admin, $"/api/users/{id}", new { isAdmin = false });

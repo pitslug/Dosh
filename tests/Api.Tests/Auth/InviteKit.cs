@@ -14,7 +14,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// <summary>Shared arrangements for invite tests. All values are synthetic.</summary>
 internal static class InviteKit
 {
-    public const string NewPassword = "new-person-password";
+    public const string NewPassword = "new-person-likes-limes";
 
     public static async Task<(Guid Id, string Token)> CreateInviteAsync(HttpClient admin, string displayName = "New Person", bool isAdmin = false)
     {

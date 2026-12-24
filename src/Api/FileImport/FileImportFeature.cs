@@ -52,9 +52,9 @@ public sealed class FileImportFeature : IFeature
     {
         var group = budget.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
         group.MapPost("/accounts/{id:guid}/file-import/preview",
-            (Guid id, HttpContext http, FileImportService files, CancellationToken ct) => files.PreviewAsync(id, http, ct));
+            (Guid id, HttpContext http, FileImportService files, CancellationToken ct) => files.PreviewAsync(id, http, ct)).WithBodyLimit(FileImportService.MaxRequestBytes);
         group.MapPost("/accounts/{id:guid}/file-import",
-            (Guid id, HttpContext http, FileImportService files, CancellationToken ct) => files.ImportAsync(id, http, ct));
+            (Guid id, HttpContext http, FileImportService files, CancellationToken ct) => files.ImportAsync(id, http, ct)).WithBodyLimit(FileImportService.MaxRequestBytes);
     }
 }
 
@@ -129,6 +129,9 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
 
     /// <summary>The most bytes the parts other than the file and the multipart framing may add to a whole request.</summary>
     private const long MaxOverheadBytes = 64 * 1024;
+
+    /// <summary>The most bytes a whole request may hold: also what the server itself stops at, so no stream is read past it (docs/SPEC.md 4, "Request sizes").</summary>
+    public const long MaxRequestBytes = BankFileReader.MaxBytes + MaxOverheadBytes;
 
     private readonly ILogger _logger = loggers.CreateLogger(AppEvents.FileImportCategory);
 
@@ -284,7 +287,7 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
     /// </summary>
     private async Task<Parts> ReadPartsAsync(HttpRequest request, CancellationToken ct)
     {
-        if (request.ContentLength > BankFileReader.MaxBytes + MaxOverheadBytes) throw ApiProblem.BadInput(TooLargeText, BankFileCodes.TooLarge);
+        if (request.ContentLength > MaxRequestBytes) throw ApiProblem.BadInput(TooLargeText, BankFileCodes.TooLarge);
         if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var type) || !type.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
             || HeaderUtilities.RemoveQuotes(type.Boundary).Value is not { Length: > 0 and <= 200 } boundary)
             throw ApiProblem.BadInput(NotMultipartText);

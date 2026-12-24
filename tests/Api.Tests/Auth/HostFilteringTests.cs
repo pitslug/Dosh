@@ -115,9 +115,69 @@ public sealed class HostFilteringDefaultProxiesTests() : HostFilteringTests(null
 /// <summary>Host filtering under <c>TRUSTED_PROXIES=none</c>, as the Windows app starts the server (docs/SPEC.md 4.34).</summary>
 public sealed class HostFilteringNoProxiesTests() : HostFilteringTests("none");
 
-/// <summary>A server (not the Windows app) never sends localhost on: host filtering alone answers.</summary>
+/// <summary>
+/// A server (not the Windows app) never sends localhost on: host filtering alone answers. It is open by default, and a person may
+/// close it with the <c>AllowedHosts</c> variable (docs/SPEC.md 4.1d "Host names"): their public name, and <c>localhost</c>, which the
+/// image's own health check asks for.
+/// </summary>
 public sealed class HostFilteringOnAServerTests
 {
+    private const string Public = "budget.example.org";
+
+    /// <summary>What the image's HEALTHCHECK asks (Dockerfile): kept the same as it, or the tests below prove nothing.</summary>
+    private const string HealthCheck = "http://localhost:8080/api/health";
+
+    private static async Task<HttpStatusCode> AskAsync(string? allowed, string address, string? forwardedHost = null)
+    {
+        await using var host = new TestHost();
+        if (allowed is not null) host.Settings["AllowedHosts"] = allowed;
+        var client = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var request = new HttpRequestMessage(HttpMethod.Get, address);
+        if (forwardedHost is not null) request.Headers.Add("X-Forwarded-Host", forwardedHost);
+        return (await client.SendAsync(request)).StatusCode;
+    }
+
+    [Fact]
+    public void The_images_health_check_asks_for_localhost()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.Contains("curl -fsS " + HealthCheck, File.ReadAllText(Path.Combine(dir!.FullName, "Dockerfile")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Left_alone_a_server_answers_under_any_name()
+    {
+        Assert.Equal(HttpStatusCode.OK, await AskAsync(null, $"https://{Public}/api/health"));
+        Assert.Equal(HttpStatusCode.OK, await AskAsync(null, HealthCheck));
+    }
+
+    [Theory]
+    [InlineData($"https://{Public}/api/health", HttpStatusCode.OK)]
+    [InlineData($"https://{Public}:8443/api/health", HttpStatusCode.OK)]
+    [InlineData(HealthCheck, HttpStatusCode.OK)]
+    [InlineData("https://evil.example/api/health", HttpStatusCode.BadRequest)]
+    [InlineData($"https://{Public}.evil.example/api/health", HttpStatusCode.BadRequest)]
+    [InlineData("http://192.0.2.10:8080/api/health", HttpStatusCode.BadRequest)]
+    public async Task With_the_public_name_and_localhost_allowed_only_those_are_answered(string address, HttpStatusCode expected)
+    {
+        Assert.Equal(expected, await AskAsync($"{Public};localhost", address));
+    }
+
+    [Fact]
+    public async Task The_public_name_alone_stops_the_images_health_check()
+    {
+        Assert.Equal(HttpStatusCode.OK, await AskAsync(Public, $"https://{Public}/api/health"));
+        Assert.Equal(HttpStatusCode.BadRequest, await AskAsync(Public, HealthCheck));
+    }
+
+    [Fact]
+    public async Task A_proxy_that_sends_a_host_of_its_own_is_judged_on_that_not_on_the_name_it_forwards()
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, await AskAsync($"{Public};localhost", "http://app:8080/api/health", forwardedHost: Public));
+        Assert.Equal(HttpStatusCode.OK, await AskAsync($"{Public};localhost;app", "http://app:8080/api/health", forwardedHost: Public));
+    }
+
     [Fact]
     public async Task Localhost_is_refused_when_it_is_not_an_allowed_host()
     {
