@@ -132,7 +132,7 @@ function fakePicture() {
   return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="Picture to scan with your authenticator app"><path d="${d}" fill="#000"/></svg>`;
 }
 const SETUP_KEY = 'MOCK ABCD EFGH 2345 MOCK ABCD EFGH 2345';
-function backupCodes() { const a = new Uint8Array(12); return Array.from({ length: 10 }, () => { crypto.getRandomValues(a); return Array.from(a, b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('').replace(/(.{4})(?=.)/g, '$1-'); }); }
+function backupCodes() { const a = new Uint8Array(16); return Array.from({ length: 10 }, () => { crypto.getRandomValues(a); return Array.from(a, b => '0123456789abcdefghjkmnpqrstvwxyz'[b % 32]).join('').replace(/(.{4})(?=.)/g, '$1-'); }); }
 function twoStepRow(p) {
   const id = p.id;
   const body = p.two

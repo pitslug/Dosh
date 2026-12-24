@@ -3142,7 +3142,7 @@ It matters only while password sign-in is on and the person has a password. With
 
 `Totp` (`src/Api/Auth/Totp.cs`) is a pure function of the secret and a time: RFC 6238 with SHA-1, 30-second steps and six digits, the shape every authenticator app takes, tested against the RFC's own vectors. The secret is 20 random bytes. A code is accepted for the current step and the one either side, compared in constant time, and only when its step is later than the last one accepted, so a code seen over a shoulder or caught in transit is dead once used. Time is the injected `TimeProvider`'s.
 
-A backup code is 12 characters from an alphabet of 32 with no look-alikes, shown as `xxxx-xxxx-xxxx` and read with case, spaces and hyphens ignored. Six digits is judged as an app's code, 12 characters of the alphabet as a backup code, anything else is wrong without a look at the database.
+A backup code is 16 random characters (80 bits) of `0123456789abcdefghjkmnpqrstvwxyz`, shown as `xxxx-xxxx-xxxx-xxxx` and read with case, spaces and hyphens ignored, `o` as `0`, and `i` and `l` as `1`. Six digits is judged as an app's code, 16 characters of the alphabet as a backup code, anything else is wrong without a look at the database.
 
 #### Data
 
@@ -3151,29 +3151,32 @@ A backup code is 12 characters from an alphabet of 32 with no look-alikes, shown
 | `SecondFactor` | `UserId` (key, cascade), `Secret`, `StartedAt`, `OnSince` (null while being set up), `LastStep` (concurrency token) | one a person |
 | `BackupCode` | `Id`, `UserId` (cascade), `Hash` | one row for each code not used |
 
-`Secret` is protected under Data Protection (purpose `Budgeting.SecondFactor.v1`) and leaves the server only in the answer to Start. A backup code is stored as its SHA-256: 60 random bits need no slow hash. Neither is ever logged. A secret that can no longer be read (the keys were lost) lets nobody in: the app's code is refused with words that say so, and a backup code, an administrator or the recovery file still works. Two-step sign-in is refused at Start while `KeyStorageStatus.KeysInDataDir` is false, as bank feed keys are.
+`Secret` is protected under Data Protection (purpose `Budgeting.SecondFactor.v1`) and leaves the server only in the answer to Start. A backup code is stored as its SHA-256: 80 random bits need no slow hash, even against someone holding a copy of the database. Neither is ever logged. A secret that can no longer be read (the keys were lost) lets nobody in: the app's code is refused with words that say so, and a backup code, an administrator or the recovery file still works. Two-step sign-in is refused at Start while `KeyStorageStatus.KeysInDataDir` is false, as bank feed keys are.
 
 #### One place judges a code
 
 `SecondFactorService` is the only reader and writer of both tables, `RecoveryFile` included (through it).
 
 - `IsOnAsync(userId)`: a row with `OnSince` set.
-- `SpendAsync(userId, code, purpose)` answers right, wrong, too many tries, or unreadable. A right code is spent **before** it is answered, in a scope and save of its own: the step is written with `LastStep` as a concurrency token, a backup code's row is deleted, and a clash or a row already gone is a wrong code. So two requests with one code never both pass. What the request then does may still fail; the code stays spent.
+- `SpendAsync(userId, code, purpose)` answers right, wrong, too many tries, or unreadable. A right code is spent **before** it is answered, in a scope and save of its own: the step is written with `LastStep` as a concurrency token, a backup code's row is deleted, and a clash or a row already gone is a wrong code. So two requests with one code never both pass, and of two different codes judged at the same instant one may be told it is wrong. What the request then does may still fail; the code stays spent. This is a named exception to one save per operation.
+- `ConfirmAsync` judges by the same function and its own throttle purpose, the only one that accepts a row not yet on, and writes `OnSince`, `LastStep`, the ten codes and the new session stamp in the request's one save.
 
-`CodeThrottle` is its own instance, keyed by user id and purpose: at most 5 wrong app codes in 15 minutes and 20 in 24 hours, each reserved before it is judged, a right one giving its reservation back and clearing the 15-minute count. Signing in and a fresh sign-in are counted apart, so someone with a copied cookie and no password cannot use up the tries for signing in. Backup codes do not count here and are not stopped by it (60 bits are not guessed, and they are the way in while the count is full); the address limits of `LoginThrottle` cover them. With three steps accepted, 20 tries a day is about 1 chance in 17,000 a day for someone who already has the password.
+`SpendAsync` writes on a connection of its own, so `FreshSignIn` is always asked before the request opens a transaction, never inside one: on sqlite it would wait for the request's own lock. A source test holds every caller to that order.
+
+`CodeThrottle` is its own instance, keyed by user id and purpose: at most 5 wrong app codes in 15 minutes and 10 in 24 hours, each reserved before it is judged, a right one giving its reservation back and clearing the 15-minute count. It is in memory, as the other throttles are, and sweeps expired entries as `LoginThrottle` does. Signing in and a fresh sign-in are counted apart, so someone with a copied cookie and no password cannot use up the tries for signing in. Backup codes do not count here and are not stopped by it (80 bits are not guessed, and they are the way in while the count is full); the address limits of `LoginThrottle` cover them. With three steps accepted, 10 tries a day is about 1 chance in 33,000 a day, or 1 in 90 over a year of trying every day, for someone who already has the password (a restart of the server gives the day's tries back). Such a person can also keep the count full, so the words for it tell the real one what it means.
 
 #### Signing in
 
 POST `/auth/login` takes an optional `code`. Everything up to the password is unchanged, timing included. Then, for a person with two-step sign-in on:
 
-- no `code`: 401 with code `second_factor_needed`, "Enter the code from your authenticator app. If this app has no box for it, update the app." The attempt is given back to `LoginThrottle`. No session, no cookie, nothing stored: the client sends the username, password and code together next.
+- no `code`: 401 with code `second_factor_needed`, "Enter the code from your authenticator app. If this app has no box for it, update the app." `LoginThrottle` is told the password was right (`RecordSuccess`). No session, no cookie, nothing stored: the client sends the username, password and code together next.
 - wrong: 401 `second_factor_wrong`, "That code is not right. Codes change every 30 seconds and work once." The reservation in `LoginThrottle` stands.
-- too many tries: 429 `second_factor_tries`, "Too many wrong codes. Use a backup code, or try again later."
+- too many tries: 429 `second_factor_tries`, "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it."
 - right: the session starts as it does today.
 
 Two of these tell someone the password was right. That is so of every sign-in with two steps, and is why the code has a limit of its own.
 
-A wrong password always answers exactly as today, whether or not a code was sent and whether or not the person has two-step sign-in, with one hash run and no read of either table. A sign-in whose person turns two-step sign-in on meanwhile fails, because turning it on changes the session stamp.
+A wrong password always answers exactly as today, whether or not a code was sent and whether or not the person has two-step sign-in, with one hash run and no read of either table. A `code` sent for a person who has it off is ignored. A sign-in already past the password when its person turns two-step sign-in on gets a cookie that is refused on its first use, because it carries the old session stamp (as across a disable, 4.1d); `SessionStamp` does not become a concurrency token for this.
 
 POST `/auth/setup` and an accepted invite make a new account, which has none, so they are unchanged.
 
@@ -3184,7 +3187,7 @@ POST `/auth/setup` and an accepted invite make a new account, which has none, so
 - two-step sign-in off: the password, as today;
 - on: the code, read by `FreshSignIn` itself from the request header `X-Sign-In-Code`, never from a body, so no endpoint needs to know and none can be missed. Missing: 403 with `freshSignIn: "code"`, "Enter the code from your authenticator app to make this change." A `currentPassword` sent instead proves nothing.
 
-`RequireBothAsync` is used by exactly two: changing one's own password, and turning two-step sign-in off. With it off it is `RequireAsync`. With it on it wants the header and `currentPassword`, 403 `freshSignIn: "password_and_code"` when either is missing, and judges the password first, so a wrong password spends no code.
+Each caller names the strength it needs, `Fresh` or `Both`. `Both` is for exactly two: changing one's own password, and turning two-step sign-in off. For a person with it off, `Both` is `Fresh`. With it on, `Both` wants the header and `currentPassword`, 403 `freshSignIn: "password_and_code"` when either is missing, and judges the password first, so a wrong password spends no code.
 
 An administrator setting someone else's password leaves that person's two-step sign-in on.
 
@@ -3198,12 +3201,12 @@ All need a signed-in person and act on their own account, except the last. Every
 | POST `/auth/me/second-factor/start` | `{ currentPassword }` | `{ secret, uri }`; fresh sign-in; a new secret each time, replacing one not yet confirmed; 409 `second_factor_on` when it is on, 409 when unavailable or the keys are not kept |
 | POST `/auth/me/second-factor/confirm` | `{ code }` | `{ backupCodes }`; the code must be right for the secret Start gave, at most 15 minutes earlier (409 `second_factor_start_again` otherwise) |
 | POST `/auth/me/second-factor/backup-codes` | | `{ backupCodes }`; fresh sign-in; ten new ones, every old one gone |
-| POST `/auth/me/second-factor/off` | `{ currentPassword }` | 204; `RequireBothAsync`; does nothing when it is off |
+| POST `/auth/me/second-factor/off` | `{ currentPassword }` | 204; strength `Both`; does nothing when it is off |
 | POST `/users/{id}/second-factor/off` (admin) | `{ currentPassword }` | the user; fresh sign-in, `AdminRosterGuard.CheckAsync` and the acting administrator re-read, as granting rights; 409 for oneself, "Turn yours off in your own settings." |
 
 `uri` is `otpauth://totp/{app}:{username}?secret=…&issuer={app}&algorithm=SHA1&digits=6&period=30`, the app's name from `APP_NAME`, each part escaped.
 
-Confirm ends every other session of the person and re-issues this one, as a new password does (stamp saved alone, then the rows removed). Turning it off ends none. `GET /users` gains `hasSecondFactor`.
+Confirm ends every other session of the person and re-issues this one, as a new password does (stamp saved alone, then the rows removed). Turning it off does the same, by the person or an administrator (whose own session is not touched), since it changes how they sign in. `GET /users` gains `hasSecondFactor`.
 
 The recovery file turns it off for the user it names in the same save as the new password, on a server and in the Windows app alike. In the Windows app this is a second effect beside the password (4.34): someone who can write that file can read the database, and a person whose only copy is on this PC has no other way back. The Reset password window says "If two-step sign-in is on for this person, this turns it off too."
 
@@ -3213,27 +3216,27 @@ Fixed events, user ids and addresses only: turned on, turned off, turned off by 
 
 #### Website
 
-- **Sign in.** After `second_factor_needed` the username and password boxes give way to one box, "Code from your authenticator app" (`autocomplete="one-time-code"`, digits keyboard), with Sign in, Use a backup code (the same box, taking letters) and Back. The username and password stay in the form itself, in memory only, until the sign-in is answered or Back is pressed; a wrong code empties only the code box. Any other refusal goes back to the first step with the password emptied, as today.
+- **Sign in.** After `second_factor_needed` the username and password boxes give way to one box, "Code from your authenticator app" (`autocomplete="one-time-code"`, digits keyboard), with Sign in, Use a backup code (the same box, taking letters) and Back. The username and password are held in the page's state, in memory only, until the sign-in is answered or Back is pressed: the one exception to emptying a password after every request. A wrong code empties only the code box. Any other refusal goes back to the first step with the password emptied, as today.
 - **Settings, your own panel.** Two-step sign-in: Off with Turn on, or On with the number of backup codes left, New backup codes and Turn off. Not shown when `unavailable`. Turn on opens one dialog of three steps: confirm it is you; scan the picture (or copy the setup key) and type the code; the ten backup codes with Copy and Download, and Done only after "I have saved these" is ticked. Closing before the code is confirmed leaves it off. With two or fewer backup codes left the panel says so in amber.
 - **Settings, Users.** An administrator sees Two-step sign-in: On for each person who has it, and Turn off.
-- **Confirm it is you** (`FreshProof`) shows the box for what the server asked for: password, code, or both. `useGuarded` and its held request are unchanged.
+- **Confirm it is you** (`FreshProof`) shows the box for what the server asked for: password, code, or both. What the person typed travels as one value, `SignInProof` (`{ password?, code? }`), from `FreshProof` through `useFreshSignIn` and `useGuarded` to each call; `http.ts` alone turns it into `currentPassword` and `X-Sign-In-Code`, and alone reads the four words of `freshSignIn`. A held request is held and dropped as today.
 - **The picture** is drawn in the browser from `uri` as SVG elements, by a small library with no dependencies, loaded only by this dialog. The secret goes to no other service, and is held in the dialog's state only.
 
 #### The phone app and the phone version
 
-Sign-in has the same second step in the same words. An app from before 1.6.0 cannot send a code, so it shows the server's words and the person updates it; people without two-step sign-in notice nothing, so `AppVersion.OldestPhoneApp` stays. The app sends `code` only once a server has asked for it, so an older server is never sent one. Turning it on or off is done on the website.
+Sign-in has the same second step in the same words. An app from before 1.6.0 cannot send a code, so it shows the server's words and the person updates it; people without two-step sign-in notice nothing, so `AppVersion.OldestPhoneApp` stays. The app sends `code` only in a call made after `second_factor_needed`, so an older server is never sent one and `SERVER_NEEDED` stays: `contract.json` lists that body as *optional*, a mark the recorder writes for it and `phone-contract.mjs` leaves out of what the app relies on, while `PhoneContractTests` still sends it to a real host. The list also holds the three problem codes the app reads, which the same test looks for. A test fails if the app sends `code` with a first attempt. Turning it on or off is done on the website.
 
 #### Left out on purpose
 
-Passkeys (they need HTTPS and a fixed host name, which many home copies do not have); codes by email or text message (the server sends neither); making everyone use it; remembering a device (a session already lasts 30 days); one-time links by an administrator; showing the person that wrong codes were tried.
+Passkeys (they need HTTPS and a fixed host name, which many home copies do not have); codes by email or text message (the server sends neither); making everyone use it; asking for the password as well as the code before the other changes that give lasting access (connecting single sign-on, making an administrator, the sign-in settings): a code used once is harder to come by than a password; remembering a device (a session already lasts 30 days); one-time links by an administrator; showing the person that wrong codes were tried.
 
 #### Tests required
 
 - `Totp` against RFC 6238's vectors; the step either side; two steps away refused; leading zeros.
 - Sign-in: every answer above with its code; no cookie and no session row after each refusal; a wrong password answers the same body with and without two-step sign-in and with and without a code; a code used twice, and the same code in two requests at once (interleaved by hand), pass once; the same for a backup code; the limits by person hold across addresses, and signing in and fresh sign-ins count apart; a backup code works while the count is full.
-- Every caller of `FreshSignIn` refuses a right password alone when two-step sign-in is on, found by reading the endpoints' own calls (a source test lists them), not from a hand-made list; `RequireBothAsync` has exactly its two callers.
+- Every caller of `FreshSignIn` refuses a right password alone when two-step sign-in is on, found by reading the endpoints' own calls (a source test lists them, each with its strength), not from a hand-made list; none is inside a transaction; a code spent by a request that is then refused is refused when sent again.
 - `SessionStore.Start` has exactly the callers it has today, each named with why it needs no code.
-- Turning it on ends the other sessions and keeps this one; a sign-in in flight meanwhile fails. Off, new backup codes, an administrator's off (a member 403, an administrator demoted meanwhile refused), the recovery file on both kinds of install.
+- Turning it on ends the other sessions and keeps this one; a sign-in in flight meanwhile gets a cookie that is refused on its first request. Off (which does the same), new backup codes, an administrator's off (a member 403, an administrator demoted meanwhile refused), the recovery file on both kinds of install.
 - Secrets and codes in no log line and no answer but Start's, Confirm's and new backup codes'; an unreadable secret lets nobody in.
 - Website, fixtures and phone: each step, the words, the focus, nothing kept in browser storage or the query cache.
 
