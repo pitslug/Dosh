@@ -16,7 +16,7 @@ sed -n '/^```yaml$/,/^```$/p' "$root/README.md" | sed '1d;$d' | diff - "$root/de
 
 # The commands below must be the README's own.
 for line in '(umask 077; echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env)' 'docker compose up -d' \
-  'docker compose exec -T db pg_dump -U dosh dosh > dosh-backup-$(date +%F).sql' 'docker compose stop dosh' \
+  '(umask 077; docker compose exec -T db pg_dump -U dosh dosh > dosh-backup-$(date +%F).sql)' 'docker compose stop dosh' \
   'docker compose exec -T db dropdb -U dosh dosh' 'docker compose exec -T db createdb -U dosh dosh' \
   'docker compose exec -T db psql -q -v ON_ERROR_STOP=1 --single-transaction -U dosh dosh < dosh-backup-' 'docker compose start dosh'; do
   grep -qF "$line" "$root/README.md" || { echo "::error::The README no longer says: $line"; exit 1; }
@@ -44,7 +44,8 @@ bash "$root/.github/scripts/phone-served-check.sh" http://localhost:8080
 marker() { docker compose exec -T db psql -qtA -U dosh dosh -c "$1"; }
 marker 'CREATE TABLE readme_check (n int); INSERT INTO readme_check VALUES (7);'
 backup="dosh-backup-$(date +%F).sql"
-docker compose exec -T db pg_dump -U dosh dosh > "$backup"
+(umask 077; docker compose exec -T db pg_dump -U dosh dosh > "$backup")
+[ "$(stat -c %a "$backup")" = 600 ] || { echo "::error::Other users can read the backup the README makes."; exit 1; }
 marker 'DELETE FROM readme_check;'
 
 docker compose stop dosh

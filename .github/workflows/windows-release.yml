@@ -77,9 +77,8 @@ jobs:
           global-json-file: global.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
+          # No cache: what another run kept never goes into a package that is published.
           node-version: 22
-          cache: npm
-          cache-dependency-path: src/web/package-lock.json
 
       # The pack script refuses a vpk that is not the tray's Velopack version, so it is installed at exactly that version.
       - name: Install vpk

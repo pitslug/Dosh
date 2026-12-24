@@ -59,14 +59,15 @@ jobs:
         if: ${{ steps.key.outputs.go == 'true' }}
         with:
           node-version: 24
-          cache: npm
+          # Nothing kept from another run goes into an app that is about to be signed.
+          cache: ${{ !inputs.publish && 'npm' || '' }}
           cache-dependency-path: src/phone/package-lock.json
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         if: ${{ steps.key.outputs.go == 'true' }}
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+          cache: ${{ !inputs.publish && 'gradle' || '' }}
           cache-dependency-path: src/phone/package-lock.json
       # A pull request's version, from the whole history checked out above.
       - id: version
