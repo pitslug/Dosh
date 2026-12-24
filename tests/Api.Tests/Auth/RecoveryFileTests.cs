@@ -186,6 +186,34 @@ public sealed class RecoveryFileTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task On_either_kind_of_install_it_turns_two_step_sign_in_off_for_the_user_it_names_and_nobody_else(bool windows)
+    {
+        var (app, admin, clock) = await SecondFactorKit.StartAsync();
+        await using var _app = app;
+        var memberId = await CreateUserAsync(admin, SecondFactorKit.MemberName, SecondFactorKit.MemberPassword);
+        var member = app.Client();
+        await Login(member, SecondFactorKit.MemberName, SecondFactorKit.MemberPassword);
+        await SecondFactorKit.TurnOnAsync(member, clock, SecondFactorKit.MemberPassword);
+        await SecondFactorKit.TurnOnAsync(admin, clock);
+        await File.WriteAllTextAsync(_file, $"{SecondFactorKit.MemberName}\n{NewPassword}\n");
+
+        var logs = new LogCapture();
+        var restarted = windows ? app.Restart(logs, FileSetting, Windows) : app.Restart(logs, FileSetting);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(Client(restarted), SecondFactorKit.MemberName, NewPassword)).StatusCode);
+        await app.Db(async db =>
+        {
+            Assert.DoesNotContain(memberId, await db.Set<SecondFactor>().Select(f => f.UserId).ToListAsync());
+            Assert.False(await db.Set<BackupCode>().AnyAsync(c => c.UserId == memberId));
+            Assert.Equal((1, 10), (await db.Set<SecondFactor>().CountAsync(), await db.Set<BackupCode>().CountAsync())); // the administrator's own
+        });
+        Assert.Single(logs.Lines, l => l.Contains($"Two-step sign-in turned off by the recovery file {memberId}"));
+        Assert.DoesNotContain("Nothing else was changed", logs.All);
+    }
+
     [Fact]
     public async Task On_the_windows_app_a_reset_leaves_a_turned_off_user_turned_off_and_password_sign_in_as_it_was()
     {

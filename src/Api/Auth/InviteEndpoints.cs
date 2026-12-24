@@ -78,7 +78,7 @@ public static class InviteEndpoints
             return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
         var (budgets, bad) = await BudgetGrants.JudgeAsync(db, body.Budgets, body.BudgetIds, required: false, ct);
         if (bad is not null) return bad;
-        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
         // Read from the row now, so an invite made in the instant of a demotion records the term that demotion ends.
         if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
@@ -120,7 +120,7 @@ public static class InviteEndpoints
     {
         var invite = await db.Set<Invite>().SingleOrDefaultAsync(i => i.Id == id, ct);
         if (invite is null) return NoSuchInvite();
-        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body?.CurrentPassword, ct) is { } refused) return refused;
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body?.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
         if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
 

@@ -112,7 +112,7 @@ public static class BankFeedEndpoints
             return Problem(StatusCodes.Status409Conflict, "Not allowed", KeysExistText, KeysExistCode);
 
         // 5. The keys are the instance's credential at openfeed.
-        if (await fresh.RequireAsync(http, acting, settings.Current, body.CurrentPassword, ct) is { } refused) return refused;
+        if (await fresh.RequireAsync(http, acting, settings.Current, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         // 6. Both pairs, written with the tokens of step 4's read (or added), in one save.
         var replacing = Value(rows, BankFeedSettingKeys.ClientKey) is not null || Value(rows, BankFeedSettingKeys.DpopKey) is not null;

@@ -63,6 +63,8 @@ public sealed class AuthFeature : IFeature
         services.AddSingleton(_ => new PasswordHashingGate());
         services.AddSingleton<LoginThrottle>();
         services.AddSingleton<FreshSignIn>();
+        services.AddSingleton<CodeThrottle>(); // by person: its counts limit only wrong codes, never a password
+        services.AddSingleton<SecondFactorService>();
         services.AddSingleton<InviteThrottle>(); // its own counters: invite traffic never limits signing in
         services.AddSingleton<AppSignInCodes>(); // in memory only: a restart forgets every code
         services.AddSingleton<AppSignInHolds>(); // codes waiting for the browser's yes, in memory as the codes are
@@ -85,6 +87,7 @@ public sealed class AuthFeature : IFeature
         SignInIconEndpoints.Map(api);
         OidcLinkEndpoints.Map(api);
         InviteEndpoints.Map(api);
+        SecondFactorEndpoints.Map(api);
     }
 
     /// <summary>The phone app's confirm page (docs/SPEC.md 4.41), outside <c>/api</c> so its plain form can post.</summary>
