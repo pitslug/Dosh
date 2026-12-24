@@ -602,6 +602,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   };
 
   const passwordUsable = (u: UserSummary) => signInView().passwordEnabled.value && u.hasPassword;
+  const requireTwoStepAvailable = () => { if (!passwordUsable(me())) throw new ApiError(409, TWO_STEP.unavailable, null, 'second_factor_unavailable'); };
   /**
    * The fresh sign-in rule: the current password while it is usable, otherwise a recent single-sign-on round trip. With
    * two-step sign-in on (SPEC 4.45), a code in the password's place, or, for the two changes that need `both`, the two
@@ -4695,7 +4696,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (!u) throw new ApiError(404, 'There is no such user.');
       const weak = body.password === undefined ? null : refusePassword(body.password, u.username, body.displayName ?? u.displayName);
       if (weak) throw new ApiError(400, weak);
-      if (body.password || body.isAdmin === true || body.isDisabled === false) requireFresh(body.proof);
+      if (body.password || body.isAdmin === true || body.isDisabled === false) requireFresh(body.proof, body.password && id === me().id ? 'both' : 'fresh');
       const losing = u.isAdmin && !u.isDisabled && (body.isAdmin === false || body.isDisabled === true);
       if (losing && !users.some((x) => x.id !== id && x.isAdmin && !x.isDisabled)) {
         throw new ApiError(409, 'There must always be at least one enabled administrator. Make someone else an administrator first.');
@@ -4733,20 +4734,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     }),
     startSecondFactor: (body) => signedInOnly(() => {
       const u = me();
-      if (!passwordUsable(u)) throw new ApiError(409, TWO_STEP.unavailable);
+      requireTwoStepAvailable();
       if (factors.isOn(u.id)) throw new ApiError(409, TWO_STEP.on, null, 'second_factor_on');
-      if (!signInView().keysInDataDir) throw new ApiError(409, TWO_STEP.keysNotKept);
+      if (!signInView().keysInDataDir) throw new ApiError(409, TWO_STEP.keysNotKept, null, 'second_factor_keys_not_kept');
       requireFresh(body.proof);
       return factors.start(u.id, 'Dosh', u.username);
     }),
     confirmSecondFactor: (code) => signedInOnly(() => {
+      requireTwoStepAvailable();
       const backupCodes = factors.confirm(me().id, code);
       me().hasSecondFactor = true;
       return { backupCodes };
     }),
     newBackupCodes: (body) => signedInOnly(() => {
+      requireTwoStepAvailable();
+      if (!factors.isOn(me().id)) throw new ApiError(409, TWO_STEP.off, null, 'second_factor_off');
       requireFresh(body.proof);
-      if (!factors.isOn(me().id)) throw new ApiError(409, TWO_STEP.unavailable);
       return { backupCodes: factors.renew(me().id) };
     }),
     turnOffSecondFactor: (body) => signedInOnly(() => {
@@ -4761,6 +4764,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const u = users.find((x) => x.id === id);
       if (!u) throw new ApiError(404, 'There is no such user.');
       if (u.id === me().id) throw new ApiError(409, TWO_STEP.notYours);
+      if (!factors.isOn(id)) return u;
       requireFresh(body.proof);
       factors.off(id);
       u.hasSecondFactor = false;
