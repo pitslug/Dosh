@@ -17,7 +17,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// </summary>
 public class LastUsedTests
 {
-    private const string MemberPassword = "member-password-1";
+    private const string MemberPassword = "member-likes-limes-1";
 
     private static async Task<(AuthApp App, HttpClient Admin, ManualClock Clock, LastUsedWrites Writes)> AppAsync()
     {

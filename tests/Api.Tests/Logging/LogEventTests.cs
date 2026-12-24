@@ -53,7 +53,7 @@ public class LogEventTests
         await AuthTestKit.SetUpAdminAsync(admin);
         var adminId = await MeAsync(admin);
 
-        var person = await AuthTestKit.CreateUserAsync(admin, "person.platypus", "platypus-password-1");
+        var person = await AuthTestKit.CreateUserAsync(admin, "person.platypus", "platypus-likes-limes-1");
         var created = Assert.Single(app.Logs.Where("Person created"));
         Assert.Equal<(object?, object?)>((person, adminId), (created["UserId"], created["By"]));
 

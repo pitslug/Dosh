@@ -13,7 +13,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// </summary>
 public class InviteRaceAndLimitTests
 {
-    private const string TwoPassword = "admin-two-password";
+    private const string TwoPassword = "admin-two-likes-limes";
 
     [Fact]
     public async Task Repeated_accepts_and_join_starts_from_a_signed_in_browser_never_limit_a_later_valid_accept_from_the_same_address()

@@ -36,6 +36,15 @@ public static class UsernameRules
         return null;
     }
 
+    /// <summary>
+    /// What a password being set must be: long enough, and not one anyone would try first (<see cref="ObviousPasswords"/>).
+    /// The names are the person's as they will be once the request is saved. Never asked at sign-in, where a password from
+    /// before the rule still works, nor by the recovery file (<see cref="RecoveryFile"/>).
+    /// </summary>
+    public static string? ValidateNewPassword(string? password, string? username, string? displayName) =>
+        ValidatePassword(password) ?? ObviousPasswords.Why(password!, username, displayName);
+
+    /// <summary>The length alone. Everything but the recovery file asks <see cref="ValidateNewPassword"/>.</summary>
     public static string? ValidatePassword(string? password)
     {
         if (password is null || password.Length < MinPasswordLength) return $"Use a password of at least {MinPasswordLength} characters.";

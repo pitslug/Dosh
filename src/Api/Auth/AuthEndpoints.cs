@@ -72,7 +72,7 @@ public static class AuthEndpoints
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off",
                 "Password sign-in is turned off, so the first account is created by signing in with single sign-on.");
 
-        var error = UsernameRules.ValidateUsername(body.Username) ?? UsernameRules.ValidateDisplayName(body.DisplayName) ?? UsernameRules.ValidatePassword(body.Password);
+        var error = UsernameRules.ValidateUsername(body.Username) ?? UsernameRules.ValidateDisplayName(body.DisplayName) ?? UsernameRules.ValidateNewPassword(body.Password, body.Username, body.DisplayName);
         if (error is not null) return Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         if (await firstUser.IsCompleteAsync(ct)) return SetupAlreadyDone();
@@ -254,7 +254,7 @@ public static class AuthEndpoints
         if (user is null) return Results.Unauthorized();
 
         var error = (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
-            ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
+            ?? (body.Password is null ? null : UsernameRules.ValidateNewPassword(body.Password, user.Username, body.DisplayName ?? user.DisplayName));
         if (error is not null) return Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         string? newHash = null;

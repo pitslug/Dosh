@@ -19,6 +19,7 @@ import { fixtureFileImport, type FixtureFileImportSeed } from './fileImport';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
+import { refusePassword } from './obviousPassword';
 import { addDays, countWeekday, monthTitle, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import { RECONCILED_TEXT } from '../../labels';
@@ -4564,7 +4565,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     },
     setup: (body) => {
       if (getSignInCase() !== 'setup') return fail(409, 'This server already has its first account. Sign in instead.');
-      if (body.password.length < 10) return fail(400, 'Use a password of at least 10 characters.');
+      const refused = refusePassword(body.password, body.username, body.displayName);
+      if (refused) return fail(400, refused);
       const owner = users[0];
       if (owner) Object.assign(owner, { username: body.username, displayName: body.displayName });
       setSignInCase('both');
@@ -4652,7 +4654,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       requireAdmin();
       requireFresh(body.currentPassword);
       if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
-      if (body.password !== undefined && body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
+      const weak = body.password === undefined ? null : refusePassword(body.password, body.username, body.displayName);
+      if (weak) throw new ApiError(400, weak);
       const u: UserSummary = {
         id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, lastSignedInAt: null, lastUsedOn: null,
         budgets: [],
@@ -4664,6 +4667,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       requireAdmin();
       const u = users.find((x) => x.id === id);
       if (!u) throw new ApiError(404, 'There is no such user.');
+      const weak = body.password === undefined ? null : refusePassword(body.password, u.username, body.displayName ?? u.displayName);
+      if (weak) throw new ApiError(400, weak);
       if (body.password || body.isAdmin === true || body.isDisabled === false) requireFresh(body.currentPassword);
       const losing = u.isAdmin && !u.isDisabled && (body.isAdmin === false || body.isDisabled === true);
       if (losing && !users.some((x) => x.id !== id && x.isAdmin && !x.isDisabled)) {
@@ -4682,11 +4687,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     updateMe: (body) => signedInOnly(() => {
       const u = me();
       // All or nothing: the proof is checked before anything changes.
+      const weak = body.password === undefined ? null : refusePassword(body.password, u.username, body.displayName ?? u.displayName);
+      if (weak) throw new ApiError(400, weak);
       if (body.password !== undefined) {
         if (!signInView().passwordEnabled.value) throw new ApiError(409, 'Password sign-in is turned off, so a password cannot be set.');
-        if (!body.password) throw new ApiError(400, 'Use a password of at least 10 characters.');
         requireFresh(body.currentPassword);
-        if (body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
       }
       if (body.displayName !== undefined) {
         if (!body.displayName.trim()) throw new ApiError(400, 'A name cannot be empty.');
@@ -4736,7 +4741,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       try {
         const { inv, username, displayName } = checkJoin(body);
         if (getSignInCase() === 'sso') throw new ApiError(400, 'Password sign-in is turned off here. Continue with single sign-on instead.');
-        if (body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
+        const weak = refusePassword(body.password, username, displayName);
+        if (weak) throw new ApiError(400, weak);
         join(inv, username, displayName, 'password');
         return wait(undefined);
       } catch (e) {

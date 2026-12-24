@@ -17,8 +17,8 @@ namespace Budgeting.Api.Tests.Auth;
 /// </summary>
 public class SignInRaceTests
 {
-    private const string MemberPassword = "member-password-1";
-    private const string TwoPassword = "admin-two-password";
+    private const string MemberPassword = "member-likes-limes-1";
+    private const string TwoPassword = "admin-two-likes-limes";
 
     private static async Task<(AuthApp App, HttpClient Admin)> AdminAppAsync(params (string, string)[] settings)
     {
@@ -205,7 +205,7 @@ public class SignInRaceTests
             async () =>
             {
                 Assert.Equal(HttpStatusCode.OK,
-                    (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-password-2", currentPassword = AdminPassword })).StatusCode);
+                    (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-likes-limes-2", currentPassword = AdminPassword })).StatusCode);
                 stampAfterReset = await app.Db(db => db.Set<User>().Where(u => u.Id == memberId).Select(u => u.SessionStamp).SingleAsync());
             });
         app.Host.Interceptors.Add(hook);
@@ -230,16 +230,16 @@ public class SignInRaceTests
         });
         var hook = new SaveHook(db => ChangesPasswordOf(db, memberId),
             async () => Assert.Equal(HttpStatusCode.OK,
-                (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-password-2", currentPassword = AdminPassword })).StatusCode));
+                (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-likes-limes-2", currentPassword = AdminPassword })).StatusCode));
         app.Host.Interceptors.Add(hook);
 
         var signIn = await Login(app, "member.one", MemberPassword);
 
         Assert.True(hook.Ran);
         Assert.Equal(HttpStatusCode.Unauthorized, signIn.StatusCode);
-        Assert.True(app.Service<PasswordHasher>().Verify("member-password-2", (await StoredHashAsync(app, memberId))!));
+        Assert.True(app.Service<PasswordHasher>().Verify("member-likes-limes-2", (await StoredHashAsync(app, memberId))!));
         Assert.Empty(await SessionIdsOfAsync(app, memberId));
-        Assert.Equal(HttpStatusCode.NoContent, (await Login(app, "member.one", "member-password-2")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(app, "member.one", "member-likes-limes-2")).StatusCode);
     }
 
     [Fact]
@@ -311,7 +311,7 @@ public class SignInRaceTests
         var other = await CookieAsync(app, "member.one", MemberPassword);
         var hook = new SaveHook(db => db.ChangeTracker.Entries<User>().Any(e => e.Entity.Id == memberId && e.State == EntityState.Modified),
             async () => Assert.Equal(HttpStatusCode.OK,
-                (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-password-2", currentPassword = AdminPassword })).StatusCode));
+                (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-likes-limes-2", currentPassword = AdminPassword })).StatusCode));
         app.Host.Interceptors.Add(hook);
 
         var response = await Post(app, here, "/api/auth/logout/everywhere");

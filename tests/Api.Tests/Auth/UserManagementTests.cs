@@ -28,10 +28,10 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "member.one", "member-password-1");
+        await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
 
         var member = NewClient(host);
-        Assert.Equal(HttpStatusCode.NoContent, (await Login(member, "member.one", "member-password-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(member, "member.one", "member-likes-limes-1")).StatusCode);
         var me = await member.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
         Assert.False(me!.IsAdmin);
     }
@@ -42,7 +42,7 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var response = await PostJson(admin, "/api/users", new { username = AdminUsername.ToUpperInvariant(), displayName = "Copy", password = "copy-password-1", isAdmin = false, currentPassword = AdminPassword });
+        var response = await PostJson(admin, "/api/users", new { username = AdminUsername.ToUpperInvariant(), displayName = "Copy", password = "copy-likes-limes-1", isAdmin = false, currentPassword = AdminPassword });
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
 
@@ -76,7 +76,7 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var other = await CreateUserAsync(admin, "other.admin", "other-password-1", isAdmin: true);
+        var other = await CreateUserAsync(admin, "other.admin", "other-likes-limes-1", isAdmin: true);
         Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{other}", new { isDisabled = true })).StatusCode);
         var me = await admin.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
 
@@ -91,7 +91,7 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "other.admin", "other-password-1", isAdmin: true);
+        await CreateUserAsync(admin, "other.admin", "other-likes-limes-1", isAdmin: true);
         var me = await admin.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
 
         var response = await PatchJson(admin, $"/api/users/{me!.Id}", new { isAdmin = false, displayName = "Former Admin" });
@@ -107,12 +107,12 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
 
-        Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{id}", new { password = "member-password-2", currentPassword = AdminPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{id}", new { password = "member-likes-limes-2", currentPassword = AdminPassword })).StatusCode);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await Login(NewClient(host), "member.one", "member-password-1")).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await Login(NewClient(host), "member.one", "member-password-2")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Login(NewClient(host), "member.one", "member-likes-limes-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(NewClient(host), "member.one", "member-likes-limes-2")).StatusCode);
     }
 
     [Fact]

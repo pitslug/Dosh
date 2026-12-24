@@ -44,7 +44,7 @@ public static class UserEndpoints
     {
         var error = UsernameRules.ValidateUsername(body.Username)
             ?? UsernameRules.ValidateDisplayName(body.DisplayName)
-            ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
+            ?? (body.Password is null ? null : UsernameRules.ValidateNewPassword(body.Password, body.Username, body.DisplayName));
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         // Every new user is a new way in (a password, or an admin), so creating one needs a fresh sign-in, and the acting
@@ -104,7 +104,7 @@ public static class UserEndpoints
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
 
         var error = (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
-            ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
+            ?? (body.Password is null ? null : UsernameRules.ValidateNewPassword(body.Password, user.Username, body.DisplayName ?? user.DisplayName));
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         // The last enabled admin cannot be demoted or disabled, or nobody could manage the instance.

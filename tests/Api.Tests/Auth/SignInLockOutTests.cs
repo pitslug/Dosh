@@ -138,8 +138,8 @@ public class SignInLockOutTests
         Assert.Equal(HttpStatusCode.Redirect, (await app.RoundTripAsync(ssoOnly, "/api/auth/oidc/start", "sso-only")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await ssoOnly.GetAsync("/api/auth/me")).StatusCode);
         var both = app.Client();
-        var bothId = await CreateUserAsync(admin, "both.ways", "both-password-1");
-        await Login(both, "both.ways", "both-password-1");
+        var bothId = await CreateUserAsync(admin, "both.ways", "both-likes-limes-1");
+        await Login(both, "both.ways", "both-likes-limes-1");
         await LinkDirectlyAsync(app, bothId, StubProvider.Issuer, "both-subject");
 
         var settings = JsonNode.Parse(await (await admin.GetAsync("/api/auth/settings")).Content.ReadAsStringAsync())!;

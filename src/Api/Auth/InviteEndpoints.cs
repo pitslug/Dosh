@@ -198,7 +198,7 @@ public static class InviteEndpoints
 
         var error = UsernameRules.ValidateUsername(body.Username)
             ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
-            ?? UsernameRules.ValidatePassword(body.Password);
+            ?? UsernameRules.ValidateNewPassword(body.Password, body.Username, body.DisplayName ?? invite.DisplayName);
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         if (!settings.Current.PasswordEnabled.Value)

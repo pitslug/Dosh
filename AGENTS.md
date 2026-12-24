@@ -80,6 +80,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - On sqlite, sort `DateTimeOffset` in memory, never in SQL.
 - Request bodies where a field may be cleared to null use `PatchBody<T>` and check `Has("field")`.
 - Every Argon2 hash or verify goes through `PasswordHashingGate.TryRunAsync`; never call `PasswordHasher` directly from an endpoint.
+- The sign-in, invite and probe throttles limit by address, never by person alone (a stranger must not lock someone out), so many addresses can guess at one person: a short secret (a code of a few digits) needs a limit of its own per person, and a password being set goes through `UsernameRules.ValidateNewPassword`, never `ValidatePassword` (the recovery file's alone).
 - A rate-limited attempt is counted by reserving it before the work, not by recording the result afterwards.
 - Anything from an anonymous request that becomes a key in a long-lived in-memory structure is length-bounded before it is stored (a username past `UsernameRules.MaxLength` counts against the address alone), and expired entries are removed without waiting for a size threshold. A per-address limit keys IPv6 on its /64 (`ClientAddress.Of`).
 - Anything that changes a user's credentials or disables them calls `User.EndAllSessions()`.

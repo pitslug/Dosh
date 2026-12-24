@@ -104,6 +104,8 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
         var lines = Encoding.UTF8.GetString(bytes).Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var username = lines.Length > 0 ? lines[0].Trim() : "";
         var password = lines.Length > 1 ? lines[1] : "";
+        // The length alone, not UsernameRules.ValidateNewPassword: this is the way back in when every other is lost (the tray's
+        // Reset password uses it too), so it must not turn away a password for being an obvious one.
         if (username.Length == 0 || UsernameRules.ValidatePassword(password) is not null)
         {
             logger.LogError("The recovery file must hold a username on the first line and a new password of at least {Min} characters on the second, so nothing was changed.", UsernameRules.MinPasswordLength);

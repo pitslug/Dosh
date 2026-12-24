@@ -11,7 +11,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// <summary>Server-side sessions (docs/SPEC.md 4.1d): a session works only while its row exists, its stamp matches and its user is enabled.</summary>
 public class ServerSessionTests
 {
-    private const string MemberPassword = "member-password-1";
+    private const string MemberPassword = "member-likes-limes-1";
 
     private static async Task<(AuthApp App, HttpClient Admin)> AdminAppAsync(TimeProvider? clock = null, params (string, string)[] settings)
     {
@@ -263,8 +263,8 @@ public class ServerSessionTests
 
         var response = change switch
         {
-            "own password" => await admin.PatchAsJsonAsync("/api/auth/me", new { password = "a-new-admin-password", currentPassword = AdminPassword }),
-            "admin's own password" => await admin.PatchAsJsonAsync($"/api/users/{adminId}", new { password = "a-new-admin-password", currentPassword = AdminPassword }),
+            "own password" => await admin.PatchAsJsonAsync("/api/auth/me", new { password = "a-new-admin-likes-limes", currentPassword = AdminPassword }),
+            "admin's own password" => await admin.PatchAsJsonAsync($"/api/users/{adminId}", new { password = "a-new-admin-likes-limes", currentPassword = AdminPassword }),
             "unlink" => await admin.PostAsJsonAsync("/api/auth/oidc/unlink", new { currentPassword = AdminPassword }),
             _ => await app.LinkAsync(admin, AdminPassword, "admin-subject"),
         };
@@ -301,10 +301,10 @@ public class ServerSessionTests
         await using var _ = app;
         var adminId = await UserIdAsync(app, AdminUsername);
         string? concurrent = null;
-        var hook = new SaveHook(SaveHook.ChangesAUser, async () => concurrent = await CookieAsync(app, AdminUsername, "a-new-admin-password"), afterSave: true);
+        var hook = new SaveHook(SaveHook.ChangesAUser, async () => concurrent = await CookieAsync(app, AdminUsername, "a-new-admin-likes-limes"), afterSave: true);
         app.Host.Interceptors.Add(hook);
         // The hook is armed only now: the next save that changes a user is the password change's own.
-        var response = await admin.PatchAsJsonAsync("/api/auth/me", new { password = "a-new-admin-password", currentPassword = AdminPassword });
+        var response = await admin.PatchAsJsonAsync("/api/auth/me", new { password = "a-new-admin-likes-limes", currentPassword = AdminPassword });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(hook.Ran);
@@ -364,7 +364,7 @@ public class ServerSessionTests
         var hook = new SaveHook(
             db => db.ChangeTracker.Entries<User>().Any(e => e.Entity.Id == memberId && e.Property(u => u.LastSignedInAt).IsModified),
             async () => Assert.Equal(HttpStatusCode.OK,
-                (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-password-2", currentPassword = AdminPassword })).StatusCode));
+                (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-likes-limes-2", currentPassword = AdminPassword })).StatusCode));
         app.Host.Interceptors.Add(hook);
 
         var signIn = await Login(app, "member.one", MemberPassword);

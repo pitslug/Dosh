@@ -123,10 +123,10 @@ public class PasswordSignInTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
 
-        var response = await Login(NewClient(host), "member.one", "member-password-1");
+        var response = await Login(NewClient(host), "member.one", "member-likes-limes-1");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Contains(AuthEndpoints.LoginFailedDetail, await response.Content.ReadAsStringAsync());
