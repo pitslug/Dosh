@@ -39,7 +39,7 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
 
 4. **Folders.** Create `$DATADIR/dosh/config` and `$DATADIR/dosh/db`. The config folder must be writable by `PUID:PGID` and by nobody else: `chmod 700 $DATADIR/dosh/config`. It holds the sign-in keys (see "Things to know").
 
-5. **Compose.** Copy `deploy/compose.traefik.yml` to `compose/dosh.yml`, add it to the root file's `include:` list, and add the two secrets to the root `secrets:` block if your set-up needs them declared there as well.
+5. **Compose.** Copy `deploy/compose.traefik.yml` to `compose/dosh.yml`, add it to the root file's `include:` list, and add the two secrets to the root `secrets:` block if your set-up needs them declared there as well. It expects a network named `docker_net` that Traefik is on: if yours has another name, change it in the file, in the `traefik.docker.network` label too, which takes the name `docker network ls` shows. The database is on a private network with the app alone, so a backup tool in another container has to use `docker exec dosh-db pg_dump`, as under "Things to know", or join `dosh_db_net`.
 
 6. **Start.**
 
