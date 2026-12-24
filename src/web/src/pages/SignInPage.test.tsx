@@ -1,21 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AuthConfig } from '../api/types';
 
 const config = vi.hoisted(() => ({ current: null as AuthConfig | null }));
-const calls = vi.hoisted(() => ({ setup: vi.fn() }));
+const calls = vi.hoisted(() => ({ setup: vi.fn(), login: vi.fn() }));
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>();
   return {
     ...real,
     useFixtures: false,
-    api: { getAuthConfig: () => Promise.resolve(config.current), oidcStartUrl: () => '/', login: vi.fn(), setup: calls.setup },
+    api: { getAuthConfig: () => Promise.resolve(config.current), oidcStartUrl: () => '/', login: calls.login, setup: calls.setup },
   };
 });
 
 const { SignInPage } = await import('./SignInPage');
+const { ApiError } = await import('../api');
 
 function show(c: Partial<AuthConfig>, url = '/login') {
   config.current = { appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, oidcIconUrl: null, phoneVersion: false, ...c };
@@ -29,6 +30,8 @@ function show(c: Partial<AuthConfig>, url = '/login') {
 afterEach(() => {
   cleanup();
   calls.setup.mockReset();
+  calls.login.mockReset();
+  vi.unstubAllGlobals();
 });
 
 describe('sign-in page', () => {
@@ -134,5 +137,133 @@ describe('sign-in page', () => {
     fireEvent.change(screen.getByLabelText('Password again'), { target: { value: ' correct horse ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create account and sign in' }));
     await vi.waitFor(() => expect(calls.setup).toHaveBeenCalledWith({ username: 'sam', displayName: 'Sam', password: ' correct horse ' }));
+  });
+});
+
+describe('the second step of signing in (SPEC 4.45)', () => {
+  const NEEDED = 'Enter the code from your authenticator app. If this app has no box for it, update the app.';
+  const WRONG = 'That code is not right. Codes change every 30 seconds and work once.';
+  const refuse = (status: number, words: string, code: string | null = null) => () => Promise.reject(new ApiError(status, words, null, code));
+  const codeBox = () => screen.findByLabelText('Code from your authenticator app') as Promise<HTMLInputElement>;
+  const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+  const signIn = () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+  async function toStepTwo() {
+    calls.login.mockImplementationOnce(refuse(401, NEEDED, 'second_factor_needed'));
+    show({});
+    type(await screen.findByLabelText('Username'), ' sam ');
+    type(screen.getByLabelText('Password'), ' pass word ');
+    signIn();
+    return codeBox();
+  }
+
+  it('takes the place of both boxes once the password is right, with the focus in the code box and no error', async () => {
+    const box = await toStepTwo();
+    expect(document.activeElement).toBe(box);
+    expect(screen.queryByLabelText('Username')).toBeNull();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(calls.login.mock.calls).toEqual([[{ username: 'sam', password: ' pass word ' }]]);
+  });
+
+  it('sends on the sixth digit, a paste with a space included, once', async () => {
+    const box = await toStepTwo();
+    let answer: () => void = () => undefined;
+    calls.login.mockImplementationOnce(() => new Promise<void>((r) => { answer = r; }));
+    type(box, '12345');
+    expect(calls.login).toHaveBeenCalledTimes(1);
+    const form = box.form as HTMLFormElement;
+    act(() => { type(box, '123 456'); fireEvent.submit(form); }); // Enter pressed as well, before the page is drawn again
+    fireEvent.submit(form);
+    type(box, '654321'); // a filler that ignores a box that takes no typing
+    expect(box.value).toBe('123456');
+    await act(async () => { answer(); await Promise.resolve(); });
+    expect(calls.login.mock.calls.slice(1)).toEqual([[{ username: 'sam', password: ' pass word ', code: '123456' }]]);
+  });
+
+  it('a wrong code empties only the code, marks it, and waits for another before sending again', async () => {
+    const box = await toStepTwo();
+    calls.login.mockImplementation(refuse(401, WRONG, 'second_factor_wrong'));
+    type(box, '000000');
+    expect((await screen.findByRole('alert')).textContent).toBe(WRONG);
+    expect(box.value).toBe('');
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toBe(WRONG);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(calls.login).toHaveBeenCalledTimes(2);
+    type(box, '1');
+    expect(box.getAttribute('aria-invalid')).toBeNull();
+    type(box, '111111');
+    await waitFor(() => expect(calls.login).toHaveBeenCalledTimes(3));
+    expect(calls.login).toHaveBeenLastCalledWith({ username: 'sam', password: ' pass word ', code: '111111' });
+  });
+
+  it('puts the focus back in the box when the refusal lands after a press on Sign in', async () => {
+    const box = await toStepTwo();
+    fireEvent.click(screen.getByRole('button', { name: 'Use a backup code' }));
+    const backup = screen.getByLabelText('Backup code') as HTMLInputElement;
+    expect(box.isConnected).toBe(false);
+    let fail: () => void = () => undefined;
+    calls.login.mockImplementationOnce(() => new Promise<void>((_, r) => { fail = () => r(new ApiError(401, WRONG, null, 'second_factor_wrong')); }));
+    type(backup, 'abcd-efgh-jkmn-pqrs');
+    const button = screen.getByRole('button', { name: 'Sign in' });
+    button.focus();
+    fireEvent.click(button);
+    vi.stubGlobal('event', undefined); // jsdom keeps the click as window.event, which makes React commit at once
+    fail();
+    await waitFor(() => expect(document.activeElement).toBe(backup));
+    expect(backup.value).toBe('');
+  });
+
+  it('a backup code goes in one plain box, sent only by the button, and the link swaps back', async () => {
+    const box = await toStepTwo();
+    type(box, '123');
+    fireEvent.click(screen.getByRole('button', { name: 'Use a backup code' }));
+    const backup = screen.getByLabelText('Backup code') as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(backup));
+    expect(backup.value).toBe('');
+    type(backup, '123456');
+    expect(calls.login).toHaveBeenCalledTimes(1);
+    type(backup, 'abcd-efgh-jkmn-pqrs');
+    calls.login.mockResolvedValueOnce(undefined);
+    signIn();
+    await waitFor(() => expect(calls.login).toHaveBeenLastCalledWith({ username: 'sam', password: ' pass word ', code: 'abcd-efgh-jkmn-pqrs' }));
+  });
+
+  it('an empty code is asked for, not sent', async () => {
+    await toStepTwo();
+    signIn();
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter the code.');
+    expect(calls.login).toHaveBeenCalledTimes(1);
+  });
+
+  it('Back forgets what was typed', async () => {
+    await toStepTwo();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(((await screen.findByLabelText('Username')) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Username')));
+  });
+
+  it('any other refusal goes back to the first step in the server’s words, the password emptied', async () => {
+    const box = await toStepTwo();
+    calls.login.mockImplementationOnce(refuse(401, 'That username and password did not match an account.'));
+    type(box, '123456');
+    expect((await screen.findByRole('alert')).textContent).toBe('That username and password did not match an account.');
+    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('sam');
+    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Password')));
+  });
+
+  it('with no answer the step and the code stay, and the button sends the same again', async () => {
+    const box = await toStepTwo();
+    calls.login.mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')));
+    type(box, '123456');
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not reach the server. Try again.');
+    expect(box.value).toBe('123456');
+    expect(box.getAttribute('aria-invalid')).toBeNull();
+    calls.login.mockResolvedValueOnce(undefined);
+    signIn();
+    await waitFor(() => expect(calls.login).toHaveBeenCalledTimes(3));
   });
 });

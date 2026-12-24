@@ -7,19 +7,26 @@ import { SignInCasePreview } from '../dev/preview';
 import { signInErrorText } from '../labels';
 import { safeReturnUrl } from '../api/http';
 import { keys, useAuthConfig } from '../queries';
+import { CodeBox, SwapCode } from '../ui/CodeInput';
 import { useBodyClass } from '../ui/useBodyClass';
 import { SsoButton } from '../ui/SsoButton';
 import { PasswordInput } from '../ui/PasswordInput';
 
 /** A box of the form, read from the form when it is sent. A password box has the eye (`PasswordInput`, SPEC 4.44). */
-function Field({ id, label, password, auto }: { id: string; label: string; password?: boolean; auto: string }) {
+function Field({ id, label, password, auto, start }: { id: string; label: string; password?: boolean; auto: string; start?: string }) {
   return (
     <div className="field sm">
       <label htmlFor={id}>{label}</label>
-      {password ? <PasswordInput id={id} name={id} autoComplete={auto} /> : <input id={id} name={id} type="text" autoComplete={auto} />}
+      {password ? <PasswordInput id={id} name={id} autoComplete={auto} /> : <input id={id} name={id} type="text" autoComplete={auto} defaultValue={start} />}
     </div>
   );
 }
+
+/** A refusal in the server's own words (a 429 carries its "try again"), or that no answer came. */
+const signInProblem = (e: unknown) => (e instanceof ApiError ? e.message : 'Could not reach the server. Try again.');
+
+/** What the first step was sent with, kept in this page's state alone until the sign-in is answered or Back is pressed (SPEC 4.45). */
+interface Held { username: string; password: string }
 
 export function SignInPage() {
   useBodyClass('signin');
@@ -29,6 +36,14 @@ export function SignInPage() {
   const qc = useQueryClient();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [held, setHeld] = useState<Held | null>(null);
+  const [code, setCode] = useState('');
+  const [backup, setBackup] = useState(false);
+  const [codeWrong, setCodeWrong] = useState(false);
+  /** The username put back in its box after a refusal of the second step. */
+  const [again, setAgain] = useState('');
+  const sending = useRef(false); // the sixth digit and Enter can come before the re-render
+  const [asked, setAsked] = useState(0); // raised to put the focus back in the code box after a refusal
   const formRef = useRef<HTMLFormElement>(null);
   const returnUrl = safeReturnUrl(params.get('returnUrl'));
   const refusal = params.get('error');
@@ -41,8 +56,53 @@ export function SignInPage() {
   const setup = !!config?.needsSetup && config.passwordEnabled;
 
   useEffect(() => {
-    formRef.current?.querySelector('input')?.focus();
-  }, [config, setup]);
+    // The code box in the second step; in the first, the first box still empty.
+    const boxes = [...(formRef.current?.querySelectorAll('input') ?? [])];
+    (boxes.find((b) => !b.value) ?? boxes[0])?.focus();
+  }, [config, setup, held, backup, asked]);
+
+  /** To the first step: nothing typed is kept but, after a refusal, the username. */
+  function backToFirst(username = '') { setHeld(null); setCode(''); setBackup(false); setCodeWrong(false); setAgain(username); }
+
+  async function signIn(who: Held, typed?: string) {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    try {
+      await api.login({ ...who, ...(typed !== undefined && { code: typed }) });
+      await entered();
+    } catch (err) {
+      const refused = err instanceof ApiError ? err.code : null;
+      if (refused === 'second_factor_needed') { setHeld(who); setError(''); return; }
+      setError(signInProblem(err));
+      if (typed === undefined) return;
+      if (refused === 'second_factor_wrong') { setCode(''); setCodeWrong(true); setAsked((n) => n + 1); }
+      // No answer is not a refusal: the step stays, to send again.
+      else if (err instanceof ApiError) backToFirst(who.username);
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  async function entered() {
+    await qc.invalidateQueries({ queryKey: keys.authConfig });
+    qc.removeQueries({ queryKey: keys.me });
+    navigate(returnUrl, { replace: true });
+  }
+
+  /** The app's code sends itself with its sixth digit, from here and nowhere else, so once for each code typed. */
+  function typeCode(typed: string) {
+    if (sending.current) return;
+    setCode(typed);
+    setCodeWrong(false);
+    if (held && !backup && typed.length === 6) void signIn(held, typed);
+  }
+  function submitCode(e: FormEvent) {
+    e.preventDefault();
+    if (!held) return;
+    if (!code.trim()) { setError('Enter the code.'); setAsked((n) => n + 1); return; }
+    void signIn(held, code);
+  }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -57,16 +117,13 @@ export function SignInPage() {
     } else if (!v('un') || !pw) {
       return setError('Enter your username and password.');
     }
+    if (!setup) return signIn({ username: v('un'), password: pw });
     setBusy(true);
     try {
-      if (setup) await api.setup({ username: v('un'), displayName: v('dn'), password: pw });
-      else await api.login({ username: v('un'), password: pw });
-      await qc.invalidateQueries({ queryKey: keys.authConfig });
-      qc.removeQueries({ queryKey: keys.me });
-      navigate(returnUrl, { replace: true });
+      await api.setup({ username: v('un'), displayName: v('dn'), password: pw });
+      await entered();
     } catch (err) {
-      // A 429 (throttled, or the server busy hashing) carries the server's own "try again" wording; without one the client says to try again shortly.
-      setError(err instanceof ApiError ? err.message : 'Could not reach the server. Try again.');
+      setError(signInProblem(err));
     } finally {
       setBusy(false);
     }
@@ -78,6 +135,7 @@ export function SignInPage() {
 
   function previewCase() {
     setError('');
+    backToFirst();
     void qc.invalidateQueries({ queryKey: keys.authConfig });
   }
 
@@ -88,6 +146,27 @@ export function SignInPage() {
   const err = shown ? <div className="error" role="alert">{shown}</div> : notice ? <p role="status"><b>{notice}</b></p> : null;
   const showPassword = config.passwordEnabled;
   const showSso = config.oidcEnabled;
+
+  if (held) {
+    return (
+      <div>
+        <form className="card" ref={formRef} onSubmit={submitCode} noValidate>
+          <div className="wordmark"><Wordmark name={config.appName} /></div>
+          {error && <div className="error" id="code-err" role="alert">{error}</div>}
+          <div className="field sm">
+            <label htmlFor="code">{backup ? 'Backup code' : 'Code from your authenticator app'}</label>
+            <CodeBox id="code" backup={backup} value={code} onChange={typeCode} readOnly={busy} invalid={codeWrong} describedBy={error ? 'code-err' : undefined} />
+          </div>
+          <button className="btn blue" type="submit" disabled={busy}>Sign in</button>
+          <div className="codelinks">
+            <SwapCode backup={backup} disabled={busy} onSwap={() => { setBackup(!backup); setCode(''); setCodeWrong(false); setError(''); }} />
+            <button type="button" className="linkbtn" disabled={busy} onClick={() => { backToFirst(); setError(''); }}>Back</button>
+          </div>
+        </form>
+        <SignInCasePreview onChange={previewCase} />
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -109,7 +188,7 @@ export function SignInPage() {
             {err}
             {showPassword && (
               <>
-                <Field id="un" label="Username" auto="username" />
+                <Field id="un" label="Username" auto="username" start={again} />
                 <Field id="pw" label="Password" password auto="current-password" />
                 <button className="btn blue" type="submit" disabled={busy}>Sign in</button>
               </>
