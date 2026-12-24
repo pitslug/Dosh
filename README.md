@@ -143,7 +143,7 @@ Add any of these to the `.env` file, then run `docker compose up -d` again.
 | `TZ` | Your time zone, which decides what "today" is | `Australia/Sydney` |
 | `DOSH_TRUSTED_PROXIES` | Your reverse proxy's own address, if you put one in front | `none` |
 
-This set-up is for your home network only. Before you open Dosh to the internet, put it behind a reverse proxy with HTTPS. [docs/DEPLOY.md](docs/DEPLOY.md) covers that, with an example for Traefik, single sign-on and every other setting.
+This set-up is for your home network only. It uses plain HTTP, so your password and your sign-in cross that network unencrypted. A browser also sends your Dosh sign-in to every other service at the same host name or address, whatever its port, so give Dosh a host name of its own and use HTTPS if that server runs anything else. Before you open Dosh to the internet, put it behind a reverse proxy with HTTPS. [docs/DEPLOY.md](docs/DEPLOY.md) covers that, with an example for Traefik, single sign-on and every other setting.
 
 ## Look after it
 
@@ -365,7 +365,7 @@ You don't have to do this. It is for anyone who wants to be sure of a file befor
 gh release verify-asset v1.5.2 Dosh-1.5.2-Setup.exe --repo pitslug/Dosh
 ```
 
-"Verification succeeded" means the file is exactly the one published in that release here. It doesn't say what is in the file.
+"Verification succeeded" means the file is exactly the one published in that release here. It doesn't say what is in the file. The check works for version 1.4.1 and later.
 
 **The Android app's signature.** `apksigner` comes with the Android SDK's build tools:
 
