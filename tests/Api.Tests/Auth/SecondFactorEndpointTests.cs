@@ -175,12 +175,15 @@ public class SecondFactorEndpointTests
         var (app, admin, phone, _) = await StartWithItOnAsync();
         await using var _app = app;
         await LoginAsync(app, phone.BackupCodes[0]);
+        var levels = new Undo.TransactionLevels();
+        app.Host.Interceptors.Add(levels);
 
         var response = await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next());
         var codes = await CodesAsync(response);
 
         Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
         Assert.Equal(10, codes.Except(phone.BackupCodes).Count());
+        Assert.Contains(System.Data.IsolationLevel.Serializable, levels.Seen); // so of two at once, one set is left
         Assert.Equal(("on", 10), await StateAsync(admin));
         await AssertRefusedAsync(await LoginAsync(app, phone.BackupCodes[1]), HttpStatusCode.Unauthorized, "second_factor_wrong");
         Assert.Equal(HttpStatusCode.NoContent, (await LoginAsync(app, codes[0])).StatusCode);

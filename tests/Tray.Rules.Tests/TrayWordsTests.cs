@@ -42,6 +42,7 @@ public class TrayWordsTests
         { nameof(TrayWords.ResetDonePasswordOff), TrayWords.ResetDonePasswordOff },
         { nameof(TrayWords.CouldNotStart), string.Format(TrayWords.CouldNotStart, DisplayName) },
         { nameof(TrayWords.ResetFailed), TrayWords.ResetFailed },
+        { nameof(TrayWords.ResetTurnsOffTwoStep), TrayWords.ResetTurnsOffTwoStep },
         { nameof(TrayWords.ResetEmpty), TrayWords.ResetEmpty },
         { nameof(TrayWords.ResetLineBreak), TrayWords.ResetLineBreak },
         { nameof(TrayWords.ResetDiffer), TrayWords.ResetDiffer },

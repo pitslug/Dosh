@@ -34,6 +34,9 @@ internal sealed class ResetDialog : Form
         AddRow(grid, TrayWords.ResetUsername, username);
         AddRow(grid, TrayWords.ResetNewPassword, password);
         AddRow(grid, TrayWords.ResetNewPasswordAgain, again);
+        var twoStep = new Label { Text = TrayWords.ResetTurnsOffTwoStep, AutoSize = true, MaximumSize = new Size(360, 0), Margin = new Padding(0, 6, 0, 6) };
+        grid.Controls.Add(twoStep);
+        grid.SetColumnSpan(twoStep, 2);
         grid.Controls.Add(refusal);
         grid.SetColumnSpan(refusal, 2);
 
