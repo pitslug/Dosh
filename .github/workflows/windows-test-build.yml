@@ -27,6 +27,7 @@ jobs:
       # The whole history and every tag, so the version script finds the nearest release tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -50,7 +51,8 @@ jobs:
     needs: [prepare, android]
     # Asked outright: with no Android signing key the job that signs is skipped, and the default condition could skip this too.
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.android.result == 'success' }}
-    # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
+    # The reusable workflow's publishing job asks for contents: write (its build job only reads); a caller can only pass on
+    # what it holds.
     permissions:
       contents: write
     uses: ./.github/workflows/windows-release.yml
@@ -60,6 +62,7 @@ jobs:
       prerelease: true
       notes: docs/release-notes/test-build.md
       apk: ${{ needs.android.outputs.artifact }}
+      apk_sha256: ${{ needs.android.outputs.sha256 }}
 
   # Only the newest test build stays on the Releases page (owner, 18 December 2026), deleted once this one is published,
   # so a failed build leaves the last good one in place. Velopack's GitHub source reads only the 10 newest releases
@@ -73,6 +76,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # The same script as a release's (.github/scripts/delete-test-builds.sh); here a failure fails the job.
       - name: Delete every test build but this one
         env:

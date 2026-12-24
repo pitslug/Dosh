@@ -149,7 +149,7 @@ For a household with no server: the same app, run on your own PC by a small prog
 
 ## Signing the Windows app (for the owner)
 
-Unsigned, the setup program makes SmartScreen warn. The plan is the SignPath Foundation, which signs open-source projects free. Apply at signpath.org (open-source programme) with the repository's address, its licence (AGPL-3.0) and the release workflow (`.github/workflows/windows-release.yml`). Once approved, a SignPath step goes in that workflow to sign the tray, the server's executable and the setup program; nothing else changes. Even signed, SmartScreen warns until the certificate has built a reputation.
+Unsigned, the setup program makes SmartScreen warn. The plan is the SignPath Foundation, which signs open-source projects free. Apply at signpath.org (open-source programme) with the repository's address, its licence (AGPL-3.0) and the release workflow (`.github/workflows/windows-release.yml`). Once approved, a SignPath job goes in that workflow, between the one that builds and the one that publishes, to sign the tray, the server's executable and the setup program; nothing else changes. Even signed, SmartScreen warns until the certificate has built a reputation.
 
 ## Signing the Android app (for the owner)
 
