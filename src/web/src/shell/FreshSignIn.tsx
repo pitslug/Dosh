@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { api, ApiError, errorText } from '../api';
+import { api, asksForProof, errorText, isCodeRefused } from '../api';
 import type { FreshSignIn as Proof, SignInProof } from '../api/types';
 import { settingsPath, type SettingsSection } from '../settings/logic';
 import { CodeField } from '../ui/CodeInput';
@@ -11,9 +11,9 @@ export function settingsReturnUrl(section: SettingsSection, extra: Record<string
   return settingsPath(section, extra);
 }
 
-/** `codeWrong`: the code just sent was refused, until another is typed. `refusals` counts the answers that asked for proof. */
-interface State { need: Proof | null; message: string; codeWrong: boolean; refusals: number }
-const NOTHING = { need: null, message: '', codeWrong: false };
+/** `codeRefused`: the code just sent was refused, until another is typed. `refusals` counts the answers that asked for proof. */
+interface State { need: Proof | null; message: string; codeRefused: boolean; refusals: number }
+const NOTHING = { need: null, message: '', codeRefused: false };
 
 /**
  * Changes to who the app trusts need a fresh sign-in (SPEC 4.1a). `run` sends a
@@ -32,7 +32,7 @@ export function useFreshSignIn() {
 
   const clear = () => setState((s) => ({ ...s, ...NOTHING }));
   /** Typing another code takes the mark off the box: that one has not been refused. */
-  const setCode = (typed: string) => { setCodeText(typed); setState((s) => (s.codeWrong ? { ...s, codeWrong: false } : s)); };
+  const setCode = (typed: string) => { setCodeText(typed); setState((s) => (s.codeRefused ? { ...s, codeRefused: false } : s)); };
 
   /** Sends `send`; resolves to its result, or undefined when it was refused (the message is then shown). */
   async function run<T>(send: (proof?: SignInProof) => Promise<T>, withProof = false, onRefused?: (e: unknown) => void): Promise<T | undefined> {
@@ -45,9 +45,11 @@ export function useFreshSignIn() {
       clear();
       return result;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 403 && e.freshSignIn) {
-        const { freshSignIn: need, message } = e, codeWrong = e.code === 'second_factor_wrong';
-        setState((s) => ({ need, message, codeWrong, refusals: s.refusals + 1 }));
+      if (asksForProof(e)) {
+        const { freshSignIn, message } = e, codeRefused = isCodeRefused(e);
+        // Too many wrong codes names nothing to ask for: what was asked stays asked, for a backup code. With nothing asked yet
+        // the code came from the change's own form, and the one such form, your own password's, needs both.
+        setState((s) => ({ need: freshSignIn ?? s.need ?? 'password_and_code', message, codeRefused, refusals: s.refusals + 1 }));
       } else setState((s) => ({ ...s, ...NOTHING, message: errorText(e) }));
       onRefused?.(e);
       return undefined;
@@ -73,11 +75,11 @@ export function FreshProof({ fresh, idPrefix, section, step, returnTo, onRetry, 
   onCancel?: () => void;
 } & ({ section: SettingsSection; step?: string; returnTo?: undefined } | { returnTo: string; section?: undefined; step?: undefined })) {
   const cancel = () => { fresh.reset(); onCancel?.(); };
-  const { need, refusals, codeWrong } = fresh;
+  const { need, refusals, codeRefused } = fresh;
   const askPassword = need === 'password' || need === 'password_and_code', askCode = need === 'code' || need === 'password_and_code';
-  // Every time the server asks, the focus goes to the box to fill: the code alone when only the code was wrong. (Confirm is
-  // disabled while the request is on its way, so it cannot keep the focus.)
-  const firstBox = askCode && (codeWrong || !askPassword) ? `${idPrefix}-code` : `${idPrefix}-current`;
+  // Every time the server asks, the focus goes to the first box: each is emptied as its request goes. (Confirm is disabled
+  // while the request is on its way, so it cannot keep the focus.)
+  const firstBox = askPassword ? `${idPrefix}-current` : `${idPrefix}-code`;
   useEffect(() => {
     if (refusals > 0 && (askPassword || askCode)) document.getElementById(firstBox)?.focus();
     // Only a new refusal moves the focus, never the box's own state.
@@ -97,8 +99,8 @@ export function FreshProof({ fresh, idPrefix, section, step, returnTo, onRetry, 
           </div>
         )}
         {askCode && (
-          <CodeField id={`${idPrefix}-code`} value={fresh.code} onChange={fresh.setCode} invalid={codeWrong}
-            describedBy={codeWrong ? `${idPrefix}-proof-msg` : undefined} />
+          <CodeField id={`${idPrefix}-code`} value={fresh.code} onChange={fresh.setCode} invalid={codeRefused}
+            describedBy={codeRefused ? `${idPrefix}-proof-msg` : undefined} />
         )}
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="submit" className="btn blue sm" disabled={!ready || fresh.busy}>Confirm</button>

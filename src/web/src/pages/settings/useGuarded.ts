@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { ApiError } from '../../api';
+import { asksForProof } from '../../api';
 import type { SignInProof } from '../../api/types';
 import { useToast } from '../../ui/Toast';
 import { useFreshSignIn } from '../../shell/FreshSignIn';
@@ -20,8 +20,7 @@ export function useGuarded() {
   async function send<T>(s: Send<T>, done: (v: T) => void, withProof: boolean, refused?: (e: unknown) => void): Promise<boolean> {
     const sentAt = generation.current;
     const r = await fresh.run(async (proof) => ({ v: await s(proof) }), withProof, (e) => {
-      const askedForProof = e instanceof ApiError && e.status === 403 && !!e.freshSignIn;
-      if (!askedForProof) pending.current = null;
+      if (!asksForProof(e)) pending.current = null;
       else if (sentAt !== generation.current) fresh.reset();
       refused?.(e);
     });

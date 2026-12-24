@@ -335,6 +335,14 @@ export const BUDGET_VIEW_ONLY = 'budget_view_only';
 export const UNDO_DROP_CODES: readonly string[] = ['undo_step_gone', 'undo_stale', 'undo_refused'];
 export const isUndoStepDead = (e: unknown): boolean => e instanceof ApiError && e.code !== null && UNDO_DROP_CODES.includes(e.code);
 
+const TOO_MANY_CODES = 'second_factor_tries';
+const CODE_REFUSALS: readonly (string | null)[] = ['second_factor_wrong', TOO_MANY_CODES, 'second_factor_unreadable'];
+
+/** Whether an error refuses the code just sent (SPEC 4.45), so another may be typed, a backup code included. */
+export const isCodeRefused = (e: unknown) => e instanceof ApiError && CODE_REFUSALS.includes(e.code);
+/** Whether an error asks for a fresh sign-in, or refuses the code of one: the request stays held and the question open. */
+export const asksForProof = (e: unknown): e is ApiError => e instanceof ApiError && ((e.status === 403 && e.freshSignIn !== null) || e.code === TOO_MANY_CODES);
+
 /** Whether an error says the budget itself is gone or out of sight, as opposed to an ordinary missing row. */
 export function isBudgetNotFound(e: unknown): boolean {
   return e instanceof ApiError && e.status === 404 && e.code === BUDGET_NOT_FOUND;

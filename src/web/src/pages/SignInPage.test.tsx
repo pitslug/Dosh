@@ -245,6 +245,22 @@ describe('the second step of signing in (SPEC 4.45)', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Username')));
   });
 
+  it.each([
+    ['too many wrong codes', 429, 'second_factor_tries'], ['lost keys', 401, 'second_factor_unreadable'],
+  ])('%s: stays on this step with the words, the code emptied and a backup code in reach', async (_, status, code) => {
+    const box = await toStepTwo();
+    calls.login.mockImplementationOnce(refuse(status, 'Use a backup code, please.', code));
+    type(box, '123456');
+    expect((await screen.findByRole('alert')).textContent).toBe('Use a backup code, please.');
+    expect(box.value).toBe('');
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Use a backup code' }));
+    type(screen.getByLabelText('Backup code'), 'abcd-efgh-jkmn-pqrs');
+    calls.login.mockResolvedValueOnce(undefined);
+    signIn();
+    await waitFor(() => expect(calls.login).toHaveBeenLastCalledWith({ username: 'sam', password: ' pass word ', code: 'abcd-efgh-jkmn-pqrs' }));
+  });
+
   it('any other refusal goes back to the first step in the server’s words, the password emptied', async () => {
     const box = await toStepTwo();
     calls.login.mockImplementationOnce(refuse(401, 'That username and password did not match an account.'));

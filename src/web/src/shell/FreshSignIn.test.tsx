@@ -85,6 +85,38 @@ describe('confirming it is you', () => {
     expect(box.getAttribute('aria-invalid')).toBeNull();
   });
 
+  it.each([
+    ['too many wrong codes', new ApiError(429, 'Too many. Use a backup code.', null, 'second_factor_tries')],
+    ['lost keys', new ApiError(403, 'Lost keys. Use a backup code.', 'code', 'second_factor_unreadable')],
+  ])('%s: the question stays open with the words in it, and a backup code finishes what was held', async (_, refusal) => {
+    const send = vi.fn((proof?: SignInProof) => (proof?.code?.startsWith('abcd') ? Promise.resolve('ok') : Promise.reject(proof ? refusal : new ApiError(403, 'Enter the code.', 'code'))));
+    render(<Harness send={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(await codeBox(), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(new RegExp(refusal.message))).toBeTruthy();
+    const box = await codeBox();
+    expect(box.value).toBe('');
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Use a backup code' }));
+    fireEvent.change(screen.getByLabelText('Backup code'), { target: { value: 'abcd-efgh-jkmn-pqrs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.queryByLabelText('Backup code')).toBeNull());
+    expect(send).toHaveBeenLastCalledWith({ code: 'abcd-efgh-jkmn-pqrs' });
+  });
+
+  it('after a wrong code beside a password, both are asked for again, from the first box', async () => {
+    const send = vi.fn((proof?: SignInProof) => Promise.reject(new ApiError(403, proof ? WRONG : 'Both.', 'password_and_code', proof ? 'second_factor_wrong' : null)));
+    render(<Harness send={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(await screen.findByLabelText('Your current password'), { target: { value: 'right' } });
+    fireEvent.change(await codeBox(), { target: { value: '000000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await screen.findByText(new RegExp(WRONG.slice(0, 20)));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Your current password')));
+    expect((await codeBox()).getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('asks for both together, and a backup code stands in for the code', async () => {
     const send = vi.fn((proof?: SignInProof) => (proof ? Promise.resolve('ok') : Promise.reject(new ApiError(403, 'Enter both.', 'password_and_code'))));
     render(<Harness send={send} />);

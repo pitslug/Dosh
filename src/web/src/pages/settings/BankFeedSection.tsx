@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, errorText } from '../../api';
+import { api, asksForProof, errorText } from '../../api';
 import type { BankFeed } from '../../api/types';
 import { BankFeedPreview } from '../../dev/preview';
 import { keys } from '../../queries';
@@ -155,7 +155,7 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
       focus('bf-jurl');
     },
     // Any refusal but the request for a fresh sign-in (which is held for Confirm) reads again.
-    (e) => { if (!(e instanceof ApiError && e.status === 403 && e.freshSignIn)) onRefused(); });
+    (e) => { if (!asksForProof(e)) onRefused(); });
   const keep = () => { g.drop(); setReplacing(false); focus('bf-keys'); };
   const proof = <FreshProof fresh={g.fresh} idPrefix="bf-keys" section="bankfeed" onRetry={() => void g.retry()} onCancel={g.drop} />;
   const notKept = <p className="err" role="alert">{feed.keysNotKeptText}</p>;

@@ -2,7 +2,7 @@ import { Wordmark } from '../ui/Wordmark';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../api';
+import { api, ApiError, isCodeRefused } from '../api';
 import { SignInCasePreview } from '../dev/preview';
 import { signInErrorText } from '../labels';
 import { safeReturnUrl } from '../api/http';
@@ -39,7 +39,7 @@ export function SignInPage() {
   const [held, setHeld] = useState<Held | null>(null);
   const [code, setCode] = useState('');
   const [backup, setBackup] = useState(false);
-  const [codeWrong, setCodeWrong] = useState(false);
+  const [codeRefused, setCodeRefused] = useState(false);
   /** The username put back in its box after a refusal of the second step. */
   const [again, setAgain] = useState('');
   const sending = useRef(false); // the sixth digit and Enter can come before the re-render
@@ -62,7 +62,7 @@ export function SignInPage() {
   }, [config, setup, held, backup, asked]);
 
   /** To the first step: nothing typed is kept but, after a refusal, the username. */
-  function backToFirst(username = '') { setHeld(null); setCode(''); setBackup(false); setCodeWrong(false); setAgain(username); }
+  function backToFirst(username = '') { setHeld(null); setCode(''); setBackup(false); setCodeRefused(false); setAgain(username); }
 
   async function signIn(who: Held, typed?: string) {
     if (sending.current) return;
@@ -76,7 +76,8 @@ export function SignInPage() {
       if (refused === 'second_factor_needed') { setHeld(who); setError(''); return; }
       setError(signInProblem(err));
       if (typed === undefined) return;
-      if (refused === 'second_factor_wrong') { setCode(''); setCodeWrong(true); setAsked((n) => n + 1); }
+      // Wrong, too many, or a server that has lost its keys: the step stays, because a backup code still signs in.
+      if (isCodeRefused(err)) { setCode(''); setCodeRefused(true); setAsked((n) => n + 1); }
       // No answer is not a refusal: the step stays, to send again.
       else if (err instanceof ApiError) backToFirst(who.username);
     } finally {
@@ -94,7 +95,7 @@ export function SignInPage() {
   function typeCode(typed: string) {
     if (sending.current) return;
     setCode(typed);
-    setCodeWrong(false);
+    setCodeRefused(false);
     if (held && !backup && typed.length === 6) void signIn(held, typed);
   }
   function submitCode(e: FormEvent) {
@@ -155,11 +156,11 @@ export function SignInPage() {
           {error && <div className="error" id="code-err" role="alert">{error}</div>}
           <div className="field sm">
             <label htmlFor="code">{backup ? 'Backup code' : 'Code from your authenticator app'}</label>
-            <CodeBox id="code" backup={backup} value={code} onChange={typeCode} readOnly={busy} invalid={codeWrong} describedBy={error ? 'code-err' : undefined} />
+            <CodeBox id="code" backup={backup} value={code} onChange={typeCode} readOnly={busy} invalid={codeRefused} describedBy={error ? 'code-err' : undefined} />
           </div>
           <button className="btn blue" type="submit" disabled={busy}>Sign in</button>
           <div className="codelinks">
-            <SwapCode backup={backup} disabled={busy} onSwap={() => { setBackup(!backup); setCode(''); setCodeWrong(false); setError(''); }} />
+            <SwapCode backup={backup} disabled={busy} onSwap={() => { setBackup(!backup); setCode(''); setCodeRefused(false); setError(''); }} />
             <button type="button" className="linkbtn" disabled={busy} onClick={() => { backToFirst(); setError(''); }}>Back</button>
           </div>
         </form>

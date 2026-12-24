@@ -33,6 +33,14 @@ describe('a request held for a fresh sign-in', () => {
     expect([result.current.fresh.password, result.current.fresh.code]).toEqual(['', '']);
   });
 
+  it('stays held after too many wrong codes, even when nothing had been asked yet: a form that sent its own code is asked for both', async () => {
+    const send = vi.fn((proof?: SignInProof) => (proof ? Promise.resolve('saved') : Promise.reject(new ApiError(429, 'Too many.', null, 'second_factor_tries'))));
+    const { result } = renderHook(() => useGuarded());
+    await act(async () => { await result.current.act(send, vi.fn()); });
+    expect(result.current.holding()).toBe(true);
+    expect([result.current.fresh.need, result.current.fresh.message]).toEqual(['password_and_code', 'Too many.']);
+  });
+
   it('is dropped, and the proof box closed, when its form is edited or cancelled: Confirm then sends nothing', async () => {
     const send = vi.fn(() => Promise.reject(askPassword()));
     const { result } = renderHook(() => useGuarded());

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, errorText } from '../../api';
+import { api, ApiError, asksForProof, errorText } from '../../api';
 import type { AssistantKeyMade, AssistantView } from '../../api/types';
 import { ignoreHeldEnter } from '../../bankFeed/logic';
 import { budgetSettingsPath } from '../../budgets/paths';
@@ -43,7 +43,6 @@ export function AssistantSection({ budgetId }: { budgetId: string }) {
 }
 
 type Guard = ReturnType<typeof useGuarded>;
-const askedForProof = (e: unknown) => e instanceof ApiError && e.status === 403 && e.freshSignIn !== null;
 
 /** Finds the control with this id once it can take the focus: null while it is disabled, the section's heading once it is gone. */
 const control = (id: string) => () => {
@@ -156,7 +155,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
         // Found only once the answer is on screen: until then the box is not drawn.
         focus(() => document.getElementById('ai-key'));
       },
-      (e) => { if (!askedForProof(e)) void refused(e, back, replaces); else if (g.holding()) focus(proofControl(prefix)); });
+      (e) => { if (!asksForProof(e)) void refused(e, back, replaces); else if (g.holding()) focus(proofControl(prefix)); });
   }
 
   async function saved(answer: AssistantView, words: string) {
@@ -178,7 +177,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
       void payeesOn.act(
         (proof) => api.forBudget(budgetId).setAssistantPayees({ keyId, includePayees: true, proof }),
         (answer) => void saved(answer, 'It can read payees and notes'),
-        (e) => { if (!askedForProof(e)) { setWant(null); void refused(e, 'ai-payees'); } else if (payeesOn.holding()) focus(proofControl('ai-payees')); });
+        (e) => { if (!asksForProof(e)) { setWant(null); void refused(e, 'ai-payees'); } else if (payeesOn.holding()) focus(proofControl('ai-payees')); });
       return;
     }
     setSending(true);
@@ -212,7 +211,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
         (proof) => api.forBudget(budgetId).setAssistantChanges({ keyId, mayChange: true, proof }),
         (answer) => void savedChange(answer, RECONNECT),
         // Refused because payees are off: the focus goes to the payees tick, the one that would make this available.
-        (e) => { if (!askedForProof(e)) { setWantChange(null); void refused(e, e instanceof ApiError && e.code === 'assistant_needs_payees' ? 'ai-payees' : 'ai-change'); } else if (changesOn.holding()) focus(proofControl('ai-change')); });
+        (e) => { if (!asksForProof(e)) { setWantChange(null); void refused(e, e instanceof ApiError && e.code === 'assistant_needs_payees' ? 'ai-payees' : 'ai-change'); } else if (changesOn.holding()) focus(proofControl('ai-change')); });
       return;
     }
     setSending(true);

@@ -17,5 +17,5 @@ const options = { onUnauthorised: toSignIn, onBudgetNotFound: reportBudgetGone, 
 // The fixtures run as an app show what the AI assistant changed (SPEC 4.42); tests start with no marks.
 export const api: Api = useFixtures ? createFixtureApi({ ...options, assistantMarks: HOUSEHOLD_ASSISTANT_MARKS }) : createHttpApi(options);
 
-export { ApiError, errorText, isBudgetNotFound, isUndoStepDead } from './api';
+export { ApiError, asksForProof, errorText, isBudgetNotFound, isCodeRefused, isUndoStepDead } from './api';
 export type { Api, BudgetApi } from './api';
