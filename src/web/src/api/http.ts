@@ -11,10 +11,22 @@ export function signInUrl(current: { pathname: string; search: string }): string
   return here === '/' ? SIGN_IN_PATH : `${SIGN_IN_PATH}?returnUrl=${encodeURIComponent(here)}`;
 }
 
-/** Where to go after signing in. The same rule the server applies (SPEC 4.1): one leading slash, never // or /\. */
+/**
+ * Where to go after signing in. The same rule the server applies (SPEC 4.1, ReturnUrl.cs): one leading slash, never // or /\,
+ * and no control character, because a browser drops tabs and line breaks from an address, which would make /<tab>/ into //.
+ */
 export function safeReturnUrl(value: string | null): string {
-  if (!value || value[0] !== '/' || value[1] === '/' || value[1] === '\\') return '/budget';
+  if (!value || value[0] !== '/' || value[1] === '/' || value[1] === '\\' || hasControl(value)) return '/budget';
   return value;
+}
+
+/** Any character C#'s char.IsControl names. Judged by number: the phone app's engine cannot read a \p{Cc} pattern. */
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
 }
 
 export interface HttpOptions {

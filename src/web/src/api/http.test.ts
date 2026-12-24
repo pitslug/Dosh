@@ -287,6 +287,21 @@ describe('problemMessage', () => {
 });
 
 describe('safeReturnUrl', () => {
+  // A browser drops a tab or a line break from an address, which would make /<tab>/evil.example another site's (ReturnUrl.cs).
+  it('refuses every control character, wherever it is, as the server does', () => {
+    const controls = [...Array(0x20).keys(), ...Array.from({ length: 0x21 }, (_, i) => 0x7f + i)];
+    for (const code of controls) {
+      expect(safeReturnUrl(`/${String.fromCharCode(code)}/evil.example`), `at the start, ${code}`).toBe('/budget');
+      expect(safeReturnUrl(`/b/1/accounts${String.fromCharCode(code)}`), `at the end, ${code}`).toBe('/budget');
+    }
+    expect(safeReturnUrl(new URLSearchParams('returnUrl=/%09/evil.example').get('returnUrl'))).toBe('/budget');
+  });
+  it('keeps the characters beside them', () => {
+    for (const code of [0x20, 0x7e, 0xa0, 0xe9]) {
+      const path = `/b/1/${String.fromCharCode(code)}`;
+      expect(safeReturnUrl(path)).toBe(path);
+    }
+  });
   it('keeps a path on this site', () => expect(safeReturnUrl('/accounts/everyday')).toBe('/accounts/everyday'));
   it('refuses other sites and odd forms', () => {
     for (const bad of [null, '', 'https://elsewhere.example', '//elsewhere.example', '/\\elsewhere.example', 'budget']) {
