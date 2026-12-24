@@ -445,4 +445,12 @@ public static partial class AppEvents
     /// <summary>Recovery's outcome could not be written to <c>AUTH_RESET_OUTCOME_FILE</c>: the exception's type name only.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The recovery outcome could not be written {FailureType}")]
     public static partial void RecoveryOutcomeNotWritten(ILogger logger, string failureType);
+
+    /// <summary>
+    /// The Windows app closed connections that did not come from this Windows account (docs/SPEC.md 4.34): how many since the
+    /// last such line, one line in ten minutes at most (<c>RefusalNotes</c>). Never which program.
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Connection refused: the program was not this Windows account's, or was run as administrator {Refused}")]
+    public static partial void ConnectionRefused(ILogger logger, long refused);
 }

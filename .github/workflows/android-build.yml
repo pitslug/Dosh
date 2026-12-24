@@ -23,6 +23,9 @@ on:
       artifact:
         description: The signed APK's artifact, or nothing when the owner has not made the signing key yet.
         value: ${{ jobs.sign.outputs.artifact }}
+      sha256:
+        description: That APK's SHA-256, given by the job that signed it, so a job publishing it can tell it is the same file.
+        value: ${{ jobs.sign.outputs.sha256 }}
 
 permissions:
   contents: read
@@ -38,6 +41,7 @@ jobs:
       # The whole history and every tag, for the comparison with the last release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
       # The owner's key is named in this file once it is made (docs/DEPLOY.md "Signing the Android app"). Until then a release or a
       # test build does nothing more here, so it carries the Windows app and the image exactly as before there was an Android app.
@@ -55,14 +59,15 @@ jobs:
         if: ${{ steps.key.outputs.go == 'true' }}
         with:
           node-version: 24
-          cache: npm
+          # Nothing kept from another run goes into an app that is about to be signed.
+          cache: ${{ !inputs.publish && 'npm' || '' }}
           cache-dependency-path: src/phone/package-lock.json
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         if: ${{ steps.key.outputs.go == 'true' }}
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+          cache: ${{ !inputs.publish && 'gradle' || '' }}
           cache-dependency-path: src/phone/package-lock.json
       # A pull request's version, from the whole history checked out above.
       - id: version
@@ -107,10 +112,13 @@ jobs:
     timeout-minutes: 10
     outputs:
       artifact: ${{ steps.name.outputs.artifact }}
+      sha256: ${{ steps.name.outputs.sha256 }}
     env:
       VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: android-unsigned
@@ -129,4 +137,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - id: name
-        run: echo "artifact=android-apk" >> "$GITHUB_OUTPUT"
+        run: |
+          sum=$(sha256sum "out/Dosh-$VERSION.apk")
+          echo "artifact=android-apk" >> "$GITHUB_OUTPUT"
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
