@@ -196,7 +196,7 @@ public class SameAccountConnectionTests
         });
     }
 
-    /// <summary>With a thread each, 400 of them would leave the next one waiting for minutes: the pool adds one or two a second.</summary>
+    /// <summary>With a thread each, the pool would have grown by about 400 before the next one was answered.</summary>
     [Fact]
     public async Task Many_refused_connections_held_at_once_keep_no_threads()
     {
@@ -204,10 +204,12 @@ public class SameAccountConnectionTests
         var silent = new List<Socket>();
         try
         {
+            var threads = ThreadPool.ThreadCount;
             for (var i = 0; i < 400; i++) silent.Add(await app.ConnectAsync());
 
             Assert.Equal(Refused, await app.AskAsync());
             Assert.All(silent, s => Assert.False(s.Poll(0, SelectMode.SelectRead))); // still held
+            Assert.InRange(ThreadPool.ThreadCount - threads, int.MinValue, 200);
         }
         finally
         {
