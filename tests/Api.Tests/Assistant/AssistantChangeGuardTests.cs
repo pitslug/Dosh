@@ -57,7 +57,7 @@ public class AssistantChangeGuardTests
         await act(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
-    /// <summary>What a tool does: the row categorised and approved, its payee confirmed, a mark, and the holds.</summary>
+    /// <summary>What a tool does: the row categorised and approved, a mark, and the holds.</summary>
     private static async Task<Transaction> ApproveAsync(AppDbContext db, World w, AssistantKey? key = null)
     {
         var row = await db.Set<Transaction>().SingleAsync(t => t.Id == w.Row);
@@ -66,7 +66,6 @@ public class AssistantChangeGuardTests
         row.CategoryId = w.Food;
         row.State = TransactionState.Cleared;
         row.NeedsApproval = false;
-        ProvisionalPayees.Confirm(await db.Set<Payee>().SingleAsync(p => p.Id == row.PayeeId));
         db.Add(AssistantMark.For(row, gaveCategory: true, approved: true, new DateOnly(2026, 11, 20)));
         CategoryRules.HoldAsLeaf(db, category);
         Account.HoldKind(db, account);
@@ -87,7 +86,7 @@ public class AssistantChangeGuardTests
     }
 
     [Fact]
-    public async Task A_waiting_rows_category_and_approval_its_payees_confirmation_its_mark_and_the_holds_are_saved()
+    public async Task A_waiting_rows_category_and_approval_its_mark_and_the_holds_are_saved()
     {
         using var host = new TestHost();
         var w = await ArrangeAsync(host);
@@ -100,7 +99,7 @@ public class AssistantChangeGuardTests
         {
             var row = await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.Id == w.Row);
             Assert.Equal((w.Food, TransactionState.Cleared, false), (row.CategoryId, row.State, row.NeedsApproval));
-            Assert.False((await db.Set<Payee>().AsNoTracking().SingleAsync(p => p.Id == row.PayeeId)).IsProvisional);
+            Assert.True((await db.Set<Payee>().AsNoTracking().SingleAsync(p => p.Id == row.PayeeId)).IsProvisional);
             Assert.True(await db.Set<AssistantMark>().AnyAsync(m => m.TransactionId == w.Row));
         });
     }
@@ -178,6 +177,11 @@ public class AssistantChangeGuardTests
             {
                 var row = await ApproveAsync(db, w);
                 (await db.Set<Payee>().SingleAsync(p => p.Id == row.PayeeId)).PaymentAccountId = w.Other;
+            }),
+            ("a payee confirmed", async db =>
+            {
+                var row = await ApproveAsync(db, w);
+                ProvisionalPayees.Confirm(await db.Set<Payee>().SingleAsync(p => p.Id == row.PayeeId));
             }),
             ("a payee made provisional", async db =>
             {
