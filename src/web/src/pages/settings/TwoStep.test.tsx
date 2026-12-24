@@ -70,7 +70,10 @@ describe('turning two-step sign-in on', () => {
     const box = await screen.findByLabelText('Code from the app');
     await waitFor(() => expect(document.activeElement).toBe(box));
     const { secret } = (await start.mock.results[1]?.value) as { secret: string };
-    expect((screen.getByLabelText('Setup key') as HTMLInputElement).value).toBe(secret.replace(/(.{4})(?=.)/g, '$1 '));
+    // Whole, in groups of four, as text that wraps; selected and copied by hand it is the key alone, no spaces in it.
+    const key = screen.getByRole('group', { name: 'Setup key' });
+    expect([...key.querySelectorAll('span')].map((g) => g.textContent)).toEqual(secret.match(/.{4}/g));
+    expect(key.textContent).toBe(secret);
     const picture = await screen.findByRole('img', { name: 'Picture to scan with your authenticator app' });
     expect(picture.tagName.toLowerCase()).toBe('svg');
     expect(picture.querySelector('path')?.getAttribute('d')).toMatch(/^M\d/);
@@ -93,7 +96,7 @@ describe('turning two-step sign-in on', () => {
 
   it('keeps the secret and the codes out of the query cache and the browser’s storage', async () => {
     const box = await toScan();
-    const secret = (screen.getByLabelText('Setup key') as HTMLInputElement).value.replace(/ /g, '');
+    const secret = screen.getByRole('group', { name: 'Setup key' }).textContent ?? '';
     const kept = () => JSON.stringify([qc.getQueryCache().getAll().map((q) => q.state.data), qc.getMutationCache().getAll().map((m) => m.state), { ...localStorage }, { ...sessionStorage }]);
     expect(kept()).not.toContain(secret);
     type(box, '123456');
@@ -113,6 +116,14 @@ describe('turning two-step sign-in on', () => {
     await waitFor(() => expect(document.activeElement).toBe(box));
   });
 
+  it('with no clipboard (plain HTTP), Copy selects the whole key and says to press Ctrl+C', async () => {
+    await toScan();
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    press('Copy setup key');
+    expect(await screen.findByText('Could not copy here. It is selected: press Ctrl+C.')).toBeTruthy();
+    expect(window.getSelection()?.toString()).toBe(screen.getByRole('group', { name: 'Setup key' }).textContent);
+  });
+
   it('closed before the code is confirmed, by Cancel or Escape, leaves it off and gives the focus back', async () => {
     const box = await toScan();
     fireEvent.keyDown(box, { key: 'Escape' });
@@ -128,7 +139,7 @@ describe('turning two-step sign-in on', () => {
     type(box, '123456');
     fireEvent.click(within(dialog() as HTMLElement).getByRole('button', { name: 'Turn on' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Too long. Start again.');
-    expect(screen.queryByLabelText('Setup key')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Setup key' })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Your current password')));
   });
 
@@ -167,7 +178,7 @@ describe('turning two-step sign-in on', () => {
     type(box, '123456');
     fireEvent.click(within(dialog() as HTMLElement).getByRole('button', { name: 'Turn on' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Could not reach the server. Type a new code and try again.');
-    expect(screen.getByLabelText('Setup key')).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Setup key' })).toBeTruthy();
   });
 
   it('no answer to the code, and this browser is signed out: says so and goes to sign in', async () => {

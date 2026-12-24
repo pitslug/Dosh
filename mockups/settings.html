@@ -152,7 +152,7 @@ function twoStepDialog() {
   const body = f.step === 'who' ? `<form class="sf-steps" data-form="sf-who"><div class="field sm"><label for="sf-pw">Your current password</label>${pwInput('id="sf-pw" autocomplete="current-password"')}</div>
       <div class="btnrow"><button class="btn blue" type="submit">Continue</button>${btn('sf-close', 'Cancel', 'ghost')}</div></form>`
     : f.step === 'scan' ? `<form class="sf-steps" data-form="sf-scan"><p class="note">Scan this with an authenticator app, such as Google Authenticator or 1Password.</p>
-      <div class="sf-scan"><div class="sf-qr" style="flex:0 0 auto">${fakePicture()}</div><div>${copyField('sf-key', SETUP_KEY, 'sf-copykey', 'Setup key')}
+      <div class="sf-scan"><div class="sf-qr" style="flex:0 0 auto">${fakePicture()}</div><div><div class="field sm"><span class="lbl" id="sf-key-l">Setup key</span><div class="sf-key"><div id="sf-key" role="group" aria-labelledby="sf-key-l">${SETUP_KEY.split(' ').map(g => `<span>${g}</span>`).join('<wbr>')}</div>${btn('sf-copykey', 'Copy', 'ghost sm', '', 'aria-label="Copy setup key"')}</div></div>
       <div class="field sm"><label for="sf-code">Code from the app</label>${codeInput(`id="sf-code"${f.error ? ' aria-invalid="true"' : ''}`)}${f.error ? `<small class="err" role="alert">${f.error}</small>` : ''}</div></div></div>
       <div class="btnrow"><button class="btn blue" type="submit">Turn on</button>${btn('sf-close', 'Cancel', 'ghost')}</div></form>`
     : `<div class="sf-steps"><p class="note">Use one of these if you lose your phone. Each works once. They are not shown again.</p>
@@ -611,7 +611,7 @@ function render() {
 const P = id => PEOPLE.find(p => p.id === id);
 const clearPw = () => { ['pwcur', 'pwcode', 'pwbackup', 'pwnew', 'pwnew2', 'reset', 'add-temp'].forEach(k => delete S.draft[k]); };
 function copyText(text, inputId, what) {
-  const fallback = () => { const i = inputId && document.getElementById(inputId); if (i) { i.focus(); i.select(); } toast('Could not copy here. It is selected: press Ctrl+C.'); };
+  const fallback = () => { const i = inputId && document.getElementById(inputId); if (i && i.select) { i.focus(); i.select(); } else if (i) getSelection().selectAllChildren(i); toast('Could not copy here. It is selected: press Ctrl+C.'); };
   if (!navigator.clipboard) return fallback();
   navigator.clipboard.writeText(text).then(() => toast(what + ' copied'), fallback);
 }

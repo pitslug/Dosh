@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, errorText } from '../../api';
+import { api, ApiError, errorText, isCodeRefused } from '../../api';
 import { SIGN_IN_PATH } from '../../api/http';
 import type { Me, SecondFactorView, UserSummary } from '../../api/types';
 import { keys, useAuthConfig, useSecondFactor } from '../../queries';
@@ -160,7 +160,7 @@ function TwoStepDialog({ me, codes, onOn, onClose }: {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  const [codeWrong, setCodeWrong] = useState(false);
+  const [codeRefused, setCodeRefused] = useState(false);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false); // a second press before the re-render still sees it
@@ -173,7 +173,7 @@ function TwoStepDialog({ me, codes, onOn, onClose }: {
     sending.current = true;
     setBusy(true);
     setError('');
-    setCodeWrong(false);
+    setCodeRefused(false);
     try { await work(); } finally { sending.current = false; setBusy(false); setAsked((n) => n + 1); }
   }
 
@@ -205,7 +205,7 @@ function TwoStepDialog({ me, codes, onOn, onClose }: {
         if (noAnswer(err)) { await afterNoAnswer(); return; }
         setError(errorText(err));
         const refused = err instanceof ApiError ? err.code : null;
-        setCodeWrong(refused === 'second_factor_wrong');
+        setCodeRefused(isCodeRefused(err));
         // Too late: that key is dead. The next one starts from the password.
         if (refused === 'second_factor_start_again') setStep({ at: 'who' });
       }
@@ -260,15 +260,16 @@ function TwoStepDialog({ me, codes, onOn, onClose }: {
             <SetupPicture uri={step.uri} />
             <div>
               <div className="field sm">
-                <label htmlFor="sf-key">Setup key</label>
-                <div className="inline">
-                  <input id="sf-key" readOnly value={step.secret.replace(/(.{4})(?=.)/g, '$1 ')} onFocus={(e) => e.target.select()} />
+                <span className="lbl" id="sf-key-l">Setup key</span>
+                <div className="sf-key">
+                  {/* Text, not a box, so all of it can be read and typed in by hand. No spaces in it: the gaps are drawn. */}
+                  <div id="sf-key" role="group" aria-labelledby="sf-key-l">{step.secret.match(/.{1,4}/g)?.map((g, i) => <Fragment key={i}><span>{g}</span><wbr /></Fragment>)}</div>
                   <button type="button" className="btn ghost sm" aria-label="Copy setup key" onClick={() => void copy(step.secret, 'sf-key', 'Setup key')}>Copy</button>
                 </div>
               </div>
               <div className="field sm">
                 <label htmlFor="sf-code">Code from the app</label>
-                <CodeInput id="sf-code" value={code} readOnly={busy} invalid={codeWrong} describedBy={error ? 'sf-err' : undefined} onChange={(v) => { setCode(v); setCodeWrong(false); }} />
+                <CodeInput id="sf-code" value={code} readOnly={busy} invalid={codeRefused} describedBy={error ? 'sf-err' : undefined} onChange={(v) => { setCode(v); setCodeRefused(false); }} />
                 {problem}
               </div>
             </div>
