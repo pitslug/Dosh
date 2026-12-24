@@ -385,7 +385,7 @@ That means the app was signed with this project's key. It doesn't say which rele
 
 # Help
 
-Something wrong, or an idea? [Tell us on GitHub](https://github.com/pitslug/Dosh/issues/new/choose), or use **Report a problem or idea** under the list of accounts. Reports are public, so leave out names, account numbers and real amounts.
+Something wrong, or an idea? [Tell us on GitHub](https://github.com/pitslug/Dosh/issues/new/choose), or use **Report a problem or idea** under the list of accounts. Reports are public, so leave out names, account numbers and real amounts. For a security hole, [report it privately](SECURITY.md) instead.
 
 # Privacy
 
