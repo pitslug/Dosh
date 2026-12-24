@@ -503,7 +503,7 @@ function accountsHtml(activeId) {
      groups. No figure: a sum of cash, cards, loans and tracking reads as nothing in particular. No dot (owner, 4 December 2026): each account that waits has its own. */
   const allOn = activeId === 'all';
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
-  /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
+  /* The running version (owner, 5 December 2026), at the panel's foot: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
   return `<div class="acct-list${viewOnly() ? ' viewing' : ''}"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${viewOnly() ? '' : attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}${viewOnly() ? '' : '<button class="btn ghost addacct" data-acct-add="1">+ Add account</button>'}</div>${panelFootHtml()}</div>`;
 }

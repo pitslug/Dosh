@@ -17,4 +17,4 @@ body:
     id: version
     attributes:
       label: Version
-      description: At the bottom of the list of accounts.
+      description: On a computer, at the bottom of the list of accounts. On a phone, press the budget's name at the top; in the Android app, give both numbers.

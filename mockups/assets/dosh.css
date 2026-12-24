@@ -413,7 +413,7 @@ th { z-index: 3; }
    in line whether or not it has one. */
 .acct-list .acct .att { display: inline-block; position: absolute; left: 8px; top: 50%; margin-top: -3.5px; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
-/* The running version, the side panel's last line: small and quiet. */
+/* The running version and, under it, the link to report a problem, at the side panel's foot: small and quiet. */
 .acct-list .version { margin: 14px 8px 0; font-size: calc(12px * var(--type-scale)); color: var(--muted); }
 .acct-list .version + .version { margin-top: 4px; }
 .acct-list .version a { color: inherit; }
