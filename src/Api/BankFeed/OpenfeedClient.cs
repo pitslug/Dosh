@@ -4,6 +4,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 
 namespace Budgeting.Api.BankFeed;
@@ -53,6 +55,14 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
 
     /// <summary>The most rows one collection read keeps; past it a read of transactions is <see cref="OpenfeedOutcome.TooMuch"/>.</summary>
     public const int MaxItems = 100_000;
+
+    /// <summary>
+    /// The most characters of text one collection read keeps (128 MB of memory): 640 a row at <see cref="MaxItems"/>, about twice what a bank's
+    /// row holds. What people read is cut to what is stored as it is read (<see cref="Kept"/>); an id, an amount, a date or
+    /// a status is judged whole, so nothing about it is cut, and this is what bounds them. Past it a read of transactions is
+    /// <see cref="OpenfeedOutcome.TooMuch"/>.
+    /// </summary>
+    public const long MaxTextKept = 64L * 1024 * 1024;
 
     /// <summary>The longest <c>request_uri</c> a PAR answer may give.</summary>
     public const int MaxRequestUriLength = 2048;
@@ -177,9 +187,10 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     public Task<OpenfeedResult<List<OpenfeedAccount>>> AccountsAsync(BankFeedSigning keys, string accessToken, CancellationToken ct) =>
         PagesAsync(keys, accessToken, DataUri("/v1/banking/accounts"), Path.Plain, OpenfeedOutcome.Transient, item =>
             Text(item, "accountId") is { Length: > 0 } id
-                ? new OpenfeedAccount(id, FeedRows.Clean(Text(item, "displayName")) ?? "", FeedRows.Clean(Text(item, "maskedNumber")),
-                    FeedRows.Clean(Text(item, "providerName")), Text(item, "status"), Text(item, "productCategory"))
-                : null, ct);
+                ? new OpenfeedAccount(id, Kept(item, "displayName", FieldLimits.Name) ?? "", Kept(item, "maskedNumber", BankLinkConfiguration.MaskedNumberLength),
+                    Kept(item, "providerName", FieldLimits.Name), Text(item, "status"), Text(item, "productCategory"))
+                : null,
+            a => Length(a.Id, a.Name, a.MaskedNumber, a.Institution, a.Status, a.ProductCategory), ct);
 
     public async Task<OpenfeedResult<OpenfeedBalance>> BalanceAsync(BankFeedSigning keys, string accessToken, string accountId, CancellationToken ct)
     {
@@ -221,26 +232,29 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         var url = DataUri("/v1/banking/accounts/" + AccountPath(accountId) + "/transactions?oldestDate="
             + oldest.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "&limit=1000");
         // Every transaction is kept, a missing id as empty: the mapping skips one with no transaction id and counts it
-        // (FeedSkip.NoId), so none disappears uncounted.
+        // (FeedSkip.NoId), so none disappears uncounted. The description is a payee or a memo there, so it is cut to the longer.
         return PagesAsync<OpenfeedTransaction>(keys, accessToken, url, Path.Account, OpenfeedOutcome.TooMuch, item =>
             new OpenfeedTransaction(Text(item, "transactionId") ?? "", Text(item, "accountId") ?? "", Text(item, "amount"), Text(item, "currency"),
                 Text(item, "status"), Text(item, "postedDateTime"), Text(item, "executionDateTime"), Text(item, "valueDateTime"),
-                Text(item, "transactionDate"), Text(item, "description"), Text(item, "reference"), Text(item, "merchantName")), ct);
+                Text(item, "transactionDate"), Kept(item, "description", FieldLimits.Memo), Kept(item, "reference", FieldLimits.Memo), Kept(item, "merchantName", FieldLimits.Name)),
+            t => Length(t.Id, t.AccountId, t.Amount, t.Currency, t.Status, t.PostedDateTime, t.ExecutionDateTime, t.ValueDateTime, t.TransactionDate,
+                t.Description, t.Reference, t.MerchantName), ct);
     }
 
     /// <summary>
     /// Every page of a collection, joined. <c>links.next</c> is followed only while it is an absolute <c>https</c> address
     /// on the configured data API's host and port; one anywhere else ends the read as <see cref="OpenfeedOutcome.Transient"/>,
-    /// as does a <c>links.next</c> seen before. A read past <see cref="MaxPages"/>, more than <see cref="MaxItems"/> rows or a
-    /// page past <see cref="MaxBodyBytes"/> is <paramref name="tooMuch"/>: for transactions <see cref="OpenfeedOutcome.TooMuch"/>
+    /// as does a <c>links.next</c> seen before. A read past <see cref="MaxPages"/>, more than <see cref="MaxItems"/> rows, more
+    /// text than <see cref="MaxTextKept"/> (each item's by <paramref name="lengthOf"/>) or a page past <see cref="MaxBodyBytes"/> is <paramref name="tooMuch"/>: for transactions <see cref="OpenfeedOutcome.TooMuch"/>
     /// (asking again brings the same history, so only a later start date helps), for the account list Transient.
     /// A 400 <c>no_records_found_at_offset_limit</c> ends the read with the rows so far. An item missing what its record
     /// needs is left out.
     /// </summary>
     private async Task<OpenfeedResult<List<T>>> PagesAsync<T>(BankFeedSigning keys, string accessToken, Uri first, Path path, OpenfeedOutcome tooMuch,
-        Func<JsonElement, T?> item, CancellationToken ct) where T : class
+        Func<JsonElement, T?> item, Func<T, long> lengthOf, CancellationToken ct) where T : class
     {
         var all = new List<T>();
+        var kept = 0L;
         var visited = new HashSet<string>(StringComparer.Ordinal) { first.AbsoluteUri };
         Uri? url = first;
         for (var page = 0; url is not null; page++)
@@ -265,7 +279,8 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             });
             if (read is null) return Refuse<List<T>>(OpenfeedOutcome.Transient, answer);
             all.AddRange(read.Items);
-            if (all.Count > MaxItems) return Refuse<List<T>>(tooMuch, answer);
+            kept += read.Items.Sum(lengthOf);
+            if (all.Count > MaxItems || kept > MaxTextKept) return Refuse<List<T>>(tooMuch, answer);
             if (string.IsNullOrEmpty(read.Next))
             {
                 url = null;
@@ -502,6 +517,19 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// A member people read, cleaned and cut to the <paramref name="max"/> characters stored as it is read, so a read of
+    /// many pages never holds text it would only cut later. Cleaning and cutting again (<see cref="FeedRows.Map"/>) changes nothing.
+    /// </summary>
+    private static string? Kept(JsonElement o, string name, int max) => FeedRows.Clean(Text(o, name)) is { } clean ? TextCut.Within(clean, max) : null;
+
+    private static long Length(params string?[] texts)
+    {
+        var length = 0L;
+        foreach (var text in texts) length += text?.Length ?? 0;
+        return length;
     }
 
     /// <summary>
