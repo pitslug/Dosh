@@ -56,13 +56,13 @@ function seed() {
   BUDGETS = S.budgets === 'none' ? [] : S.budgets === 'one' ? all.slice(0, 1) : all;
   const has = given => Object.fromEntries(Object.entries(given).filter(([id]) => BUDGETS.some(b => b.id === id)));
   PEOPLE = [
-    { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am', used: '5 Dec 2026', budgets: {} },
-    { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '28 Nov 2026', used: '3 Dec 2026', budgets: has({ home: 'edit', test: 'view' }) },
+    { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am', used: '5 Dec 2026', budgets: {}, two: false, left: 0 },
+    { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '28 Nov 2026', used: '3 Dec 2026', two: true, left: 2, budgets: has({ home: 'edit', test: 'view' }) },
     { id: 'morgan', name: 'Morgan', username: 'morgan', admin: false, hasPassword: true, hasOidc: false, last: '1 Dec 2026', used: '1 Dec 2026', budgets: has({ home: 'view' }) },
     { id: 'riley', name: 'Riley', username: 'riley', admin: false, off: true, hasPassword: true, hasOidc: false, last: '14 Sep 2026', used: '6 Oct 2026', budgets: has({ home: 'edit' }) },
     { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', used: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), budgets: has({ home: 'edit', test: 'view' }) },
   ];
-  S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite', 'add-budgets': {} }; S.pending = null; S.adding = null; S.shown = null; S.freshUntil = 0; S.bedit = {};
+  S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite', 'add-budgets': {} }; S.pending = null; S.adding = null; S.shown = null; S.freshUntil = 0; S.bedit = {}; S.sf = null;
   S.ssoEditing = false; S.offPanel = false; S.retest = null; S.landing = null;
   /* Bank feed (owner, 6 December 2026): instance settings, admin only. keys: none | ready | unreadable; kept: whether the
      signing keys live in DATA_DIR (the server refuses to make bank feed keys otherwise). */
@@ -98,19 +98,64 @@ function copyField(id, value, go, text) {
 
 /* ---------- confirm it is you (the server's fresh sign-in rule) ---------- */
 /* With a usable password: type it, every time. Without one: a round trip to the provider, good for five minutes. */
-function needProof(where, why, run) {
+function needProof(where, why, run, both = false) {
   const usePw = passwordsOn() && me().hasPassword;
   if (!usePw && Date.now() < S.freshUntil) return run();
-  S.pending = { where, why, run }; S.focus = usePw ? 'proof-pw' : 'proof-sso';
+  S.pending = { where, why, run, both }; S.focus = usePw ? (me().two && !both ? 'proof-code' : 'proof-pw') : 'proof-sso';
 }
+/* With two-step sign-in on (SPEC 4.45) the code stands in for the password; `both` (changing the password, turning two-step
+   sign-in off) asks for the two together. */
 function proofHtml(where) {
   const p = S.pending; if (!p || p.where !== where) return '';
   const usePw = passwordsOn() && me().hasPassword;
+  if (usePw && me().two) return `<div class="proof" role="group" aria-labelledby="proof-msg"><p id="proof-msg"><b>Confirm it is you.</b> ${p.why}</p>
+    ${p.both ? `<div class="field sm"><label for="proof-pw">Your current password</label>${pwInput('id="proof-pw" autocomplete="current-password"')}</div>` : ''}
+    <div class="field sm"><label for="proof-code">Code from your authenticator app, or a backup code</label><input id="proof-code" type="text" class="codebox" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" data-enter="proof-ok"></div>
+    <div class="btnrow" style="margin-top:0">${btn('proof-ok', 'Confirm', 'blue sm')}${btn('proof-cancel', 'Cancel')}</div></div>`;
   return `<div class="proof" role="group" aria-labelledby="proof-msg"><p id="proof-msg"><b>Confirm it is you.</b> ${p.why}</p>` + (usePw
     ? `<div class="field sm"><label for="proof-pw">Your current password</label>${pwInput('id="proof-pw" autocomplete="current-password" data-enter="proof-ok"')}</div>
        <div class="btnrow" style="margin-top:0">${btn('proof-ok', 'Confirm', 'blue sm')}${btn('proof-cancel', 'Cancel')}</div>`
     : `<p class="note">You come back here afterwards.</p>
        <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue sm" id="proof-sso" data-go="proof-sso">Confirm with ${esc(label())}</button>${btn('proof-cancel', 'Cancel')}</div>`) + '</div>';
+}
+
+/* ---------- two-step sign-in (SPEC 4.45) ---------- */
+/* An invented picture, the shape of a real one; the app draws the real one from the address the server gives. */
+function fakePicture() {
+  const n = 29; let x = 7, d = '';
+  const eye = (r, c, R, C) => { const a = Math.max(Math.abs(r - R), Math.abs(c - C)); return a > 4 ? null : a === 4 ? false : a !== 2; };
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    const e = eye(r, c, 3, 3) ?? eye(r, c, 3, n - 4) ?? eye(r, c, n - 4, 3);
+    if (e ?? (x >> 16) % 2) d += `M${c} ${r}h1v1h-1z`;
+  }
+  return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="Picture to scan with your authenticator app"><path d="${d}" fill="#000"/></svg>`;
+}
+const SETUP_KEY = 'MOCK ABCD EFGH 2345 MOCK ABCD EFGH 2345';
+function backupCodes() { const a = new Uint8Array(12); return Array.from({ length: 10 }, () => { crypto.getRandomValues(a); return Array.from(a, b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('').replace(/(.{4})(?=.)/g, '$1-'); }); }
+function twoStepRow(p) {
+  const id = p.id;
+  const body = p.two
+    ? `<p><span class="ok">On.</span> ${p.left <= 2 ? `<span class="sf-low">${p.left} backup code${p.left === 1 ? '' : 's'} left.</span>` : `${p.left} backup codes left.`}</p>
+      <div class="btnrow">${btn('sf-new', 'New backup codes', 'ghost sm', id)}${btn('sf-off', 'Turn off', 'ghost sm', id)}</div>`
+    : `<p>Off.</p><div class="btnrow">${btn('sf-on', 'Turn on', 'blue sm', id)}</div><small>Signing in with your password also asks for a code from an app on your phone.</small>`;
+  return `<div class="prow"><span class="lbl">Two-step sign-in</span><div>${body}${proofHtml('sf-' + id)}</div></div>`;
+}
+function twoStepDialog() {
+  const f = S.sf; if (!f) return '';
+  const title = f.step === 'codes' ? 'Save your backup codes' : 'Turn on two-step sign-in';
+  const body = f.step === 'who' ? `<form class="sf-steps" data-form="sf-who"><div class="field sm"><label for="sf-pw">Your current password</label>${pwInput('id="sf-pw" autocomplete="current-password"')}</div>
+      <div class="btnrow"><button class="btn blue" type="submit">Continue</button>${btn('sf-close', 'Cancel', 'ghost')}</div></form>`
+    : f.step === 'scan' ? `<form class="sf-steps" data-form="sf-scan"><p class="note">Scan this with an authenticator app, such as Google Authenticator or 1Password.</p>
+      <div class="sf-scan"><div class="sf-qr" style="flex:0 0 auto">${fakePicture()}</div><div>${copyField('sf-key', SETUP_KEY, 'sf-copykey', 'Setup key')}
+      <div class="field sm"><label for="sf-code">Code from the app</label><input id="sf-code" class="codebox" inputmode="numeric" autocomplete="one-time-code" maxlength="7">${f.error ? `<small class="err" role="alert">${f.error}</small>` : ''}</div></div></div>
+      <div class="btnrow"><button class="btn blue" type="submit">Turn on</button>${btn('sf-close', 'Cancel', 'ghost')}</div></form>`
+    : `<div class="sf-steps"><p class="note">Use one of these if you lose your phone. Each works once. They are not shown again.</p>
+      <ul class="sf-codes">${f.codes.map(c => `<li>${c}</li>`).join('')}</ul>
+      <div class="btnrow">${btn('sf-copy', 'Copy', 'ghost sm')}${btn('sf-download', 'Download', 'ghost sm')}</div>
+      <label class="check" for="sf-saved"><input type="checkbox" id="sf-saved" data-saved ${f.saved ? 'checked' : ''}><span>I have saved these</span></label>
+      <div class="btnrow">${btn('sf-done', 'Done', 'blue', '', f.saved ? '' : 'disabled')}</div></div>`;
+  return `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="sf-t"><h2 id="sf-t" tabindex="-1">${title}</h2>${body}</div></div>`;
 }
 
 /* ---------- Budgets ---------- */
@@ -226,7 +271,7 @@ function selfBody(p) {
   let pw;
   if (!passwordsOn()) pw = `<p class="note">Password sign-in is turned off.</p>`;
   else if (S.edit[id] === 'pw') pw = `<form data-form="pw-save" data-id="${id}">
-      ${p.hasPassword ? pwFld('pw-cur', 'Current password', 'draft.pwcur', 'autocomplete="current-password"') : ''}
+      ${p.hasPassword ? pwFld('pw-cur', 'Current password', 'draft.pwcur', 'autocomplete="current-password"') : ''}${p.two ? fld('pw-code', 'Code from your authenticator app, or a backup code', 'draft.pwcode', 'class="codebox" autocomplete="one-time-code" autocapitalize="none" spellcheck="false"') : ''}
       ${pwFld('pw-new', 'New password', 'draft.pwnew', 'autocomplete="new-password"', '<small>At least 10 characters.</small>')}
       ${pwFld('pw-new2', 'New password again', 'draft.pwnew2', 'autocomplete="new-password"')}
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">${p.hasPassword ? 'Change password' : 'Set password'}</button>${btn('pw-cancel', 'Cancel', 'ghost sm', id)}</div>
@@ -255,7 +300,7 @@ function selfBody(p) {
   const sessions = `<div class="prow"><span class="lbl">Sessions</span><div>
       <div class="btnrow">${btn('signout-everywhere', 'Sign out everywhere', 'ghost sm', id)}</div>
       <small>Signs you out on every device, this one included.</small></div></div>`;
-  return name + pwRow + ssoRow + budgets + adminRow + sessions;
+  return name + pwRow + (passwordsOn() && p.hasPassword ? twoStepRow(p) : '') + ssoRow + budgets + adminRow + sessions;
 }
 /* Which budgets someone may use, and whether they can change them: a choice for each budget for a member; an administrator sees them all. Adding a budget needs a
    fresh sign-in (it gives lasting sight of a budget); taking one away does not. */
@@ -284,7 +329,9 @@ function otherBody(p) {
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">Set password</button>${btn('reset-cancel', 'Cancel', 'ghost sm', id)}</div></form>`;
   else pw = `<p>${p.hasPassword ? 'Has a password.' : 'Has no password.'}</p><div class="btnrow">${btn('reset-open', p.hasPassword ? 'Reset password' : 'Give them a password', 'ghost sm', id)}</div>`;
   const pwRow = `<div class="prow"><span class="lbl">Password</span><div>${pw}</div></div>`;
-  return signin + admin + budgetsRow(p) + access + pwRow + proofHtml('row-' + id);
+  /* An administrator turns off a lost phone's step; they never see a code or the key. */
+  const two = p.two && passwordsOn() && p.hasPassword ? `<div class="prow"><span class="lbl">Two-step sign-in</span><div><p>On.</p><div class="btnrow">${btn('sf-off-other', 'Turn off', 'ghost sm', id)}</div></div></div>` : '';
+  return signin + admin + budgetsRow(p) + access + pwRow + two + proofHtml('row-' + id);
 }
 function waysIn() {
   const w = [ssoLive() && esc(label()), passwordsOn() && 'a username and password'].filter(Boolean);
@@ -545,7 +592,7 @@ function render() {
   document.body.className = S.landing ? 'signin' : 'app';
   if (S.landing) $('#app').innerHTML = landingHtml();
   else $('#app').innerHTML = navHtml('Settings') + mockStrip() + `<main class="shell side"><aside class="pane">${sideNav()}</aside>
-    <div class="pane setpane${S.section === 'people' ? ' fill' : ''}">${{ budget: budgetSection, people: peopleSection, sso: ssoSection, bankfeed: bankFeedSection }[S.section]()}</div></main>`;
+    <div class="pane setpane${S.section === 'people' ? ' fill' : ''}">${{ budget: budgetSection, people: peopleSection, sso: ssoSection, bankfeed: bankFeedSection }[S.section]()}</div></main>` + twoStepDialog();
   if ($('.setpane')) $('.setpane').scrollTop = top;
   if ($('.plist')) $('.plist').scrollTop = listTop;
   if ($('#ppanel')) $('#ppanel').scrollTop = S.panelReset ? 0 : panelTop;
@@ -557,7 +604,7 @@ function render() {
 
 /* ---------- actions ---------- */
 const P = id => PEOPLE.find(p => p.id === id);
-const clearPw = () => { ['pwcur', 'pwnew', 'pwnew2', 'reset', 'add-temp'].forEach(k => delete S.draft[k]); };
+const clearPw = () => { ['pwcur', 'pwcode', 'pwnew', 'pwnew2', 'reset', 'add-temp'].forEach(k => delete S.draft[k]); };
 function copyText(text, inputId, what) {
   const fallback = () => { const i = inputId && document.getElementById(inputId); if (i) { i.focus(); i.select(); } toast('Could not copy here. It is selected: press Ctrl+C.'); };
   if (!navigator.clipboard) return fallback();
@@ -568,7 +615,24 @@ function makeInvite(name, admin, budgets) {
   PEOPLE.push(p); return p;
 }
 const GO = {
-  'proof-ok'() { const v = $('#proof-pw') && $('#proof-pw').value; if (!v) { toast('Type your current password'); S.focus = 'proof-pw'; return; } const r = S.pending.run; S.pending = null; r(); },
+  'sf-on'() { S.sf = { step: 'who' }; S.focus = 'sf-pw'; },
+  'sf-close'() { S.sf = null; },
+  'sf-copykey'() { copyText(SETUP_KEY.replace(/ /g, ''), 'sf-key', 'Setup key'); return false; },
+  'sf-who'() { if (!$('#sf-pw').value) return toast('Type your current password'); S.sf = { step: 'scan' }; S.focus = 'sf-code'; },
+  /* Mock only: any six digits work but 000000. */
+  'sf-scan'() {
+    const c = $('#sf-code').value.replace(/\s/g, ''); S.focus = 'sf-code';
+    if (!/^\d{6}$/.test(c) || c === '000000') { S.sf.error = 'That code is not right. Codes change every 30 seconds and work once.'; return; }
+    me().two = true; me().left = 10; S.sf = { step: 'codes', codes: backupCodes(), saved: false }; S.focus = 'sf-t';
+    toast('Two-step sign-in is on. Your other devices have been signed out.');
+  },
+  'sf-copy'() { copyText(S.sf.codes.join('\n'), null, 'Backup codes'); return false; },
+  'sf-download'() { toast('Saves a text file with the ten codes (mock only)'); },
+  'sf-done'() { S.sf = null; S.focus = 'pp-title'; },
+  'sf-new'(id) { needProof('sf-' + id, 'New backup codes replace the old ones.', () => { me().left = 10; S.sf = { step: 'codes', codes: backupCodes(), saved: false }; S.focus = 'sf-t'; }); },
+  'sf-off'(id) { needProof('sf-' + id, 'Your password alone will sign you in.', () => { P(id).two = false; S.focus = 'pp-title'; toast('Two-step sign-in is off'); }, true); },
+  'sf-off-other'(id) { needProof('row-' + id, `${P(id).name}'s password alone will sign them in.`, () => { P(id).two = false; toast(`Two-step sign-in turned off for ${P(id).name}`); }); },
+  'proof-ok'() { const c = $('#proof-code'), w = $('#proof-pw'); if (c) { if (w && !w.value) { S.focus = 'proof-pw'; return toast('Type your current password'); } if (!c.value.trim()) { S.focus = 'proof-code'; return toast('Enter the code'); } const run = S.pending.run; S.pending = null; return run(); } const v = $('#proof-pw') && $('#proof-pw').value; if (!v) { toast('Type your current password'); S.focus = 'proof-pw'; return; } const r = S.pending.run; S.pending = null; r(); },
   'proof-sso'() { const r = S.pending.run; S.pending = null; S.freshUntil = Date.now() + 5 * 60000; toast('Back from ' + label() + ': confirmed'); r(); },
   'proof-cancel'() { S.pending = null; clearPw(); },
 
@@ -612,6 +676,7 @@ const GO = {
   'pw-save'(id) {
     const p = P(id), d = S.draft;
     if (p.hasPassword && !d.pwcur) return toast('Type your current password');
+    if (p.two && !d.pwcode) return toast('Enter the code');
     if (!d.pwnew || d.pwnew.length < 10) return toast('Use a password of at least 10 characters');
     if (d.pwnew !== d.pwnew2) return toast('The two new passwords do not match');
     const done = () => { p.hasPassword = true; S.edit[id] = null; clearPw(); toast('Password changed. Your other devices have been signed out.'); S.focus = 'ph-' + id; };
@@ -798,6 +863,7 @@ document.addEventListener('change', e => {
   reader.onload = () => { S.icon = reader.result; toast('Button icon saved'); S.focus = id; render(); };
   reader.readAsDataURL(el.files[0]);
 });
+document.addEventListener('change', e => { if (e.target.matches('[data-saved]')) { S.sf.saved = e.target.checked; S.focus = 'sf-saved'; render(); } });
 document.addEventListener('focusin', e => { if (e.target.dataset && e.target.dataset.select) e.target.select(); });
 document.addEventListener('keydown', e => {
   const t = e.target;
