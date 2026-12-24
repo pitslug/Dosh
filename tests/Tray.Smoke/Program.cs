@@ -32,7 +32,7 @@ internal static class Program
     // Synthetic credentials for a throwaway database that is deleted when the test ends.
     private const string Username = "smoke";
     private const string DisplayName = "Smoke test";
-    private const string Password = "smoke-test-password";
+    private const string Password = "seven-crates-of-limes";
 
     private static int Main(string[] args)
     {
