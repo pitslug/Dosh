@@ -174,7 +174,7 @@ docker compose start dosh
 
 The fourth line restores all of the file or none of it: if it stops with an error, run all five lines again once the file is right.
 
-The backup holds your budget and sign-ins, so the command makes a file only you can read. On a new server, everyone signs in again, and single sign-on and the bank feed need setting up again.
+The backup holds your budget and sign-ins, so the command makes a file only you can read. On a new server, everyone signs in again, and single sign-on and the bank feed need setting up again. Anyone who uses two-step sign-in needs one of their backup codes there, so keep those somewhere safe.
 
 **Forgotten password:** see [If you are locked out](docs/DEPLOY.md#if-you-are-locked-out).
 
