@@ -134,11 +134,12 @@ describe('confirming it is you', () => {
     await waitFor(() => expect(send).toHaveBeenLastCalledWith({ password: 'right', code: 'abcd-efgh-jkmn-pqrs' }));
   });
 
-  it('Escape in the code box, or on its link, closes the question and sends nothing', async () => {
+  it.each(['the code box', 'its link'])('Escape on %s closes the question and sends nothing', async (where) => {
     const send = vi.fn(() => Promise.reject(new ApiError(403, 'Enter the code.', 'code')));
     render(<Harness send={send} />);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    fireEvent.keyDown(await codeBox(), { key: 'Escape' });
+    const box = await codeBox();
+    fireEvent.keyDown(where === 'its link' ? screen.getByRole('button', { name: 'Use a backup code' }) : box, { key: 'Escape' });
     expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull();
     expect(send).toHaveBeenCalledTimes(1);
   });
