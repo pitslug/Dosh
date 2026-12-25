@@ -43,6 +43,11 @@ services:
     depends_on:                                 # the image has its own health check
       dosh-db:
         condition: service_healthy
+    logging:                                    # about 100 MB of log at most
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
     labels:
       - "traefik.enable=true"
       # The app is on two networks, so Traefik is told which one is its own: the name `docker network ls` shows.
@@ -80,6 +85,11 @@ services:
       timeout: 10s
       retries: 2
       start_period: 30s
+    logging:                                    # about 100 MB of log at most
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
 
 networks:
   # docker_net is the stack's own, declared in the root file. This one holds only the app and its database, so no other

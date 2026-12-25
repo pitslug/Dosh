@@ -94,6 +94,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    logging:                                           # about 100 MB of log at most
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
 
   db:
     image: postgres:17
@@ -109,6 +114,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+    logging:                                           # about 100 MB of log at most
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
 
 volumes:
   config:
