@@ -115,6 +115,13 @@ public interface ITrayDesktop
     bool PortIsFree(int port);
 
     /// <summary>
+    /// Whether a program other than the server (its process id) still holds a connection at the port
+    /// (<see cref="PortConnections.HeldElsewhere"/>). Throws <see cref="System.ComponentModel.Win32Exception"/> when Windows
+    /// does not say.
+    /// </summary>
+    bool PortHeldElsewhere(int port, int serverProcess);
+
+    /// <summary>
     /// Whether a second start may ask this tray for the pages (the open event, docs/SPEC.md 4.34): false from the moment the
     /// tray starts to leave, so a second start finds no event and waits for the lock instead; true again when a failed
     /// Restart to update keeps the tray.
@@ -160,7 +167,7 @@ public interface ITrayThread
 /// <summary>How the tray is started.</summary>
 public sealed record TrayOptions(string DisplayName, string DataFolder, bool StartedAtSignIn)
 {
-    /// <summary>Started again by a Restart to update the web page asked for (<see cref="UpdateRules.NoBrowserArgument"/>): no browser tab.</summary>
+    /// <summary>Started with <see cref="TrayArguments.WithoutBrowser"/>: no browser tab.</summary>
     public bool NoBrowser { get; init; }
 
     /// <summary>The update event's name (<see cref="InstallIds.UpdateEventName"/>), given to the server; null for none.</summary>

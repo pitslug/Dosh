@@ -38,9 +38,9 @@ public interface IUpdates
     bool ApplyAndExit();
 
     /// <summary>After the server has stopped, on Restart to update: starts applying the ready update once the tray has
-    /// exited, then starts the tray again, opening the browser only when <paramref name="openBrowser"/> (a Restart to update
-    /// the web page asked for opens none). False when the updater could not be started (logged).</summary>
-    bool ApplyAndRestart(bool openBrowser);
+    /// exited, then starts the tray again, which opens the pages once the new server answers. False when the updater could not
+    /// be started (logged).</summary>
+    bool ApplyAndRestart();
 }
 
 /// <summary>
@@ -73,7 +73,7 @@ public sealed class NoUpdates : IUpdates
 
     public bool ApplyAndExit() => false;
 
-    public bool ApplyAndRestart(bool openBrowser) => false;
+    public bool ApplyAndRestart() => false;
 }
 
 /// <summary>An update downloaded (or waiting from an earlier download), ready to apply.</summary>
@@ -106,9 +106,9 @@ public interface IReleaseSource
 
     /// <summary>
     /// Starts the updater, which waits for this process to exit; throws when it cannot be started. With
-    /// <paramref name="restart"/> it then starts the tray with <paramref name="restartArguments"/>.
+    /// <paramref name="restart"/> it then starts the tray again, with no arguments.
     /// </summary>
-    void Apply(IReadyUpdate ready, bool restart, IReadOnlyList<string> restartArguments);
+    void Apply(IReadyUpdate ready, bool restart);
 }
 
 /// <summary>
@@ -273,18 +273,18 @@ public sealed class TrayUpdates : IUpdates
         }
     }
 
-    public bool ApplyAndExit() => Apply(restart: false, []);
+    public bool ApplyAndExit() => Apply(restart: false);
 
-    public bool ApplyAndRestart(bool openBrowser) => Apply(restart: true, openBrowser ? [] : [UpdateRules.NoBrowserArgument]);
+    public bool ApplyAndRestart() => Apply(restart: true);
 
     // Starts the updater, which waits for this process to end (60 seconds at most): the tray then closes as it always
     // does, so its message loop returns, the last log line is written and the single-instance lock is let go first.
-    private bool Apply(bool restart, IReadOnlyList<string> restartArguments)
+    private bool Apply(bool restart)
     {
         if (Volatile.Read(ref ready) is not { } asset) return false;
         try
         {
-            source.Apply(asset, restart, restartArguments);
+            source.Apply(asset, restart);
             return true;
         }
         catch (Exception e)

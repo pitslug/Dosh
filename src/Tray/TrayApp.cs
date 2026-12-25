@@ -161,6 +161,8 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         }
     }
 
+    bool ITrayDesktop.PortHeldElsewhere(int port, int serverProcess) => PortConnections.HeldElsewhere(ConnectionTable.Read(), port, serverProcess);
+
     void ITrayDesktop.TakeOpenRequests(bool take)
     {
         if (!take)

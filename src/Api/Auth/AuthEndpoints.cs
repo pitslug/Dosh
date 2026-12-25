@@ -1,4 +1,3 @@
-using Budgeting.Api.About;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
@@ -99,7 +98,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext http, SignInSettingsService settings,
-        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, SecondFactorService factors, InstallSettings install, TimeProvider time, CancellationToken ct)
+        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, SecondFactorService factors, CacheEmptied emptied, TimeProvider time, CancellationToken ct)
     {
         if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off", "Password sign-in is turned off. Use single sign-on.");
@@ -183,7 +182,7 @@ public static class AuthEndpoints
         await SignInAsync(http, user, sessionId);
         AppEvents.SignInSucceeded(logger, user.Id, address);
         // The address may have been another program's before (docs/SPEC.md 4.34 "Pages left behind").
-        if (install.Kind == InstallKind.Windows) ServiceWorkerFeature.ClearCache(http.Response);
+        emptied.OnSignIn(http, sessionId);
         return Results.NoContent();
     }
 

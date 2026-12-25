@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { Account, VersionView } from '../api/types';
 import type { Api } from '../api/api';
@@ -15,9 +15,6 @@ const served = vi.hoisted(() => ({
   install: [] as (string | { from: string; version: string } | Error | 'hold')[],
   installs: 0,
   release: null as ((v: { from: string; version: string }) => void) | null,
-  /** The installing screen's reads: null holds them for ever (the default); otherwise what they answer. */
-  serverVersion: null as string | null,
-  polls: 0,
   /** Check for updates (SPEC 4.36): the press's answers, first first (a since, or an error for a refusal). */
   check: [] as (string | Error)[],
   checks: 0,
@@ -49,12 +46,6 @@ vi.mock('../api', async (importOriginal) => {
       if (next === undefined || next === 'hold') return new Promise<VersionView>(() => {});
       return Promise.resolve(next);
     },
-    serverAnswers: () => served.serverVersion === null ? new Promise<boolean>(() => {}) : Promise.resolve(true),
-    pollVersion: () => {
-      if (served.serverVersion === null) return new Promise<VersionView>(() => {});
-      served.polls++;
-      return Promise.resolve({ version: served.serverVersion } as VersionView);
-    },
   } as unknown as Api;
   return { ...real, useFixtures: false, api };
 });
@@ -69,7 +60,7 @@ const { AccountsPanel, ACCOUNT_EDIT_HINT } = await import('./AccountsPanel');
 const withHint = (d: string) => `${d} ${ACCOUNT_EDIT_HINT}`;
 const { BudgetScope } = await import('../budgets/scope');
 const { ToastProvider } = await import('../ui/Toast');
-const { INSTALLING_KEY, installFailed, readInstall, resetUpdateInstall, startInstalling } = await import('./updateInstall');
+const { INSTALLING_KEY, openedByTray, readInstall, resetUpdateInstall } = await import('./updateInstall');
 const { CHECK_GIVE_UP_MS, CHECK_POLL_MS, CHECK_READ_MS, DOWNLOAD_GIVE_UP_MS, DOWNLOAD_POLL_MS, UP_TO_DATE_MS } = await import('./VersionCheck');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
@@ -107,9 +98,9 @@ const heading = (label: string) => screen.getByRole('button', { name: new RegExp
 
 afterEach(() => {
   cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers();
-  served.install = []; served.installs = 0; served.release = null; served.serverVersion = null; served.polls = 0;
+  served.install = []; served.installs = 0; served.release = null;
   served.check = []; served.checks = 0; served.reads = []; served.readCount = 0; served.signals = [];
-  resetUpdateInstall(); sessionStorage.clear();
+  resetUpdateInstall(); localStorage.clear(); sessionStorage.clear();
 });
 
 describe('the attention dot in the accounts panel', () => {
@@ -404,32 +395,16 @@ describe('the version at the bottom of the panel', () => {
     expect(within(box() as HTMLElement).queryByRole('link')).toBeNull();
   });
 
-  it('Install asks the server once, remembers the running and the answered version, and shows the screen for the answer', async () => {
+  it('Install asks the server once, and stops this page for the versions of the answer', async () => {
     // The answer is the one authority on what installs: here newer than the cached read's latest.
     served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: true });
-    served.install = ['4.6.1'];
+    served.install = [{ from: '4.5.7', version: '4.6.1' }];
     show([account('a1', 'Everyday', 0)]);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
 
     expect(served.installs).toBe(1);
-    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.1' })).toBeTruthy();
-    expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.5.6', to: '4.6.1' });
-  });
-
-  // Every fact the screen judges on comes from Install's answer (third review): the cached read's version is not the server's
-  // own when another tab already updated it.
-  it('judges on the answer\'s from, never the cached read\'s version: the server still on it is Closing, not installed', async () => {
-    served.version = view({ version: '4.5.6', latest: '4.6.1', installKind: 'windows', canInstall: true });
-    served.install = [{ from: '4.6.0', version: '4.6.1' }];
-    served.serverVersion = '4.6.0';
-    show([account('a1', 'Everyday', 0)]);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
-    await waitFor(() => expect(served.polls).toBeGreaterThan(0));
-    await act(async () => { await Promise.resolve(); });
-
-    expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.6.0', to: '4.6.1' });
-    expect(document.querySelector('[aria-current="step"]')?.textContent).toBe('Closing Household Budget');
-    expect(document.getElementById('toast')?.textContent).toBe('');
+    expect(readInstall().installing).toEqual({ to: '4.6.1', app: 'Household Budget', opened: false });
+    expect(JSON.parse(localStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.5.7', to: '4.6.1' });
   });
 
   it('Install pressed again while the first is on its way asks nothing more', async () => {
@@ -441,10 +416,10 @@ describe('the version at the bottom of the panel', () => {
     expect(install.getAttribute('aria-disabled')).toBe('true');
     await act(async () => { fireEvent.click(install); });
     expect(served.installs).toBe(1);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(readInstall().installing).toBeNull();
 
     await act(async () => { served.release?.({ from: '4.5.6', version: '4.6.0' }); });
-    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+    expect(readInstall().installing?.to).toBe('4.6.0');
   });
 
   it('a refused Install says the server\'s words and opens nothing', async () => {
@@ -454,89 +429,61 @@ describe('the version at the bottom of the panel', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
 
     expect(document.getElementById('toast')?.textContent).toBe('No update is ready to install.');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(sessionStorage.getItem(INSTALLING_KEY)).toBeNull();
+    expect(readInstall().installing).toBeNull();
+    expect(localStorage.getItem(INSTALLING_KEY)).toBeNull();
     expect(screen.getByRole('button', { name: 'Install' }).getAttribute('aria-disabled')).toBeNull();
   });
 
-  it('when the version did not install, says so in amber with Try again, which installs again', async () => {
-    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
-    startInstalling('4.5.6', '4.6.0');
-    installFailed();
+  /** This page is the one the tray opened after an install of 4.6.0 was asked for on 4.5.6. */
+  const openedAfterInstall = () => {
+    localStorage.setItem(INSTALLING_KEY, JSON.stringify({ from: '4.5.6', to: '4.6.0' }));
+    openedByTray();
+  };
+
+  it('opened by the tray on the new version, says so once', () => {
+    openedAfterInstall();
+    served.version = view({ version: '4.6.0' });
+    show([account('a1', 'Everyday', 0)]);
+    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.0');
+    expect(box()).toBeNull();
+    cleanup();
+    show([account('a1', 'Everyday', 0)]);
+    expect(document.getElementById('toast')?.textContent).toBe('');
+  });
+
+  it('opened by the tray on the version before, says so in amber with Try again, which installs again', async () => {
+    openedAfterInstall();
+    served.version = view({ version: '4.5.6', latest: '4.6.0', installKind: 'windows', canInstall: true });
     show([account('a1', 'Everyday', 0)]);
     const b = box() as HTMLElement;
     expect(b.className).toBe('update-box warn');
     expect(b.querySelector('.ub-head')?.textContent).toBe('4.6.0 did not install');
     expect(b.textContent).not.toContain('New version available');
     await act(async () => { fireEvent.click(within(b).getByRole('button', { name: 'Try again' })); });
-
     expect(served.installs).toBe(1);
-    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
-  });
-
-  it('when the installing screen closes on did not install, moves the focus to Try again', async () => {
-    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
-    startInstalling('4.5.6', '4.6.0');
-    show([account('a1', 'Everyday', 0)]);
-    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
-
-    await act(async () => { installFailed(); });
-
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+    expect(readInstall()).toEqual({ installing: { to: '4.6.0', app: 'Household Budget', opened: false }, failed: null });
   });
 
   it('once the read no longer offers Install, a version that did not install shows the plain box, not amber with no button', () => {
-    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: false });
-    startInstalling('4.5.6', '4.6.0');
-    installFailed();
+    openedAfterInstall();
+    served.version = view({ version: '4.5.6', latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: false });
     show([account('a1', 'Everyday', 0)]);
-
     const b = box() as HTMLElement;
     expect(b.className).toBe('update-box');
     expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
   });
 
-  const record = JSON.stringify({ from: '4.5.6', to: '4.6.0' });
-
-  it('after the page reloads on the new version, says so once and forgets what was installing', async () => {
-    sessionStorage.setItem(INSTALLING_KEY, record);
-    served.version = view({ version: '4.6.0' });
-    show([account('a1', 'Everyday', 0)]);
-
-    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.0');
-    expect(sessionStorage.getItem(INSTALLING_KEY)).toBeNull();
-    expect(box()).toBeNull();
-  });
-
-  it('after the page reloads on a version newer than before, but not the one asked for, says it is now that version', () => {
-    sessionStorage.setItem(INSTALLING_KEY, record);
-    served.version = view({ version: '4.6.1' });
-    show([account('a1', 'Everyday', 0)]);
-
-    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.1');
-    expect(readInstall()).toEqual({ installing: null, failed: null });
-  });
-
-  // A reload while the old version still answers (a session that ended) resumes the screen, whose own rules judge.
-  it('after the page reloads on the version before, resumes the installing screen rather than say did not install', () => {
-    sessionStorage.setItem(INSTALLING_KEY, record);
-    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
-    show([account('a1', 'Everyday', 0)]);
-
-    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
-    expect(readInstall()).toEqual({ installing: { from: '4.5.6', to: '4.6.0' }, failed: null });
-    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
-    expect(document.getElementById('toast')?.textContent).toBe('');
-  });
-
-  it('waits for the app name before saying the new version is in', () => {
-    sessionStorage.setItem(INSTALLING_KEY, record);
+  it('waits for the app name before it says how an install went, or asks for one', async () => {
+    openedAfterInstall();
     served.appName = undefined;
-    served.version = view({ version: '4.6.0' });
+    served.version = view({ version: '4.6.0', latest: '4.7.0', installKind: 'windows', canInstall: true });
     show([account('a1', 'Everyday', 0)]);
-
-    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+    expect(served.installs).toBe(0);
+    served.appName = 'Household Budget';
+    cleanup();
+    show([account('a1', 'Everyday', 0)]);
+    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.0');
   });
 
   // Check for updates (SPEC 4.36, owner 19 December 2026): a circular arrow beside the version, for an administrator.

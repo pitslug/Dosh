@@ -147,7 +147,7 @@ internal static class Program
             log.Write("The tray ended on an unexpected error: " + e.ExceptionObject.GetType().Name + ".");
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
 
-        log.Write("The tray started" + (arguments.StartedAtSignIn ? " at sign-in." : arguments.NoBrowser ? " after an update the page asked for." : "."));
+        log.Write("The tray started" + (arguments.StartedAtSignIn ? " at sign-in." : arguments.NoBrowser ? " after an update the page of an earlier version asked for." : "."));
         log.Prune();
 
         // Only here, holding the single-instance lock and before the server starts: the updater swaps the program once

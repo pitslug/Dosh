@@ -79,6 +79,14 @@ internal static class SessionKit
         return rows.Select(r => r.Id).ToList();
     }
 
+    /// <summary>Cookies of <paramref name="count"/> sessions of the first administrator's, signed in without a sign-in this server saw.</summary>
+    public static async Task<List<string>> SignedInBeforeStartAsync(AuthApp app, int count)
+    {
+        var admin = await app.Db(db => db.Set<User>().AsNoTracking().SingleAsync());
+        var ids = await AddSessionsAsync(app, admin.Id, Enumerable.Repeat(DateTimeOffset.UtcNow, count));
+        return ids.Select(id => Forge(app, AuthPrincipal.Create(admin, id, null))).ToList();
+    }
+
     public static Task<Guid> AddUserAsync(AuthApp app, string username, string? oidcSubject = null) =>
         app.Db(async db =>
         {

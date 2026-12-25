@@ -49,23 +49,6 @@ describe('installing an update', () => {
     expect((init?.headers as Record<string, string>)['X-Requested-With']).toBe('fetch');
   });
 
-  it('asks the server whether it answers at all, through /api/health, false on any failure', async () => {
-    const up = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"status":"ok"}', { status: 200 })); // eslint-disable-line @typescript-eslint/no-unused-vars
-    expect(await createHttpApi({ fetch: up }).serverAnswers()).toBe(true);
-    expect(up.mock.calls[0]?.[0]).toBe('/api/health');
-    const down = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
-    expect(await createHttpApi({ fetch: down }).serverAnswers()).toBe(false);
-    const failing = vi.fn(async () => new Response('', { status: 502 }));
-    expect(await createHttpApi({ fetch: failing }).serverAnswers()).toBe(false);
-  });
-
-  it('reads the running version while installing without sending the browser to sign in on a 401', async () => {
-    const onUnauthorised = vi.fn();
-    const f = vi.fn(async () => new Response('', { status: 401 }));
-    await expect(createHttpApi({ fetch: f, onUnauthorised }).pollVersion()).rejects.toMatchObject({ status: 401 });
-    expect(onUnauthorised).not.toHaveBeenCalled();
-  });
-
   it('in the fixtures, answers as the server: Windows with an update ready, an administrator', async () => {
     await expect(createFixtureApi({ signedIn: true, latestVersion: '10.0.0', installKind: 'windows' }).installUpdate()).resolves.toEqual({ from: FIXTURE_VERSION, version: '10.0.0' });
   });
@@ -77,16 +60,6 @@ describe('installing an update', () => {
       .rejects.toMatchObject({ status: 409, code: 'update_not_ready', message: 'No update is ready to install.' });
     await expect(createFixtureApi({ signedIn: true, viewer: 'member', latestVersion: '10.0.0', installKind: 'windows' }).installUpdate())
       .rejects.toMatchObject({ status: 403 });
-  });
-
-  it('in the fixtures, the server goes away after an install and comes back on the new version', async () => {
-    const api = createFixtureApi({ signedIn: true, latestVersion: '10.0.0', installKind: 'windows' });
-    expect(await api.serverAnswers()).toBe(true);
-    await api.installUpdate();
-    expect(await api.serverAnswers()).toBe(false);
-    expect(await api.serverAnswers()).toBe(false);
-    expect(await api.serverAnswers()).toBe(true);
-    expect((await api.pollVersion()).version).toBe('10.0.0');
   });
 });
 

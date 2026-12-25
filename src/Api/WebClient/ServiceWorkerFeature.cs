@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Budgeting.Api.About;
 using Budgeting.Api.Infrastructure;
 
@@ -7,7 +8,8 @@ namespace Budgeting.Api.WebClient;
 /// The app's address may have been another program's before (docs/SPEC.md 4.34 "Pages left behind"), and a browser keeps some of
 /// what a page leaves: a service worker, and copies of files. No code of the app's registers a service worker, so a browser
 /// asking for one's script, whatever the path, is always given <see cref="Script"/>, which removes it. On the Windows app the
-/// page the tray opens, and a password sign-in, also empty the browser's cache for the address.
+/// page the tray opens, a password sign-in, and each session's first answer after a start (<see cref="CacheEmptied"/>) also empty
+/// the browser's cache for the address.
 /// <para>
 /// <c>Clear-Site-Data</c> never names cookies: every port of 127.0.0.1 shares them. A browser reads it only over HTTPS or on
 /// this PC's own address, which are the only places it allows a service worker.
@@ -49,6 +51,7 @@ public sealed class ServiceWorkerFeature : IFeature
         // Read here as AboutFeature does, never resolved: a bad value is InstallStartup's to refuse, with its own words.
         var onWindows = InstallSettings.Parse(configuration, out _) is { Kind: InstallKind.Windows };
         services.AddSingleton<IStartupFilter>(new Filter(onWindows));
+        services.AddSingleton(new CacheEmptied(onWindows));
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api) { }
@@ -93,5 +96,37 @@ public sealed class ServiceWorkerFeature : IFeature
         response.Headers.CacheControl = "no-store";
         response.Headers[ClearSiteData] = "\"cache\", \"storage\"";
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// Which sessions have had the browser's cache for the address emptied since this server started (docs/SPEC.md 4.34 "Pages left
+/// behind"), on the Windows app only: elsewhere nothing is emptied or kept. A browser may ask for a worker's script through its
+/// cache, so a copy another program left there would keep that worker; and a tab kept open, or a page opened from a bookmark,
+/// never loads the address the tray opens. Holds only the ids of sessions that passed the cookie's check.
+/// </summary>
+public sealed class CacheEmptied(bool onWindows)
+{
+    private readonly ConcurrentDictionary<Guid, byte> _sessions = new();
+
+    /// <summary>On a session's first signed-in answer under <c>/api</c>; its later answers leave the cache alone.</summary>
+    public void OnAnswer(HttpContext context, Guid sessionId)
+    {
+        if (!onWindows || !context.Request.Path.StartsWithSegments("/api") || _sessions.ContainsKey(sessionId)) return;
+        // Only as the answer starts: the request log clears an answer's headers before it writes an error in its place, and a
+        // request that never gets an answer is no answer.
+        context.Response.OnStarting(() =>
+        {
+            if (_sessions.TryAdd(sessionId, 0)) ServiceWorkerFeature.ClearCache(context.Response);
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>On a password sign-in's own answer, so the session's next one does not do it again.</summary>
+    public void OnSignIn(HttpContext context, Guid sessionId)
+    {
+        if (!onWindows) return;
+        _sessions.TryAdd(sessionId, 0);
+        ServiceWorkerFeature.ClearCache(context.Response);
     }
 }

@@ -1,9 +1,13 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
+using Budgeting.Api.Auth;
 using Budgeting.Api.Tests.Auth;
 using Budgeting.Api.WebClient;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Budgeting.Api.Tests;
 
@@ -183,6 +187,103 @@ public sealed class LeftBehindPagesTests : IDisposable
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.NoContent), (wrong.StatusCode, right.StatusCode));
         Assert.Null(One(wrong, "Clear-Site-Data"));
         Assert.Equal(expected, One(right, "Clear-Site-Data"));
+    }
+
+    /// <summary>
+    /// A worker's script may be asked for through the browser's cache, where another program's copy could still be. A page kept
+    /// open never opens the tray's address, so each session's first signed-in answer after a start empties the cache too.
+    /// </summary>
+    [Fact]
+    public async Task Each_sessions_first_signed_in_answer_after_a_start_empties_the_cache_on_the_Windows_app()
+    {
+        await using var app = AuthApp.Start(settings: ("INSTALL_KIND", "windows"));
+        await AuthTestKit.SetUpAdminAsync(app.Client());
+        var cookies = await SessionKit.SignedInBeforeStartAsync(app, 2);
+
+        using var refused = await app.Client().GetAsync("/api/auth/me");
+        using var page = await SessionKit.Get(app, cookies[0], "/");
+        using var first = await SessionKit.Get(app, cookies[0]);
+        using var second = await SessionKit.Get(app, cookies[0]);
+        using var other = await SessionKit.Get(app, cookies[1]);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK), (first.StatusCode, second.StatusCode, other.StatusCode));
+        Assert.Equal(new[] { null, null, ClearCache, null, ClearCache }, new[] { refused, page, first, second, other }.Select(r => One(r, "Clear-Site-Data")));
+    }
+
+    /// <summary>A cookie whose session is gone, or was ended for everyone, is refused as one that never was, and keeps no session noted.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cookie_that_is_refused_empties_nothing_on_the_Windows_app(bool rowGone)
+    {
+        await using var app = AuthApp.Start(settings: ("INSTALL_KIND", "windows"));
+        await AuthTestKit.SetUpAdminAsync(app.Client());
+        var cookie = (await SessionKit.SignedInBeforeStartAsync(app, 1))[0];
+        await app.Db(async db =>
+        {
+            if (rowGone) db.RemoveRange(await db.Set<Session>().ToListAsync());
+            else (await db.Set<User>().SingleAsync()).EndAllSessions();
+            return await db.SaveChangesAsync();
+        });
+
+        using var refused = await SessionKit.Get(app, cookie);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Null(One(refused, "Clear-Site-Data"));
+    }
+
+    /// <summary>An error is written in place of the answer begun, whose headers are cleared first.</summary>
+    [Fact]
+    public async Task A_first_answer_that_is_an_error_empties_it_too()
+    {
+        await using var app = AuthApp.Start(settings: ("INSTALL_KIND", "windows"));
+        var list = new BrokenBudgetList();
+        app.Host.Interceptors.Add(list);
+        await AuthTestKit.SetUpAdminAsync(app.Client());
+        var cookie = (await SessionKit.SignedInBeforeStartAsync(app, 1))[0];
+        list.Broken = true;
+        using var broken = await SessionKit.Get(app, cookie, "/api/budgets");
+        using var next = await SessionKit.Get(app, cookie);
+
+        Assert.Equal((HttpStatusCode.InternalServerError, HttpStatusCode.OK), (broken.StatusCode, next.StatusCode));
+        Assert.Equal((ClearCache, null), (One(broken, "Clear-Site-Data"), One(next, "Clear-Site-Data")));
+    }
+
+    private sealed class BrokenBudgetList : DbCommandInterceptor
+    {
+        public bool Broken { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default) =>
+            Broken && command.CommandText.Contains("FROM \"Budgets\"", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("The test breaks this read.")
+                : ValueTask.FromResult(result);
+    }
+
+    [Fact]
+    public async Task On_a_server_a_signed_in_answer_never_empties_the_cache()
+    {
+        await using var app = AuthApp.Start(settings: ("INSTALL_KIND", "server"));
+        await AuthTestKit.SetUpAdminAsync(app.Client());
+        using var answer = await SessionKit.Get(app, (await SessionKit.SignedInBeforeStartAsync(app, 1))[0]);
+
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Null(One(answer, "Clear-Site-Data"));
+    }
+
+    /// <summary>The sign-in's own answer has just emptied it.</summary>
+    [Fact]
+    public async Task After_a_password_sign_in_the_next_answer_does_not_empty_it_again()
+    {
+        await using var app = AuthApp.Start(settings: ("INSTALL_KIND", "windows"));
+        await AuthTestKit.SetUpAdminAsync(app.Client());
+        var client = app.Client();
+        using var signIn = await client.PostAsJsonAsync("/api/auth/login", new { username = AuthTestKit.AdminUsername, password = AuthTestKit.AdminPassword });
+        using var next = await client.GetAsync("/api/auth/me");
+
+        Assert.Equal((HttpStatusCode.NoContent, HttpStatusCode.OK), (signIn.StatusCode, next.StatusCode));
+        Assert.Equal((ClearCache, null), (One(signIn, "Clear-Site-Data"), One(next, "Clear-Site-Data")));
     }
 
     private static IEnumerable<string> Sources(string folder) =>

@@ -34,6 +34,7 @@ public class TrayWordsTests
         { nameof(TrayWords.BackupAskDefault), string.Format(TrayWords.BackupAskDefault, InstallIds.DefaultBackupFolderShown) },
         { nameof(TrayWords.BackupNotSet), TrayWords.BackupNotSet },
         { nameof(TrayWords.LastBackupFailed), TrayWords.LastBackupFailed },
+        { nameof(TrayWords.PortHeldElsewhere), string.Format(TrayWords.PortHeldElsewhere, DisplayName) },
         { nameof(TrayWords.UpdateReady), string.Format(TrayWords.UpdateReady, DisplayName) },
         { nameof(TrayWords.UpdateFailed), string.Format(TrayWords.UpdateFailed, DisplayName) },
         { nameof(TrayWords.ResetDone), TrayWords.ResetDone },

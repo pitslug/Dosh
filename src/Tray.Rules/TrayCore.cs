@@ -56,8 +56,6 @@ public sealed class TrayCore : IDisposable
     private ServerState state = ServerState.Idle;
     private PendingExit pendingExit = PendingExit.None;
     private bool openBrowserWhenUp;
-    /// <summary>Whether the tray a Restart to update starts again opens the browser: not when the web page asked for it.</summary>
-    private bool restartOpensBrowser = true;
     private bool exiting;
     private bool applyOnQuit = true;
     private bool quitWhileExiting;
@@ -241,11 +239,37 @@ public sealed class TrayCore : IDisposable
         if (openBrowserWhenUp)
         {
             openBrowserWhenUp = false;
-            log.Write("Opening the browser.");
-            desktop.OpenBrowser(PageAddress.New(Settings().Port ?? Ports.First));
+            OpenPages(Settings().Port ?? Ports.First, asked: false);
         }
         AskAboutBackupsOnce();
         BackUpIfDue();
+    }
+
+    /// <summary>
+    /// Opens the pages in the browser, the server having answered: the one place that does. Not while another program still
+    /// holds a connection a browser made at the port, which the browser could send the page's request over
+    /// (docs/SPEC.md 4.34 "Pages left behind"): then it says so, in a question of its own to someone who has just
+    /// <paramref name="asked"/>, since Windows may show no notification.
+    /// </summary>
+    private void OpenPages(int port, bool asked)
+    {
+        try
+        {
+            if (server is { } run && desktop.PortHeldElsewhere(port, run.Id))
+            {
+                log.Write("The browser was not opened: another program holds a connection at the server's port.");
+                var words = string.Format(CultureInfo.InvariantCulture, TrayWords.PortHeldElsewhere, displayName);
+                if (!asked || dialogsOpen > 0) Notify(words);
+                else Modal(() => { dialogs.Tell(words); return true; });
+                return;
+            }
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            log.Write("Windows did not say who holds connections at the server's port.");
+        }
+        log.Write("Opening the browser.");
+        desktop.OpenBrowser(PageAddress.New(port));
     }
 
     private void OnExitedOnItsOwn(IServerRun run, int code)
@@ -362,10 +386,8 @@ public sealed class TrayCore : IDisposable
     /// when judged, or once its answer is written (the answer is then taken back), is ignored: the server has stopped
     /// waiting. Busy checking means no (owner, 19 December 2026): during a check the answer is "checking" and nothing is
     /// done, then or later. While a Restart to update is already under way the answer is "taken" with the version it installs,
-    /// and nothing more is done but this: the tray that starts again opens no browser tab, since the page that asked reloads
-    /// itself (a menu-started restart's included; an answer taken back changes nothing). Otherwise the tray takes a request only when it acts on it at once: "taken" with the version
-    /// it installs, then Restart to update with all its rules, the tray that starts again opening no browser tab. Leaving,
-    /// a password reset, no update ready, no readable request id, or an answer that cannot be written: no answer at all.
+    /// and nothing more is done. Otherwise the tray takes a request only when it acts on it at once: "taken" with the version
+    /// it installs, then Restart to update with all its rules. Leaving, a password reset, no update ready, no readable request id, or an answer that cannot be written: no answer at all.
     /// </summary>
     public void UpdateEventSignalled()
     {
@@ -389,8 +411,6 @@ public sealed class TrayCore : IDisposable
             {
                 if (!Answer(() => UpdateState.WriteTaken(configFolder, installing, request), Late)) return;
                 log.Write("The update the page asked for is already being installed.");
-                // A page has asked and reloads itself: the tray started again opens no tab, a menu restart's included.
-                restartOpensBrowser = false;
                 return;
             }
             if (Leaving || resetInProgress)
@@ -410,7 +430,7 @@ public sealed class TrayCore : IDisposable
                 return;
             }
             if (!Answer(() => UpdateState.WriteTaken(configFolder, version, request), Late)) return;
-            RestartToUpdate(openBrowser: false);
+            RestartToUpdate();
         });
     }
 
@@ -489,14 +509,11 @@ public sealed class TrayCore : IDisposable
     }
 
     /// <summary>Restart to update, from the menu or the Update ready notice: only while an update is ready and no check runs.</summary>
-    public void RestartToUpdate() => RestartToUpdate(openBrowser: true);
-
-    private void RestartToUpdate(bool openBrowser)
+    public void RestartToUpdate()
     {
         if (Leaving || !updates.IsReady || updates.IsChecking) return;
         StopOpenRequests();
         pendingExit = PendingExit.RestartToUpdate;
-        restartOpensBrowser = openBrowser;
         log.Write("Restart to update.");
         leaves++;
         dialogs.CloseAll();
@@ -521,7 +538,7 @@ public sealed class TrayCore : IDisposable
         if (pending == PendingExit.RestartToUpdate)
         {
             log.Write("Applying the update and starting again.");
-            if (!updates.ApplyAndRestart(restartOpensBrowser))
+            if (!updates.ApplyAndRestart())
             {
                 if (quitWhileExiting)
                 {
@@ -534,7 +551,8 @@ public sealed class TrayCore : IDisposable
                 log.Write("Restart to update could not start the update; the server starts again.");
                 exiting = false;
                 pendingExit = PendingExit.None;
-                restartOpensBrowser = true;
+                // The pages open all the same: a page that asked for the update has stopped, and says one will.
+                openBrowserWhenUp = true;
                 desktop.TakeOpenRequests(true);
                 server?.Dispose();
                 server = null;
@@ -824,7 +842,7 @@ public sealed class TrayCore : IDisposable
         switch (state)
         {
             case ServerState.Running:
-                if (Settings().Port is { } port) desktop.OpenBrowser(PageAddress.New(port));
+                if (Settings().Port is { } port) OpenPages(port, asked: true);
                 break;
             case ServerState.Stopped:
                 break;

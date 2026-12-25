@@ -23,7 +23,8 @@ internal sealed class TrayDialogs(string displayName, Action openLogsFolder) : I
 
     public ResetRequest? AskReset(Func<string?> refuseNow) => ResetDialog.Ask(displayName, refuseNow);
 
-    public void Tell(string text) => MessageBox.Show(text, displayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    /// <summary>A question with one answer, never a message box: that opens behind the window in use, and CloseAll cannot close it.</summary>
+    public void Tell(string text) => Question.Ask(displayName, text, ["OK"]);
 
     public void CloseAll() => OpenDialogs.CloseAll();
 }

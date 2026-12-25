@@ -55,29 +55,20 @@ document.addEventListener('DOMContentLoaded', () => {
   if (UPDATE_CHECK !== 'checking') return;
   setTimeout(() => { const q = new URLSearchParams(location.search); q.set('check', UPDATE_KIND ? 'found' : 'uptodate'); if (UPDATE_KIND) q.delete('check'); location.search = q.toString(); }, 1800);
 });
-/* Installing: a screen of its own while Dosh restarts. Each step follows what the page can see (docs/SPEC.md 4.36):
-   Closing until the server stops answering, Installing while it does not answer (the new version also upgrades the
-   budget then), Opening once it answers with the new version, then the page reloads. &phase=closing | installing |
-   opening | slow holds one moment; without it the mock-up plays them through. */
-const UPDATE_STEPS = [
-  ['closing', 'Closing Dosh'],
-  ['installing', `Installing ${NEW_VERSION}`],
-  ['opening', 'Opening your budget'],
-];
+/* Installing (docs/SPEC.md 4.36, owner 26 December 2026): the page that asked stops and shows only this. The tray opens Dosh
+   in a new tab once it is back, and this one then closes itself where the browser allows. &phase=installing | opened | slow
+   holds one moment; without it the mock-up plays them through. */
 function updatingScreenHtml(phase) {
-  const at = UPDATE_STEPS.findIndex(([k]) => k === (phase === 'slow' ? 'installing' : phase));
-  const items = UPDATE_STEPS.map(([k, label], i) => {
-    const state = i < at ? 'done' : i === at ? 'now' : 'later';
-    const mark = state === 'done' ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-      : state === 'now' ? '<span class="spin" aria-hidden="true"></span>' : '<span class="us-wait" aria-hidden="true"></span>';
-    return `<li class="${state}"${state === 'now' ? ' aria-current="step"' : ''}>${mark}<span>${label}</span></li>`;
-  }).join('');
-  const slow = phase === 'slow' ? `<p class="us-slow">This is taking longer than usual. Dosh may be upgrading a large budget; it opens as soon as it is ready.</p>` : '';
-  return `<div class="update-screen" role="dialog" aria-modal="true" aria-labelledby="us-t"><div class="us-card"><img class="us-logo" src="assets/favicon.svg" alt=""><h1 id="us-t">Updating to ${NEW_VERSION}</h1><ol class="us-steps" aria-live="polite">${items}</ol><p class="us-safe">Your budget is copied before the new version opens it.</p>${slow}</div></div>`;
+  const opened = phase === 'opened';
+  const mark = opened ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    : '<span class="spin" aria-hidden="true"></span>';
+  const safe = opened ? '' : '<p class="us-safe">Your budget is copied before the new version opens it.</p>';
+  const slow = phase === 'slow' ? '<p class="us-slow">If Dosh has not opened, open it from the Start menu.</p>' : '';
+  return `<main class="update-screen"><div class="us-card"><img class="us-logo" src="assets/favicon.svg" alt=""><h1 tabindex="-1">Updating to ${NEW_VERSION}</h1><p class="us-line" role="status">${mark}<span>Dosh ${opened ? 'is open' : 'will open'} in a new tab. You can close this one.</span></p>${safe}${slow}</div></main>`;
 }
 function updatingVeilHtml() {
   if (UPDATE_KIND !== 'windows' || UPDATE_STEP !== 'restarting') return '';
-  return updatingScreenHtml(UPDATE_PARAMS.get('phase') || 'closing');
+  return updatingScreenHtml(UPDATE_PARAMS.get('phase') || 'installing');
 }
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('[data-update]');
@@ -91,11 +82,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (UPDATE_KIND === 'windows' && UPDATE_STEP === 'restarting') {
     document.body.insertAdjacentHTML('beforeend', updatingVeilHtml());
     if (!UPDATE_PARAMS.get('phase')) {
-      // Plays the three steps through, then the page "reloads" on the new version.
+      // Plays the new tab opening. That tab is &step=updated.
       const show = phase => document.querySelector('.update-screen').outerHTML = updatingScreenHtml(phase);
-      setTimeout(() => show('installing'), 1500);
-      setTimeout(() => show('opening'), 5500);
-      setTimeout(() => { const q = new URLSearchParams(location.search); q.set('step', 'updated'); location.search = q.toString(); }, 7000);
+      setTimeout(() => show('opened'), 5500);
     }
   }
   if (UPDATE_KIND === 'windows' && UPDATE_STEP === 'updated') setTimeout(() => toast(`Dosh is now ${NEW_VERSION}`), 300);

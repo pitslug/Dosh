@@ -24,9 +24,9 @@ public class TrayArgumentsTests
     }
 
     [Fact]
-    public void A_start_after_the_pages_install_opens_nothing()
+    public void A_start_from_an_earlier_version_whose_page_loads_itself_again_opens_nothing()
     {
-        var args = TrayArguments.Parse([UpdateRules.NoBrowserArgument], out _)!;
+        var args = TrayArguments.Parse([TrayArguments.WithoutBrowser], out _)!;
 
         Assert.True(args.NoBrowser);
         Assert.False(args.StartedAtSignIn);
@@ -36,7 +36,7 @@ public class TrayArgumentsTests
     [Fact]
     public void Arguments_it_does_not_know_are_left_alone()
     {
-        var args = TrayArguments.Parse(["--veloapp-something", UpdateRules.NoBrowserArgument], out var refusal)!;
+        var args = TrayArguments.Parse(["--veloapp-something", TrayArguments.WithoutBrowser], out var refusal)!;
 
         Assert.Null(refusal);
         Assert.True(args.NoBrowser);

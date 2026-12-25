@@ -1,29 +1,31 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * Install (docs/SPEC.md 4.36): what the page knows about an update it asked for. The version running before Install
- * (`from`) and the version the tray's answer named (`to`, Install's 202) are carried across the installing screen's reload
- * in session storage, under `INSTALLING_KEY` alone, so the page that loads after it can say "{app} is now X" or show the
- * installing screen again; nothing else is stored. Both come from Install's answer, never the cached version read. A server back on any version other than `from` has installed (updates never
- * go back a version, so it is newer); back on `from`, it did not. In memory, for the life of the page: what the installing
- * screen is showing (`installing`), and a version that did not install (`failed`). Only this module reads or writes the key.
+ * Install (docs/SPEC.md 4.36): what a page knows about an update. The page that asked stops for good once the tray has taken
+ * it: nothing holds the server's address while the update installs, so another program could answer there, and a page that
+ * asks nothing and loads nothing cannot be answered by it. The tray opens the app in a new tab once its own server is back,
+ * and that tab says how it went.
+ *
+ * One local storage key, `INSTALLING_KEY`, carries the version before and the one asked for (Install's answer, never the
+ * cached version read) from the one tab to the other. The tab the tray opened takes it away as it loads, which is how the old
+ * tab hears that the app is open. Only this module reads or writes it.
  */
 export const INSTALLING_KEY = 'update-installing';
 
 /** The version running before Install, and the one the tray said it installs. */
-export interface Installing { from: string; to: string }
+export interface Asked { from: string; to: string }
 
 export interface InstallState {
-  /** What the installing screen is showing, or null when it is closed. */
-  installing: Installing | null;
-  /** The version that did not install (the server came back on the version before), or null. */
+  /** What this page asked for and has stopped for, or null. `app` is the app's name; `opened`, that a new tab has it. */
+  installing: { to: string; app: string; opened: boolean } | null;
+  /** The version that did not install (the app came back on the version before), or null. */
   failed: string | null;
 }
 
 const NOTHING: InstallState = { installing: null, failed: null };
 let state: InstallState = NOTHING;
-/** The key has been settled for this page: once per load, never while this page is installing. */
-let settled = false;
+/** In the tab the tray opened: what was asked for, until the running version says how it went. */
+let asked: Asked | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: InstallState) {
@@ -31,18 +33,9 @@ function set(next: InstallState) {
   for (const listener of listeners) listener();
 }
 
-function storage(): Storage | null {
-  try { return window.sessionStorage; } catch { return null; }
-}
-function remember(record: Installing | null) {
+function recalled(): Asked | null {
   try {
-    if (record === null) storage()?.removeItem(INSTALLING_KEY);
-    else storage()?.setItem(INSTALLING_KEY, JSON.stringify(record));
-  } catch { /* storage refused: the page simply says nothing after the reload */ }
-}
-function recalled(): Installing | null {
-  try {
-    const value: unknown = JSON.parse(storage()?.getItem(INSTALLING_KEY) ?? 'null');
+    const value: unknown = JSON.parse(window.localStorage.getItem(INSTALLING_KEY) ?? 'null');
     if (typeof value !== 'object' || value === null) return null;
     const { from, to } = value as Record<string, unknown>;
     return typeof from === 'string' && typeof to === 'string' ? { from, to } : null;
@@ -54,39 +47,39 @@ function recalled(): Installing | null {
 /** The state now. */
 export const readInstall = (): InstallState => state;
 
-/** The tray took Install: remember the version before and the one it installs across the reload, and show the screen. */
-export function startInstalling(from: string, to: string) {
-  const record = { from, to };
-  remember(record);
-  set({ installing: record, failed: null });
+/** The tray took Install: this page stops. A box the person was in is left first, so one that saves on leaving still does. */
+export function startInstalling(answer: Asked, app: string) {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  try {
+    window.localStorage.setItem(INSTALLING_KEY, JSON.stringify({ from: answer.from, to: answer.to }));
+  } catch { /* storage refused: neither tab hears of the other */ }
+  set({ installing: { to: answer.to, app, opened: false }, failed: null });
 }
 
-/** The server came back on the version before: close the screen, say it did not install, forget the key. */
-export function installFailed() {
-  const version = state.installing?.to ?? null;
-  remember(null);
-  set({ installing: null, failed: version });
+/** This page is one the tray opened: it takes up what was asked for, and the page that asked hears that the app is open. */
+export function openedByTray() {
+  asked = recalled();
+  try { window.localStorage.removeItem(INSTALLING_KEY); } catch { /* storage refused */ }
+}
+
+/** Another tab has changed the browser's storage: when it took the key away, the app is open there. */
+export function storageChanged(event: StorageEvent) {
+  if (event.key === INSTALLING_KEY && event.newValue === null && state.installing !== null) {
+    set({ ...state, installing: { ...state.installing, opened: true } });
+  }
 }
 
 /**
- * Once per page load, once the page has the running version (never while this page is installing): what to say about an
- * install the page before the reload asked for. `{ updated }` with the running version when it is not the version before
- * (the key forgotten); `resumed` when it is: the installing screen shows again and its own rules (the 30 seconds, the
- * server seen gone) judge, the key kept; null when nothing was installing.
+ * Once this page has the running version: the version to say the app is now, when the update the tray opened it after is in,
+ * or null. Back on the version before, it did not install (`failed`). Any other version has: updates never go back one.
  */
-export function settleAfterLoad(running: string): { updated: string } | 'resumed' | null {
-  if (settled || state.installing !== null) return null;
-  settled = true;
-  let present = false;
-  try { present = storage()?.getItem(INSTALLING_KEY) != null; } catch { present = false; }
-  if (!present) return null;
-  const record = recalled();
-  if (record === null || running !== record.from) {
-    remember(null);
-    return record === null ? null : { updated: running };
-  }
-  set({ installing: record, failed: null });
-  return 'resumed';
+export function settleAfterLoad(running: string): string | null {
+  const was = asked;
+  asked = null;
+  if (was === null) return null;
+  if (running !== was.from) return running;
+  set({ installing: null, failed: was.to });
+  return null;
 }
 
 /** The state, drawn again when it changes. */
@@ -99,6 +92,6 @@ export function useUpdateInstall(): InstallState {
 
 /** Tests only: back to nothing, as a fresh page. */
 export function resetUpdateInstall() {
-  settled = false;
+  asked = null;
   set(NOTHING);
 }

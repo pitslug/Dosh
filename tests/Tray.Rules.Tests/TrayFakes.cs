@@ -184,9 +184,6 @@ public sealed class FakeReleases : IReleaseSource
 
     public List<(string Version, bool Restart)> Applies { get; } = [];
 
-    /// <summary>The arguments each apply gives the tray it starts again, in the order of <see cref="Applies"/>.</summary>
-    public List<IReadOnlyList<string>> ApplyArguments { get; } = [];
-
     public IReadyUpdate? PendingRestart { get; set; }
 
     public Task<IFoundUpdate?> CheckForUpdatesAsync()
@@ -239,10 +236,9 @@ public sealed class FakeReleases : IReleaseSource
 
     public void ReleaseDownload() => heldDownload?.TrySetResult();
 
-    public void Apply(IReadyUpdate ready, bool restart, IReadOnlyList<string> restartArguments)
+    public void Apply(IReadyUpdate ready, bool restart)
     {
         Applies.Add((ready.Version, restart));
-        ApplyArguments.Add(restartArguments);
         if (FailApplies is { } fail) throw fail;
     }
 
@@ -301,7 +297,14 @@ public sealed class FakeDialogs : ITrayDialogs
         return Reset(refuseNow);
     }
 
-    public void Tell(string text) => Told.Add(text);
+    /// <summary>Runs while a <see cref="Tell"/> is on screen.</summary>
+    public Action? WhileTelling { get; set; }
+
+    public void Tell(string text)
+    {
+        Told.Add(text);
+        WhileTelling?.Invoke();
+    }
 
     public void CloseAll() => ClosedAll++;
 }
@@ -351,6 +354,18 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
     public void UpdateRequestAnswered() => UpdateRequestsAnswered++;
 
     public bool PortIsFree(int port) => !Taken.Contains(port);
+
+    /// <summary>The processes other than the server holding a connection at a port, or null when Windows does not say.</summary>
+    public HashSet<int>? HoldingPort { get; set; } = [];
+
+    /// <summary>Each question of <see cref="PortHeldElsewhere"/>: the port and the server's process.</summary>
+    public List<(int Port, int Server)> HoldersAsked { get; } = [];
+
+    public bool PortHeldElsewhere(int port, int serverProcess)
+    {
+        HoldersAsked.Add((port, serverProcess));
+        return (HoldingPort ?? throw new System.ComponentModel.Win32Exception()).Any(p => p != serverProcess);
+    }
 
     public void Close() => Closed = true;
 
