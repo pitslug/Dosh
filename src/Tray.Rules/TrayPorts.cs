@@ -100,7 +100,8 @@ public interface ITrayDesktop
     /// <summary>A notification; called only while the tray is open.</summary>
     void Notify(string text);
 
-    void OpenBrowser(int port);
+    /// <summary>Opens an address <see cref="PageAddress.New"/> made in the default browser.</summary>
+    void OpenBrowser(string address);
 
     /// <summary>
     /// The tray has written its answer to the web page's update request: sets the update-answered event the server waits on

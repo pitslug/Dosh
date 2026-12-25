@@ -1,7 +1,9 @@
+using Budgeting.Api.About;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Budgeting.Api.PhoneWeb;
+using Budgeting.Api.WebClient;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -97,7 +99,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext http, SignInSettingsService settings,
-        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, SecondFactorService factors, TimeProvider time, CancellationToken ct)
+        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, SecondFactorService factors, InstallSettings install, TimeProvider time, CancellationToken ct)
     {
         if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off", "Password sign-in is turned off. Use single sign-on.");
@@ -180,6 +182,8 @@ public static class AuthEndpoints
         throttle.RecordSuccess(normalised, address);
         await SignInAsync(http, user, sessionId);
         AppEvents.SignInSucceeded(logger, user.Id, address);
+        // The address may have been another program's before (docs/SPEC.md 4.34 "Pages left behind").
+        if (install.Kind == InstallKind.Windows) ServiceWorkerFeature.ClearCache(http.Response);
         return Results.NoContent();
     }
 

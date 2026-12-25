@@ -49,12 +49,23 @@ public abstract class HostFilteringTests : IDisposable
     }
 
     private Task<HttpResponseMessage> GetAsync(string baseAddress, string? forwardedHost = null, string path = "/api/health",
-        HttpMethod? method = null)
+        HttpMethod? method = null, bool serviceWorker = false)
     {
         var client = _app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(baseAddress), AllowAutoRedirect = false });
         var request = new HttpRequestMessage(method ?? HttpMethod.Get, path);
         if (forwardedHost is not null) request.Headers.Add("X-Forwarded-Host", forwardedHost);
+        if (serviceWorker) request.Headers.Add("Service-Worker", "script");
         return client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task A_service_workers_script_is_answered_only_under_the_allowed_name()
+    {
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync("http://127.0.0.1:47815", path: "/sw.js", serviceWorker: true)).StatusCode);
+
+        var refused = await GetAsync("http://evil.example", path: "/sw.js", serviceWorker: true);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.False(refused.Headers.Contains("Clear-Site-Data"));
     }
 
     [Fact]
