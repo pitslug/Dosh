@@ -9,7 +9,7 @@ import { signInErrorText } from '../web/src/labels';
 import { useBack } from './src/back';
 import { openFullSite } from './src/fullSite';
 import { readReturn } from './src/handover';
-import { CANT_REACH, wasRefused } from './src/refused';
+import { CANT_REACH } from './src/refused';
 import { readServerAddress } from './src/server';
 import { SignedIn } from './src/SignedIn';
 import { CodeBox, useAskedFocus } from './src/ui/CodeBox';
@@ -17,7 +17,7 @@ import { Mark } from './src/ui/Mark';
 import { Button, Icon } from './src/ui/parts';
 import { C, F } from './src/ui/theme';
 import { leaveToSignOn, takeRefusal } from './src/webSignOn';
-import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies, saveServer, savedServer, signInWith, signOut, signOutOnWeb, swap, takeTrip, whoIs } from './src/session';
+import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies, saveServer, savedServer, signInAnswered, signInWith, signOut, signOutOnWeb, swap, takeTrip, whoIs, type Who } from './src/session';
 
 /**
  * Step 1 of docs/SPEC.md 4.41: connect, sign in either way, stay signed in. The budget's screens take the last one's place. On
@@ -43,6 +43,8 @@ const NOT_FINISHED = 'That sign-in did not finish. Start again.';
 /** A sign-out that may not have worked: with no answer, or with the server's own words when it refused (docs/SPEC.md 4.44). */
 const stillIn = (refused: string) => (refused ? `${refused} You may still be signed in.` : "Your server didn't answer. You may still be signed in.");
 const web = Platform.OS === 'web';
+/** Where a sign-in that was not refused ends; `nobody`, when the server says it signed nobody in. */
+const after = <N,>(server: string, who: Who, nobody: N): Screen | N => (who === 'unknown' ? { at: 'unreachable', server } : who ? { at: 'in', server, me: who } : nobody);
 const SIGN_IN_FAILED = 'Single sign-on did not complete. Try again.';
 
 export default function App() {
@@ -82,20 +84,19 @@ export default function App() {
     return Object.assign(end, { still });
   }, []);
 
-  /**
-   * Leaves for another page, unless something is on its way: a new turn drops the answer, never the session it may have started,
-   * so a page left in the middle would say nobody is signed in while somebody is (docs/SPEC.md 4.45).
-   */
-  const go = (next: Screen) => { if (!working.current) step(false, next); };
-  /** The password sign-in last sent, done once it is answered. */
-  const sending = useRef<Promise<void> | null>(null);
+  // A sign-in page, the code step included, shows only once the server has said, after the last sign-in sent, that nobody is
+  // signed in (docs/SPEC.md 4.45). Until it has, the page is 'unreachable', whose Try again asks.
 
-  /** Where an address stands: signed in, the sign-in page, or no answer. */
-  const look = useCallback(async (at: string): Promise<Screen> => {
+  /** Leaves for another page, unless something is on its way: a new turn drops the answer, never the session it may have started. */
+  const go = (next: Screen) => { if (!working.current) step(false, next); };
+
+  /** Where an address stands: signed in, the sign-in page, or no answer. `known` is its config, when that was just read. */
+  const look = useCallback(async (at: string, known?: AuthConfig): Promise<Screen> => {
+    await signInAnswered();
     try {
       const there = apiFor(at);
       const me = await whoIs(there);
-      return me ? { at: 'in', server: at, me } : { at: 'signIn', server: at, config: await configOf(there) };
+      return me ? { at: 'in', server: at, me } : { at: 'signIn', server: at, config: known ?? await configOf(there) };
     } catch {
       return { at: 'unreachable', server: at };
     }
@@ -115,12 +116,12 @@ export default function App() {
     if (back.kind === 'other') return false;
     const trip = await takeTrip();
     if (!trip) return false;
-    if (sending.current) await sending.current; // its session would otherwise start behind the page this ends at
+    await signInAnswered(); // its session would otherwise start behind the page this ends at
     const end = step(true);
     let why = NOT_FINISHED;
     try {
-      const me = back.kind === 'code' ? await swap(apiFor(trip.server), back.code, trip.verifier) : null;
-      if (me) { end({ at: 'in', server: trip.server, me }); return true; }
+      const now = back.kind === 'code' ? after(trip.server, await swap(apiFor(trip.server), back.code, trip.verifier), null) : null;
+      if (now) { end(now); return true; }
       if (back.kind === 'refused') why = signInErrorText(back.error) || SIGN_IN_FAILED;
     } catch (e) {
       why = errorText(e);
@@ -170,16 +171,11 @@ export default function App() {
     if (!end.still()) return;
     try {
       await saveServer(to.url);
-      end({ at: 'signIn', server: to.url, config });
     } catch {
       end(null, 'This phone could not keep the address. Try again.');
+      return;
     }
-  }
-
-  function send(name: string, secret: string, code?: string) {
-    const going = signInWith(api, name, secret, code);
-    sending.current = going.then(() => undefined, () => undefined);
-    return going;
+    end(await look(to.url, config)); // someone may be signed in there already
   }
 
   async function signIn(config: AuthConfig) {
@@ -189,8 +185,8 @@ export default function App() {
     setSent((n) => n + 1);
     const end = step(true);
     try {
-      const me = await send(username.trim(), typed);
-      if (me) end({ at: 'in', server, me }); else end(null, NOT_FINISHED);
+      const who = await signInWith(api, username.trim(), typed);
+      end(after(server, who, null), who ? '' : NOT_FINISHED);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'second_factor_needed') end({ at: 'code', server, config, username: username.trim(), password: typed, backup: false, code: '', refused: false });
       else end(null, errorText(e));
@@ -204,13 +200,13 @@ export default function App() {
     const end = step(true);
     const first: Screen = { at: 'signIn', server: second.server, config: second.config };
     try {
-      const me = await send(second.username, second.password, second.code);
-      // The answer was lost and nobody is signed in: the code may be spent all the same.
-      end(me ? { at: 'in', server: second.server, me } : first, me ? '' : NOT_FINISHED);
+      const who = await signInWith(api, second.username, second.password, second.code);
+      // Nobody is signed in after a lost answer: the code may be spent all the same, so it starts again.
+      end(after(second.server, who, first), who ? '' : NOT_FINISHED);
     } catch (e) {
       // Wrong, too many, or a server that has lost its keys: a backup code still signs in, so the step stays.
       if (isCodeRefused(e)) end({ ...second, code: '', refused: true }, errorText(e));
-      else end(wasRefused(e) ? first : null, errorText(e));
+      else end(first, errorText(e));
       if (end.still()) setAsked((n) => n + 1);
     }
   }
@@ -238,6 +234,7 @@ export default function App() {
       await WebBrowser.openBrowserAsync(start, { createTask: false });
     } catch {
       await dropTrip().catch(() => undefined);
+      if (!end.still()) return; // a browser came back all the same, and its code is being swapped
       step(false)({ at: 'signIn', server, config }, 'This phone could not open a browser to sign in with.');
     }
   }
@@ -283,8 +280,8 @@ export default function App() {
           {screen.at === 'starting' && <ActivityIndicator color={C.nowBg} size="large" accessibilityLabel="Connecting" />}
           {screen.at === 'unreachable' && <>
             <Title>{CANT_REACH}</Title>
-            <Button dark label="Try again" onPress={() => { if (working.current) return; const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => arrive(end, now)); }} />
-            {!web && <Button dark ghost label="Use another address" onPress={() => go({ at: 'address' })} />}
+            <Button dark label="Try again" busy={busy} onPress={() => { if (working.current) return; const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => arrive(end, now)); }} />
+            {!web && <Button dark ghost label="Use another address" busy={busy} onPress={() => go({ at: 'address' })} />}
           </>}
           {screen.at === 'stillIn' && <>
             <Title>{stillIn(screen.refused)}</Title>

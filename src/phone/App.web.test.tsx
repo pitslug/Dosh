@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
 import { resetBackForTests } from './src/back';
 import { missing, noteSignIn } from './src/contractWatch';
@@ -357,6 +357,32 @@ describe('two-step sign-in on the web', () => {
     server.login = () => new Promise((done) => { answer = () => { server.signedIn = true; done(new Response(null, { status: 204 })); }; });
     type('481516');
     await move('back');
+    await act(async () => { answer(); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('taken, with no answer to who is signed in, ends at the page that asks again, not at a sign-in page', async () => {
+    await atCode();
+    server.me = noAnswer;
+    type('481516');
+    expect(await screen.findByText("Can't reach your server.")).toBeTruthy();
+    await settle(); // the step gives its history entry back
+    expect(screen.queryByLabelText(APP)).toBeNull();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(server.signedIn).toBe(true);
+    server.me = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('the page made again while a code is on its way waits for its answer', async () => {
+    await atCode();
+    let answer: () => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = () => { server.signedIn = true; done(new Response(null, { status: 204 })); }; });
+    type('481516');
+    await settle();
+    cleanup();
+    render(<App />);
+    await settle();
+    expect(screen.queryByLabelText('Password')).toBeNull();
     await act(async () => { answer(); });
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
   });

@@ -496,19 +496,6 @@ describe('two-step sign-in', () => {
     expect(await screen.findByText('That sign-in did not finish. Start again.')).toBeTruthy();
     expect(box('Password').props.value).toBe('');
   });
-  it('stays, the code still in its box, while the server gives no answer at all', async () => {
-    let down = true;
-    await atCode(() => (down ? lost() : inNow()));
-    server.me = () => (down ? Promise.reject(new TypeError('Network request failed')) : Promise.resolve(json(ME)));
-    await type('481516');
-    expect(await screen.findByText('Could not reach the server. Try again.')).toBeTruthy();
-    expect(box().props.value).toBe('481516');
-    await type('4815169'); // a seventh digit is no new code, so it sends nothing
-    expect(logins().filter((l) => l.code !== undefined)).toHaveLength(1);
-    down = false;
-    await press('Sign in');
-    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
-  });
   it('Back forgets what was typed on both steps', async () => {
     await atCode();
     await type('48');
@@ -591,6 +578,174 @@ describe('two-step sign-in', () => {
     await fireEvent(box(), 'selectionChange', { nativeEvent: { selection: { start: 0, end: 4 } } });
     await fireEvent(box(), 'selectionChange', { nativeEvent: { selection: { start: 4, end: 4 } } });
     expect(caret).not.toHaveBeenCalled();
+  });
+});
+
+// docs/SPEC.md 4.45: a sign-in page shows only once the server has said, after the last sign-in sent, that nobody is signed in.
+describe('while nobody knows who is signed in', () => {
+  const REACH = "Can't reach your server.";
+  const inNow = () => { server.signedIn = true; phone.jar = true; return new Response(null, { status: 204 }); };
+  const noMe = () => { server.me = () => Promise.reject(new TypeError('Network request failed')); };
+  const tick = () => act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  /** Neither step of signing in is on the page. */
+  const noSignIn = () => { expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull(); expect(screen.queryByText('Single sign-on')).toBeNull(); };
+  const trip = () => mockStore.set('trip', JSON.stringify({ server: SERVER, verifier: 'v'.repeat(43) }));
+
+  async function password() {
+    await fireEvent.changeText(await screen.findByLabelText('Username'), 'alex');
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'secret');
+    await press('Sign in');
+  }
+  async function code() {
+    const judge = server.login;
+    server.login = (sent) => (sent.code === undefined ? json({ status: 401, code: 'second_factor_needed', detail: 'Enter the code.' }, 401) : judge(sent));
+    await password();
+    await fireEvent.changeText(await screen.findByLabelText('Code from your authenticator app'), '481516');
+  }
+  async function swapped() { trip(); server.swap = () => server.login({} as SignIn) as Response; await arrive(`code=${CODE}`); }
+  const ways: [string, () => Promise<void>][] = [['password', password], ['code', code], ['single sign-on code', swapped]];
+
+  it.each(ways)('a %s taken, with no answer to who is signed in, ends at the page that asks again, not at a sign-in page', async (_, signIn) => {
+    await atSignIn();
+    server.login = () => { noMe(); return inNow(); };
+    await signIn();
+    expect(await screen.findByText(REACH)).toBeTruthy();
+    noSignIn();
+    expect(server.signedIn).toBe(true);
+    server.me = null;
+    await press('Try again');
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    agree();
+  });
+  it.each(ways)('a %s with no answer to anything ends there too, and Try again shows the sign-in page once nobody is signed in', async (_, signIn) => {
+    await atSignIn();
+    server.login = () => { noMe(); return lost(); };
+    await signIn();
+    expect(await screen.findByText(REACH)).toBeTruthy();
+    noSignIn();
+    server.me = null;
+    await press('Try again');
+    expect((await screen.findByLabelText('Password')).props.value).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
+    agree();
+  });
+  it('the same address typed again goes in, where the session is, and reads the server\'s sign-in once', async () => {
+    await atSignIn();
+    server.login = () => { noMe(); return inNow(); };
+    await password();
+    await screen.findByText(REACH);
+    await press('Use another address');
+    expect(screen.getByText('Connect to your Dosh')).toBeTruthy();
+    server.me = null; server.calls.length = 0;
+    await fireEvent.changeText(screen.getByLabelText('Server address'), 'a.example');
+    await press('Continue');
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    agree();
+    expect(server.calls.filter((c) => c === 'GET /auth/config')).toHaveLength(1);
+  });
+  it('an address whose server does not say who is signed in is kept, and asked again', async () => {
+    server.signedIn = true; noMe();
+    await render(<App />);
+    await fireEvent.changeText(await screen.findByLabelText('Server address'), 'a.example');
+    await press('Continue');
+    expect(await screen.findByText(REACH)).toBeTruthy();
+    expect(mockStore.get('server')).toBe(SERVER);
+    noSignIn();
+  });
+  it('an address with nobody signed in shows its sign-in page, its sign-in read once', async () => {
+    await render(<App />);
+    await fireEvent.changeText(await screen.findByLabelText('Server address'), 'a.example');
+    await press('Continue');
+    expect(await screen.findByLabelText('Password')).toBeTruthy();
+    agree();
+    expect(server.calls.filter((c) => c === 'GET /auth/config')).toHaveLength(1);
+  });
+  it.each(ways)('the page made again while a %s is on its way waits for its answer', async (_, signIn) => {
+    await atSignIn();
+    const slow = late();
+    server.login = slow.judge;
+    await signIn();
+    await tick();
+    await screen.unmount();
+    await render(<App />);
+    await tick();
+    expect(screen.getByLabelText('Connecting')).toBeTruthy();
+    noSignIn();
+    await slow.land(inNow);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    agree();
+  });
+  it('the page made again after a refused sign-in shows the sign-in page', async () => {
+    await atSignIn();
+    const slow = late();
+    server.login = slow.judge;
+    await password();
+    await screen.unmount();
+    await render(<App />);
+    await slow.land(() => json({ status: 401, detail: 'No match.' }, 401));
+    expect(await screen.findByLabelText('Password')).toBeTruthy();
+    agree();
+  });
+  it('the page made again clears no cookie a sign-in on its way has brought, though the last sign-out left its mark', async () => {
+    mockStore.set('signedOut', '1');
+    await atSignIn();
+    let me: () => void = () => undefined;
+    server.login = () => { inNow(); server.me = () => new Promise((done) => { me = () => done(json(ME)); }); return lost(); };
+    await password();
+    await tick();
+    await screen.unmount();
+    await render(<App />);
+    await tick();
+    server.me = null;
+    await act(async () => { me(); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(phone.jar).toBe(true);
+    agree();
+  });
+  it('a password taken takes the last sign-out\'s mark away, whoever answers after', async () => {
+    mockStore.set('signedOut', '1');
+    await atSignIn();
+    server.login = () => { noMe(); return inNow(); };
+    await password();
+    await screen.findByText(REACH);
+    server.me = null;
+    await screen.unmount();
+    await render(<App />);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('a browser that would not open does not put the sign-in page over a code being swapped', async () => {
+    let fail: () => void = () => undefined;
+    jest.mocked(WebBrowser.openBrowserAsync).mockReturnValue(new Promise((_, no) => { fail = () => no(new Error('gone')); }));
+    await atSignIn();
+    await press('Single sign-on');
+    await screen.findByText("Sign-in isn't finished");
+    const slow = late();
+    server.swap = slow.judge as never;
+    await arrive(`code=${CODE}`);
+    await waitFor(() => expect(server.calls).toContain('POST /auth/app/session'));
+    await act(async () => { fail(); });
+    await slow.land(inNow);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    agree();
+  });
+  it('the page that asks again is busy while a browser\'s code is being swapped', async () => {
+    noMe();
+    mockStore.set('server', SERVER);
+    await render(<App />);
+    await screen.findByText(REACH);
+    trip();
+    const slow = late();
+    server.swap = slow.judge as never;
+    await arrive(`code=${CODE}`);
+    await waitFor(() => expect(server.calls).toContain('POST /auth/app/session'));
+    for (const name of ['Try again', 'Use another address']) expect(screen.getByRole('button', { name })).toBeDisabled();
+    await press('Use another address');
+    expect(screen.queryByText('Connect to your Dosh')).toBeNull();
+    server.me = null;
+    await slow.land(inNow);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    agree();
   });
 });
 

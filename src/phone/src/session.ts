@@ -126,6 +126,7 @@ export async function signOutOnWeb(api: Api): Promise<{ at: 'out' } | { at: 'uns
 
 /** Run once as the app opens, before it asks the server anything. The web keeps no mark. */
 export async function beforeAnyRequest(): Promise<void> {
+  await signInAnswered(); // clearing the cookies would take its session, before its answer has taken the mark away
   if (!web && await read('signedOut')) await forgetCookies();
 }
 
@@ -134,19 +135,38 @@ const signedIn = () => remove('signedOut').catch(() => undefined);
 
 // ---------- signing in ----------
 
+/** Who is signed in after a sign-in was sent: null, the server says nobody; 'unknown', it has not said. */
+export type Who = Me | null | 'unknown';
+
+let sending: Promise<unknown> = Promise.resolve();
 /**
- * Sends a sign-in whose answer may be lost: the password or the code may have done its work, so with no answer who is signed in
- * decides (docs/SPEC.md 4.41). A refusal is thrown, with the server's words.
+ * Done once the sign-in last sent is answered or given up. It belongs to the process, not to the page, which Android may make
+ * again meanwhile. Whoever asks who is signed in waits for it first, except `thenWho`, which is what it waits for.
  */
-async function thenWho(api: Api, send: () => Promise<void>): Promise<Me | null> {
-  try {
-    await send();
-  } catch (e) {
-    if (wasRefused(e)) throw e;
-  }
-  const me = await whoIs(api);
-  if (me) await signedIn();
-  return me;
+export const signInAnswered = () => sending;
+
+/**
+ * Sends a sign-in, then asks who is signed in: its answer may be lost, and the password or the code have done its work all the
+ * same (docs/SPEC.md 4.41, 4.45). A refusal is thrown, with the server's words, and nothing else is.
+ */
+function thenWho(api: Api, send: () => Promise<void>): Promise<Who> {
+  const going = (async (): Promise<Who> => {
+    try {
+      await send();
+      await signedIn();
+    } catch (e) {
+      if (wasRefused(e)) throw e;
+    }
+    try {
+      const me = await whoIs(api);
+      if (me) await signedIn();
+      return me;
+    } catch {
+      return 'unknown';
+    }
+  })();
+  sending = going.catch(() => undefined);
+  return going;
 }
 /** `code` only after the server has answered `second_factor_needed` to the same name and password (docs/SPEC.md 4.45). */
 export const signInWith = (api: Api, username: string, password: string, code?: string) => thenWho(api, () => api.login({ username, password, ...(code !== undefined && { code }) }));
