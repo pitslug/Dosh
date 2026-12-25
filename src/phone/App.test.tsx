@@ -392,7 +392,7 @@ describe('two-step sign-in', () => {
     await atCode();
     const { props } = box(), style = StyleSheet.flatten(props.style);
     expect(props).toMatchObject({ autoComplete: 'one-time-code', textContentType: 'oneTimeCode', inputMode: 'numeric', autoFocus: true });
-    expect(style.color).toBe('transparent');
+    expect(style.color).toMatch(/^#[0-9a-f]{6}01$/); // not 'transparent': Android draws that black, between the drawn boxes
     expect(style.opacity).toBeUndefined(); // at 0 a phone may pass over it as hidden, and offer no Paste
     expect(props.caretHidden).toBeFalsy(); // Android offers no Paste on a box whose caret is hidden
     expect(props.maxLength).toBeUndefined(); // it would cut a pasted "123 456" short

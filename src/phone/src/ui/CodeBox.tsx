@@ -75,7 +75,7 @@ export function CodeBox({ value, onChange, wrong, asked, ...rest }: { value: str
 const ON_WEB = (web ? { outlineStyle: 'none', caretColor: 'transparent', transitionProperty: 'background-color, color', transitionDuration: '0s', transitionDelay: '100000s' } : {}) as object;
 
 const s = StyleSheet.create({
-  real: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, padding: 0, borderWidth: 0, backgroundColor: 'transparent', color: 'transparent', fontSize: 17 },
+  real: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, padding: 0, borderWidth: 0, backgroundColor: 'transparent', color: '#ffffff01', fontSize: 17 }, // the least there is: Android draws 'transparent' text black
   cells: { flexDirection: 'row', gap: 8 },
   place: { flex: 1, height: 60 }, // the edge is drawn inside it, so a wider one moves nothing
   cell: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.fieldEdge, borderRadius: 12, backgroundColor: C.field },
