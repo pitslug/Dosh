@@ -188,7 +188,7 @@ public sealed class LeftBehindPagesTests : IDisposable
     private static IEnumerable<string> Sources(string folder) =>
         from file in Directory.EnumerateFiles(Path.Combine(BankFeed.BankFeedApp.RepoRoot(), "src", folder), "*", new EnumerationOptions { RecurseSubdirectories = true })
         let parts = Path.GetRelativePath(BankFeed.BankFeedApp.RepoRoot(), file).Split(Path.DirectorySeparatorChar)
-        where !parts.Any(p => p is "node_modules" or "dist" or "android" or ".expo" or "bin" or "obj" or "wwwroot")
+        where !parts.Any(p => p is "node_modules" or "dist" or "dist-web" or "android" or ".expo" or "bin" or "obj" or "wwwroot")
         where Path.GetExtension(file) is ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".html" or ".json" or ".cs"
         select file;
 
