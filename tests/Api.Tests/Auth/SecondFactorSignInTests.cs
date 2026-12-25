@@ -136,7 +136,7 @@ public class SecondFactorSignInTests
         await using var _app = app;
         for (var i = 1; i <= 5; i++) await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Wrong(), from: $"203.0.113.{i}");
         await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next(), from: "198.51.100.9"),
-            HttpStatusCode.TooManyRequests, "second_factor_tries", TriesWords);
+            HttpStatusCode.TooManyRequests, "second_factor_tries", TriesWords, "code");
         Assert.Equal(HttpStatusCode.NoContent, (await LoginAsync(app, phone.Now, from: "198.51.100.9")).StatusCode);
     }
 

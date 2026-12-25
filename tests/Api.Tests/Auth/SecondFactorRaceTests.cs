@@ -149,6 +149,54 @@ public class SecondFactorRaceTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await SessionKit.Get(app, SessionKit.CookieFrom(between!)!)).StatusCode); // ended with the rest
     }
 
+    /// <summary>Its row is added after the off took the others away, so only the new session stamp refuses it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sign_in_past_the_code_when_it_is_turned_off_gets_a_cookie_refused_on_its_first_request(bool byAdministrator)
+    {
+        var (app, admin, clock) = await StartAsync();
+        await using var _app = app;
+        var id = await CreateUserAsync(admin, MemberName, MemberPassword);
+        var member = app.Client();
+        await Login(member, MemberName, MemberPassword);
+        var phone = await TurnOnAsync(member, clock, MemberPassword);
+        var code = phone.Next();
+        HttpResponseMessage? off = null;
+        app.Host.Interceptors.Add(new SaveHook(SaveHook.AddsASession, async () => off = byAdministrator
+            ? await PostJson(admin, $"/api/users/{id}/second-factor/off", new { currentPassword = AdminPassword })
+            : await SendAsync(member, HttpMethod.Post, Base + "/off", new { currentPassword = MemberPassword }, phone.BackupCodes[0])));
+
+        var response = await LoginAsync(app, code, MemberName, MemberPassword);
+
+        Assert.True(off!.IsSuccessStatusCode);
+        Assert.False(await IsOnAsync(app, id));
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SessionKit.Get(app, SessionKit.CookieFrom(response)!)).StatusCode);
+    }
+
+    /// <summary>Demoted after the cookie was judged and before the roster was read, so only reading them again refuses it.</summary>
+    [Fact]
+    public async Task An_administrator_demoted_before_the_roster_is_read_turns_nothing_off()
+    {
+        var (app, admin, clock) = await StartAsync();
+        await using var _app = app;
+        var id = await CreateUserAsync(admin, MemberName, MemberPassword);
+        var member = app.Client();
+        await Login(member, MemberName, MemberPassword);
+        await TurnOnAsync(member, clock, MemberPassword);
+        await CreateUserAsync(admin, "admin.two", "admin-two-likes-limes", isAdmin: true);
+        var two = await SessionKit.CookieAsync(app, "admin.two", "admin-two-likes-limes");
+        var adminId = await SessionKit.UserIdAsync(app, AdminUsername);
+        app.Host.Interceptors.Add(new AroundRosterRead(before: true, () => SessionKit.Patch(app, two, $"/api/users/{adminId}", new { isAdmin = false })));
+
+        var response = await PostJson(admin, $"/api/users/{id}/second-factor/off", new { currentPassword = AdminPassword });
+
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.False(await app.Db(db => db.Set<User>().Where(u => u.Id == adminId).Select(u => u.IsAdmin).SingleAsync()));
+        Assert.True(await IsOnAsync(app, id));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

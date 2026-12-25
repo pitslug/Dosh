@@ -87,7 +87,7 @@ public sealed class FreshSignIn(PasswordHasher hasher, PasswordHashingGate gate,
         await factors.SpendAsync(user.Id, code, CodePurpose.FreshSignIn, address, ct) switch
         {
             CodeOutcome.Right => null,
-            CodeOutcome.TooMany => SecondFactorProblem.Tries(),
+            CodeOutcome.TooMany => SecondFactorProblem.Tries(freshSignIn: needs),
             CodeOutcome.Unreadable => Refused(needs, SecondFactorProblem.UnreadableWords, SecondFactorProblem.UnreadableCode),
             _ => Refused(needs, SecondFactorProblem.WrongWords, SecondFactorProblem.WrongCode),
         };

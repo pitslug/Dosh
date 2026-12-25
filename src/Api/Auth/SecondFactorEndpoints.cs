@@ -32,8 +32,9 @@ internal static class SecondFactorProblem
 
     public static IResult Unreadable() => Of(StatusCodes.Status401Unauthorized, "Codes cannot be checked", UnreadableCode, UnreadableWords);
 
-    public static IResult Tries() => Of(StatusCodes.Status429TooManyRequests, "Too many attempts", TriesCode,
-        "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.");
+    /// <summary><paramref name="freshSignIn"/>: at a fresh sign-in, what it asked for, as its 403s carry, so the client keeps those boxes open.</summary>
+    public static IResult Tries(string? freshSignIn = null) => Of(StatusCodes.Status429TooManyRequests, "Too many attempts", TriesCode,
+        "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.", freshSignIn);
 
     /// <summary>Too many wrong codes while setting it up: there is no backup code yet, and the person is signed in.</summary>
     public static IResult SetUpTries() => Of(StatusCodes.Status429TooManyRequests, "Too many attempts", TriesCode, "Too many wrong codes. Wait a few minutes and try again.");
@@ -49,8 +50,12 @@ internal static class SecondFactorProblem
 
     public static IResult StartAgain() => Of(StatusCodes.Status409Conflict, "Start again", StartAgainCode, "That set-up has run out. Start again and scan the new picture.");
 
-    private static IResult Of(int status, string title, string code, string detail) =>
-        Results.Problem(title: title, detail: detail, statusCode: status, extensions: new Dictionary<string, object?> { ["code"] = code });
+    private static IResult Of(int status, string title, string code, string detail, string? freshSignIn = null)
+    {
+        var extensions = new Dictionary<string, object?> { ["code"] = code };
+        if (freshSignIn is not null) extensions["freshSignIn"] = freshSignIn;
+        return Results.Problem(title: title, detail: detail, statusCode: status, extensions: extensions);
+    }
 }
 
 /// <summary>

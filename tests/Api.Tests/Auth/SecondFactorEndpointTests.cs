@@ -336,6 +336,7 @@ public class SecondFactorEndpointTests
             ($"Two-step sign-in turned on {id} unknown", 1),
             ($"Two-step sign-in code wrong {id} {address}", 1 + CodeThrottle.MaxWrong), // one signing in, the rest at the fresh sign-in
             ($"Two-step sign-in backup code used {id} {address} 9 left", 1),
+            ($"Password sign-in succeeded {id} {address}", 2), // the backup code's and the app's, never one refused for its code
             ($"Two-step sign-in: too many wrong codes {id} {address}", 1),
             ($"Two-step sign-in turned off by an administrator {id} {adminId} unknown", 1),
             ($"Two-step sign-in turned off {adminId} unknown", 1),

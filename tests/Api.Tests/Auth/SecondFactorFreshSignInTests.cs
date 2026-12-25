@@ -245,6 +245,19 @@ public class SecondFactorFreshSignInTests
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Now, from: "198.51.100.9")).StatusCode); // not spent by the refusal
     }
 
+    [Fact]
+    public async Task Too_many_wrong_codes_name_the_same_boxes_as_a_wrong_one_does()
+    {
+        const string tries = "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.";
+        var (app, admin, phone, _) = await StartWithItOnAsync();
+        await using var _app = app;
+        for (var i = 0; i < CodeThrottle.MaxWrong; i++) await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Wrong());
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next()),
+            HttpStatusCode.TooManyRequests, "second_factor_tries", tries, "code");
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/off", new { currentPassword = AdminPassword }, phone.Now),
+            HttpStatusCode.TooManyRequests, "second_factor_tries", tries, "password_and_code");
+    }
+
     [Theory]
     [InlineData(65)]
     [InlineData(4000)]
