@@ -10,7 +10,13 @@ import { createHttpApi } from '../../web/src/api/http';
  * that notes every field read. The tests press everything the app has, so a field or a request it starts to use fails here until
  * it is in the list, where `PhoneContractTests` holds the server to it. `RECORD_CONTRACT=1` adds what is missing.
  */
-export interface Contract { calls: Record<string, { queries?: string[]; bodies?: unknown[]; answer?: Record<string, string> }> }
+/**
+ * What the app sends or reads only after a server has shown that it knows it: the code of two-step sign-in, sent only once
+ * `second_factor_needed` has been answered (docs/SPEC.md 4.45). An older server is never sent it, so it does not raise
+ * `SERVER_NEEDED` (`phone-contract.mjs`); once released it is kept as everything else here is.
+ */
+interface Optional { bodies?: unknown[]; refusals?: string[] }
+export interface Contract { calls: Record<string, { queries?: string[]; bodies?: unknown[]; answer?: Record<string, string>; optional?: Optional }> }
 const FILE = join(__dirname, '../contract.json');
 const seen: Contract = { calls: {} };
 const call = (name: string) => (seen.calls[name] ??= {});
@@ -70,6 +76,7 @@ export function followedCopy<T>(copy: T): T {
   return watch(at.name, copy, at.path);
 }
 
+const SIGN_IN_FIELDS = ['username', 'password', 'code'];
 const ID = /^[0-9a-f]{8}-|^[a-z][a-z0-9-]*$/;
 /** A request as the list holds it: ids by what they name, months, dates and amounts by their kind, every choice by its word. */
 function tidy(key: string, x: unknown): unknown {
@@ -77,10 +84,13 @@ function tidy(key: string, x: unknown): unknown {
   if (typeof x === 'object' && x !== null) return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, tidy(k, v)]));
   if (typeof x === 'number') return '{cents}';
   if (typeof x !== 'string') return x;
+  if (SIGN_IN_FIELDS.includes(key)) return `{${key}}`;
   if (key === 'date') return '{date}';
   if (key === 'memo' || key === 'payeeName') return '{text}';
   return /Id$/.test(key) && ID.test(x) ? `{${key.replace(/Id$/, '').replace(/^(from|to)$|^(from|to)Category$/, 'category')}}` : x;
 }
+const same = (a: unknown) => (b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const add = <T>(to: T[], x: T) => { if (!to.some(same(x))) to.push(x); };
 async function request(send: (api: Api) => Promise<unknown>): Promise<string> {
   let name = '', asks = '', body: unknown;
   const fetch = (async (url: string, init: RequestInit) => {
@@ -95,8 +105,23 @@ async function request(send: (api: Api) => Promise<unknown>): Promise<string> {
   await send(createHttpApi({ baseUrl: 'https://a.example', fetch, onUnauthorised: () => undefined })).catch(() => undefined);
   const c = call(name);
   if (asks && !c.queries?.includes(asks)) (c.queries ??= []).push(asks);
-  if (body !== undefined && !c.bodies?.some((b) => JSON.stringify(b) === JSON.stringify(body))) (c.bodies ??= []).push(body);
+  if (body !== undefined) add((c.bodies ??= []), body);
   return name;
+}
+
+const SIGN_IN = 'POST /auth/login';
+/**
+ * One password sign-in, noted as the app sent it, and the `code` of a refusal it was answered with: the tests of the sign-in
+ * page answer at `fetch`, with a `code` only where the app does something of its own with it.
+ */
+export async function noteSignIn(body: unknown, answer: (sent: unknown) => Promise<Response>): Promise<Response> {
+  const sent: unknown = JSON.parse(body as string), c = call(SIGN_IN);
+  const tidied = tidy('', sent) as object;
+  if ('code' in tidied) add(((c.optional ??= {}).bodies ??= []), tidied); else add((c.bodies ??= []), tidied);
+  const said = await answer(sent);
+  const why: unknown = said.ok ? null : ((await said.clone().json()) as { code?: unknown }).code;
+  if (typeof why === 'string') add(((c.optional ??= {}).refusals ??= []), why);
+  return said;
 }
 
 type Calls = Record<string, (...args: unknown[]) => unknown>;
@@ -135,7 +160,9 @@ export function missing(): string[] {
   for (const [name, c] of Object.entries(seen.calls)) {
     const l = (listed.calls[name] ??= (out.push(name), {}));
     for (const q of c.queries ?? []) if (!l.queries?.includes(q)) { out.push(`${name} asking ${q}`); (l.queries ??= []).push(q); }
-    for (const b of c.bodies ?? []) if (!l.bodies?.some((x) => JSON.stringify(x) === JSON.stringify(b))) { out.push(`${name} sending ${JSON.stringify(b)}`); (l.bodies ??= []).push(b); }
+    for (const b of c.bodies ?? []) if (!l.bodies?.some(same(b))) { out.push(`${name} sending ${JSON.stringify(b)}`); (l.bodies ??= []).push(b); }
+    for (const b of c.optional?.bodies ?? []) if (!l.optional?.bodies?.some(same(b))) { out.push(`${name} sending, optionally, ${JSON.stringify(b)}`); ((l.optional ??= {}).bodies ??= []).push(b); }
+    for (const r of c.optional?.refusals ?? []) if (!l.optional?.refusals?.includes(r)) { out.push(`${name} refused with ${r}`); ((l.optional ??= {}).refusals ??= []).push(r); }
     for (const [at, type] of Object.entries(c.answer ?? {})) {
       if (Platform.OS === 'web' && WEB_ONLY[name]?.includes(at)) continue;
       const known = l.answer?.[at]?.split(' or ') ?? [], now = type.split(' or ').filter((t) => !known.includes(t));
@@ -144,7 +171,7 @@ export function missing(): string[] {
   }
   if (process.env.RECORD_CONTRACT) {
     const sorted = <T>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
-    for (const c of Object.values(listed.calls)) { if (c.answer) c.answer = sorted(c.answer); c.queries?.sort(); }
+    for (const c of Object.values(listed.calls)) { if (c.answer) c.answer = sorted(c.answer); c.queries?.sort(); c.optional?.refusals?.sort(); }
     writeFileSync(FILE, `${JSON.stringify({ ...listed, calls: sorted(listed.calls) }, null, 2)}\n`);
   }
   return out;

@@ -7,6 +7,9 @@
 // release: the app released with it would break and nobody would be told. Raising it is the owner's decision. The history and
 // tags must be fetched.
 //
+// A call's `optional` part is what the app sends, and the refusals it knows, only once a server has asked for it (docs/SPEC.md
+// 4.45). It is kept like the rest, but an older server is never sent it, so adding to it does not raise SERVER_NEEDED.
+//
 //   node .github/scripts/phone-contract.mjs release X.Y.Z
 //
 // is run before anything of a release is published: neither the oldest app the server allows nor the server the app needs may be
@@ -36,7 +39,9 @@ export function broken(old, now) {
     const is = now.calls[name];
     if (!is) { out.push(name); continue; }
     for (const q of was.queries ?? []) if (!is.queries?.includes(q)) out.push(`${name} asking ${q}`);
-    for (const b of was.bodies ?? []) if (!is.bodies?.some((x) => JSON.stringify(x) === JSON.stringify(b))) out.push(`${name} sending ${JSON.stringify(b)}`);
+    const taken = [...(is.bodies ?? []), ...(is.optional?.bodies ?? [])].map((b) => JSON.stringify(b));
+    for (const b of [...(was.bodies ?? []), ...(was.optional?.bodies ?? [])]) if (!taken.includes(JSON.stringify(b))) out.push(`${name} sending ${JSON.stringify(b)}`);
+    for (const code of was.optional?.refusals ?? []) if (!is.optional?.refusals?.includes(code)) out.push(`${name} refused with ${code}`);
     for (const [at, types] of Object.entries(was.answer ?? {})) {
       const types2 = is.answer?.[at]?.split(' or ');
       if (!types2) out.push(`${name} answering ${at}`);
@@ -46,10 +51,13 @@ export function broken(old, now) {
   return out;
 }
 
+/** What the app relies on of any server at all: the list without the parts it uses only once a server has asked for them. */
+const reliedOn = (list) => ({ ...list, calls: Object.fromEntries(Object.entries(list.calls).map(([name, { optional: _, ...call }]) => [name, call])) });
+
 /** The refusal's words, or null when the change is allowed. `old` is null when the last release had no list. */
 export function refusal({ old, now, lastRelease, oldestApp, serverNeeded }) {
   if (!old) return null;
-  const added = broken(now, old);
+  const added = broken(reliedOn(now), reliedOn(old));
   if (added.length > 0 && !above(serverNeeded, lastRelease)) {
     return `The phone app now relies on what the server released as ${lastRelease} may not have:\n  ${added.join('\n  ')}\nRaise SERVER_NEEDED in src/phone/src/versions.ts (now ${serverNeeded}) to the next release, so that the app says so to a person whose server is older.`;
   }

@@ -1,6 +1,6 @@
 import { visibleGroups } from '../../web/src/budget/logic';
 import type { BudgetGroup } from '../../web/src/api/types';
-import { followedCopy, missing, watch } from './contractWatch';
+import { followedCopy, missing, noteSignIn, watch } from './contractWatch';
 
 // What the recorder sees decides what the server has to keep (docs/SPEC.md 4.41), so it must miss nothing.
 const of = (name: string) => missing().filter((m) => m.startsWith(`${name} reading `)).map((m) => m.slice(name.length + 9)).sort();
@@ -35,5 +35,14 @@ describe('the recorder', () => {
     expect(read).not.toContain('groups[].systemKind: null');
     expect(read).not.toContain('groups[].id: string');
     expect(read).not.toContain('groups[].categories[].priority: string');
+  });
+  it('marks a sign-in with a code as optional, with the refusals it was answered with, and never as what every server must take', async () => {
+    const before = missing();
+    const answers = [new Response('{"code":"a_new_refusal"}', { status: 401 }), new Response('{}', { status: 401 }), new Response(null, { status: 204 })];
+    for (const extra of [{}, { code: '481516' }, { code: '481516', other: 'x' }]) await noteSignIn(JSON.stringify({ username: 'alex', password: 'pw', ...extra }), async () => answers.shift()!);
+    expect(missing().filter((m) => !before.includes(m))).toEqual([
+      'POST /auth/login sending, optionally, {"username":"{username}","password":"{password}","code":"{code}","other":"x"}',
+      'POST /auth/login refused with a_new_refusal',
+    ]);
   });
 });
