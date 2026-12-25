@@ -169,6 +169,19 @@ public class SameAccountConnectionTests
     }
 
     [Fact]
+    public async Task A_request_for_a_service_workers_script_is_judged_as_any_other_connection()
+    {
+        foreach (var (peers, expected) in new[] { (new FakePeers(), HttpStatusCode.OK), (Another, HttpStatusCode.Forbidden) })
+        {
+            using var app = new ListeningApp("windows", peers);
+            using var client = new HttpClient { BaseAddress = app.Address, DefaultRequestHeaders = { { "Service-Worker", "script" } } };
+            using var answer = await client.GetAsync("sw.js");
+            Assert.Equal(expected, answer.StatusCode);
+            Assert.Equal(expected == HttpStatusCode.OK, answer.Headers.Contains("Clear-Site-Data"));
+        }
+    }
+
+    [Fact]
     public async Task A_refused_client_that_sends_nothing_is_let_go()
     {
         using var app = new ListeningApp("windows", Another);

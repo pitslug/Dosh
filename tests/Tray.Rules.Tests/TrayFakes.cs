@@ -312,7 +312,10 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
 
     public List<string> Notices { get; } = [];
 
-    public List<int> Browser { get; } = [];
+    /// <summary>The port of each address opened.</summary>
+    public IEnumerable<int> Browser => Opened.Select(a => new Uri(a).Port);
+
+    public List<string> Opened { get; } = [];
 
     public MenuState? Menu { get; private set; }
 
@@ -340,7 +343,7 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
 
     public void Notify(string text) => Notices.Add(text);
 
-    public void OpenBrowser(int port) => Browser.Add(port);
+    public void OpenBrowser(string address) => Opened.Add(address);
 
     /// <summary>How many update requests the tray answered (it set the update-answered event).</summary>
     public int UpdateRequestsAnswered { get; private set; }

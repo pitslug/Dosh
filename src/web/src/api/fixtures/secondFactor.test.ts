@@ -111,20 +111,30 @@ describe('two-step sign-in in the fixtures', () => {
     await expect(api.updateUser('u2', { isAdmin: true, proof: { code: '000000' } })).rejects.toMatchObject({ status: 403, freshSignIn: 'code', code: 'second_factor_wrong', message: WRONG });
     await expect(api.updateUser('u2', { isAdmin: true, proof: { code: '123456' } })).resolves.toMatchObject({ isAdmin: true });
     await expect(api.startOidcLink({ proof: { code: '123456' }, returnUrl: '/' })).rejects.toBeTruthy();
-    await expect(api.newBackupCodes({ proof: { code: '123456' } })).rejects.toMatchObject({ code: 'second_factor_wrong' });
+    await expect(api.updateUser('u4', { isAdmin: true, proof: { code: '123456' } })).rejects.toMatchObject({ code: 'second_factor_wrong' });
   });
 
   it('five wrong codes stop the app’s codes, not a backup code, which works once', async () => {
     const api = on({ backupCodes: ['abcd-efgh-jkmn-pqrs'], left: 1 });
-    for (let i = 0; i < 5; i++) await expect(api.newBackupCodes({ proof: { code: '000000' } })).rejects.toMatchObject({ status: 403 });
-    await expect(api.newBackupCodes({ proof: { code: '123456' } })).rejects.toMatchObject({ status: 429, freshSignIn: 'code', code: 'second_factor_tries', message: TRIES_CODE_ALONE });
+    const promote = (code: string) => api.updateUser('u4', { isAdmin: true, proof: { code } });
+    for (let i = 0; i < 5; i++) await expect(promote('000000')).rejects.toMatchObject({ status: 403 });
+    await expect(promote('123456')).rejects.toMatchObject({ status: 429, freshSignIn: 'code', code: 'second_factor_tries', message: TRIES_CODE_ALONE });
     // Read with case, spaces and hyphens ignored.
-    expect((await api.newBackupCodes({ proof: { code: ' ABCD efgh-jkmnpqrs' } })).backupCodes).toHaveLength(10);
-    await expect(api.newBackupCodes({ proof: { code: 'abcd-efgh-jkmn-pqrs' } })).rejects.toMatchObject({ code: 'second_factor_wrong' });
+    await expect(promote(' ABCD efgh-jkmnpqrs')).resolves.toMatchObject({ isAdmin: true });
+    await expect(api.updateUser('u2', { isAdmin: true, proof: { code: 'abcd-efgh-jkmn-pqrs' } })).rejects.toMatchObject({ code: 'second_factor_wrong' });
   });
 
   it('an unreadable secret refuses the app’s codes in its own words', async () => {
-    await expect(on({ unreadable: true }).newBackupCodes({ proof: { code: '123456' } })).rejects.toMatchObject({ status: 403, freshSignIn: 'code', code: 'second_factor_unreadable', message: UNREADABLE });
+    await expect(on({ unreadable: true }).updateUser('u4', { isAdmin: true, proof: { code: '123456' } })).rejects.toMatchObject({ status: 403, freshSignIn: 'code', code: 'second_factor_unreadable', message: UNREADABLE });
+  });
+
+  it('new backup codes take both, because they stand in for the app', async () => {
+    const api = on();
+    const ask = { status: 403, freshSignIn: 'password_and_code', message: ASK_BOTH };
+    await expect(api.newBackupCodes({})).rejects.toMatchObject(ask);
+    await expect(api.newBackupCodes({ proof: { code: '123456' } })).rejects.toMatchObject(ask);
+    await expect(api.newBackupCodes({ proof: { password: 'right' } })).rejects.toMatchObject(ask);
+    expect((await api.newBackupCodes({ proof: { password: 'right', code: '123456' } })).backupCodes).toHaveLength(10); // not spent by the refusal
   });
 
   it('changing your password and turning it off take both, the password judged first so a wrong one spends no code', async () => {

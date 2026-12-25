@@ -242,7 +242,7 @@ public sealed class TrayCore : IDisposable
         {
             openBrowserWhenUp = false;
             log.Write("Opening the browser.");
-            desktop.OpenBrowser(Settings().Port ?? Ports.First);
+            desktop.OpenBrowser(PageAddress.New(Settings().Port ?? Ports.First));
         }
         AskAboutBackupsOnce();
         BackUpIfDue();
@@ -824,7 +824,7 @@ public sealed class TrayCore : IDisposable
         switch (state)
         {
             case ServerState.Running:
-                if (Settings().Port is { } port) desktop.OpenBrowser(port);
+                if (Settings().Port is { } port) desktop.OpenBrowser(PageAddress.New(port));
                 break;
             case ServerState.Stopped:
                 break;

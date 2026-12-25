@@ -4749,7 +4749,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     newBackupCodes: (body) => signedInOnly(() => {
       requireTwoStepAvailable();
       if (!factors.isOn(me().id)) throw new ApiError(409, TWO_STEP.off, null, 'second_factor_off');
-      requireFresh(body.proof);
+      requireFresh(body.proof, 'both');
       return { backupCodes: factors.renew(me().id) };
     }),
     turnOffSecondFactor: (body) => signedInOnly(() => {

@@ -227,11 +227,11 @@ internal static class Program
     }
 
     /// <summary>Opens the pages in the default browser.</summary>
-    public static void OpenBrowser(int port)
+    public static void OpenBrowser(string address)
     {
         try
         {
-            using var _ = Process.Start(new ProcessStartInfo("http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + "/")
+            using var _ = Process.Start(new ProcessStartInfo(address)
             {
                 UseShellExecute = true,
             });
