@@ -4,8 +4,8 @@ namespace Budgeting.Api.Auth;
 
 /// <summary>
 /// What a change asks of someone with two-step sign-in on (docs/SPEC.md 4.45). <see cref="Fresh"/>: the code.
-/// <see cref="Both"/>: the password and the code, for exactly two changes, one's own password and turning two-step sign-in off.
-/// For anyone else the two are the same.
+/// <see cref="Both"/>: the password and the code, for exactly three changes: one's own password, turning
+/// two-step sign-in off, and new backup codes. For anyone else the two are the same.
 /// </summary>
 public enum FreshStrength { Fresh, Both }
 

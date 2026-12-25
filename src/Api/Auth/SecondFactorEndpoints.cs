@@ -180,14 +180,17 @@ public static class SecondFactorEndpoints
         return Results.Ok(new BackupCodesResponse(codes));
     }
 
-    /// <summary>Ten new backup codes, in this answer and never again. Every old one stops working.</summary>
-    private static async Task<IResult> NewBackupCodesAsync(HttpContext http, AppDbContext db, SignInSettingsService settings, FreshSignIn fresh,
+    /// <summary>
+    /// Ten new backup codes, in this answer and never again. Every old one stops working. They stand in for the authenticator
+    /// app, so they ask for what turning it off asks for.
+    /// </summary>
+    private static async Task<IResult> NewBackupCodesAsync(ProofRequest? body, HttpContext http, AppDbContext db, SignInSettingsService settings, FreshSignIn fresh,
         SecondFactorService factors, CancellationToken ct)
     {
         if (await SignedInAsync(http, db, ct) is not { } user) return Results.Unauthorized();
         if (!IsAvailable(user, settings)) return SecondFactorProblem.Unavailable();
         if (!await factors.IsOnAsync(user.Id, ct)) return SecondFactorProblem.Off();
-        if (await fresh.RequireAsync(http, user, settings.Current, FreshStrength.Fresh, null, ct) is { } refused) return refused;
+        if (await fresh.RequireAsync(http, user, settings.Current, FreshStrength.Both, body?.CurrentPassword, ct) is { } refused) return refused;
 
         // Serialisable, so of two at once one set is left: with no old rows to clash on, plain saves would leave twenty codes.
         var codes = await Serialisable.RunAsync(db, async () =>

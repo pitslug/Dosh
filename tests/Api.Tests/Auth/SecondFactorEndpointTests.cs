@@ -165,7 +165,7 @@ public class SecondFactorEndpointTests
             const string words = "Two-step sign-in is for people who sign in with a password.";
             await AssertRefusedAsync(await StartSetUpAsync(client), HttpStatusCode.Conflict, "second_factor_unavailable", words);
             await AssertRefusedAsync(await ConfirmAsync(client, "123456"), HttpStatusCode.Conflict, "second_factor_unavailable", words);
-            await AssertRefusedAsync(await SendAsync(client, HttpMethod.Post, Base + "/backup-codes"), HttpStatusCode.Conflict, "second_factor_unavailable", words);
+            await AssertRefusedAsync(await SendAsync(client, HttpMethod.Post, Base + "/backup-codes", new { }), HttpStatusCode.Conflict, "second_factor_unavailable", words);
         }
     }
 
@@ -178,7 +178,11 @@ public class SecondFactorEndpointTests
         var levels = new Undo.TransactionLevels();
         app.Host.Interceptors.Add(levels);
 
-        var response = await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next());
+        // They stand in for the authenticator app, so neither the code nor the password alone makes them.
+        const string both = "Enter your current password and the code from your authenticator app to make this change.";
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", new { }, phone.Next()), HttpStatusCode.Forbidden, null, both, "password_and_code");
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", new { currentPassword = AdminPassword }), HttpStatusCode.Forbidden, null, both, "password_and_code");
+        var response = await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", new { currentPassword = AdminPassword }, phone.Now); // not spent by the refusal
         var codes = await CodesAsync(response);
 
         Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
@@ -322,7 +326,7 @@ public class SecondFactorEndpointTests
         await Note(theirs.BackupCodes[0], LoginAsync(app, theirs.BackupCodes[0], MemberName, MemberPassword, address));
         var next = theirs.Next();
         await Note(next, LoginAsync(app, next, MemberName, MemberPassword, address));
-        for (var i = 1; i <= 6; i++) await Note(wrong, SendAsync(member, HttpMethod.Post, Base + "/backup-codes", code: wrong));
+        for (var i = 1; i <= 6; i++) await Note(wrong, SendAsync(member, HttpMethod.Post, Base + "/backup-codes", new { currentPassword = MemberPassword }, wrong));
         await Note(null, member.GetAsync(Base));
         await Note(null, admin.GetAsync("/api/users"));
         next = phone.Next();

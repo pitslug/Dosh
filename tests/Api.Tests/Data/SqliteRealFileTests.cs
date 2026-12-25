@@ -257,7 +257,8 @@ public sealed class SqliteRealFileTests : IDisposable
         var (code, backup) = await TurnOnTwoStepAsync(on.Client);
 
         // A serialisable write after the fresh sign-in, a sign-in, and turning it off: each spends a code first.
-        var renewed = await Auth.SecondFactorKit.SendAsync(on.Client, HttpMethod.Post, SecondFactorPath + "/backup-codes", code: code);
+        var renewed = await Auth.SecondFactorKit.SendAsync(on.Client, HttpMethod.Post, SecondFactorPath + "/backup-codes",
+            new { currentPassword = Auth.AuthTestKit.AdminPassword }, code);
         Assert.True(renewed.IsSuccessStatusCode, await renewed.Content.ReadAsStringAsync());
         var codes = await Auth.SecondFactorKit.CodesAsync(renewed);
         Assert.Empty(codes.Intersect(backup));

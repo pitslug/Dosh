@@ -250,7 +250,7 @@ describe('http api client', () => {
     await api.getSecondFactor();
     await api.startSecondFactor({ proof: { password: 'pw' } });
     await api.confirmSecondFactor('123456');
-    await api.newBackupCodes({ proof: { code: '234567' } });
+    await api.newBackupCodes({ proof: { password: 'pw', code: '234567' } });
     await api.turnOffSecondFactor({ proof: { password: 'pw', code: '345678' } });
     await api.turnOffSecondFactorFor('u 2', { proof: { code: '456789' } });
     expect(f.mock.calls.map(([url, init]) => [init?.method, url, init?.body, headersOf(init)['X-Sign-In-Code']])).toEqual([
@@ -258,7 +258,7 @@ describe('http api client', () => {
       ['GET', '/api/auth/me/second-factor', undefined, undefined],
       ['POST', '/api/auth/me/second-factor/start', '{"currentPassword":"pw"}', undefined],
       ['POST', '/api/auth/me/second-factor/confirm', '{"code":"123456"}', undefined],
-      ['POST', '/api/auth/me/second-factor/backup-codes', '{}', '234567'],
+      ['POST', '/api/auth/me/second-factor/backup-codes', '{"currentPassword":"pw"}', '234567'],
       ['POST', '/api/auth/me/second-factor/off', '{"currentPassword":"pw"}', '345678'],
       ['POST', '/api/users/u%202/second-factor/off', '{}', '456789'],
     ]);

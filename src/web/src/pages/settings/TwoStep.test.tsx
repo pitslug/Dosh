@@ -219,14 +219,20 @@ describe('while two-step sign-in is on', () => {
     expect((await (await row()).findByText('1 backup code left.')).className).toBe('sf-low');
   });
 
-  it('New backup codes takes a code, says what it does, and shows ten once', async () => {
+  it('New backup codes takes the password and a code, says what it does, and shows ten once', async () => {
     on(1); open();
+    const renew = vi.spyOn(server.api, 'newBackupCodes');
     fireEvent.click(await (await row()).findByRole('button', { name: 'New backup codes' }));
     const box = await screen.findByLabelText('Code from your authenticator app');
-    expect(screen.getByText(/New backup codes replace the old ones\./)).toBeTruthy();
+    const pw = screen.getByLabelText('Your current password');
+    await waitFor(() => expect(document.activeElement).toBe(pw));
+    expect(screen.getByText(/New backup codes replace the old ones\..*Enter your current password and the code/)).toBeTruthy();
     type(box, '123456');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm' }).disabled).toBe(true); // the code alone is not enough
+    type(pw, 'right');
     press('Confirm');
     const title = await screen.findByRole('heading', { name: 'Save your backup codes' });
+    expect(renew).toHaveBeenLastCalledWith({ proof: { password: 'right', code: '123456' } });
     await waitFor(() => expect(document.activeElement).toBe(title));
     expect(within(dialog() as HTMLElement).getAllByRole('listitem')).toHaveLength(10);
     fireEvent.click(screen.getByLabelText('I have saved these'));
@@ -263,11 +269,12 @@ describe('while two-step sign-in is on', () => {
     fireEvent.click(await (await row()).findByRole('button', { name: 'New backup codes' }));
     await screen.findByLabelText('Code from your authenticator app');
     fireEvent.click((await row()).getByRole('button', { name: 'Turn off' }));
-    await screen.findByLabelText('Your current password');
+    await screen.findByText(/Your password alone will sign you in\./);
     expect(screen.getAllByLabelText('Code from your authenticator app')).toHaveLength(1);
     expect(renew).toHaveBeenCalledTimes(1);
     fireEvent.click((await row()).getByRole('button', { name: 'New backup codes' }));
-    await waitFor(() => expect(screen.queryByLabelText('Your current password')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Your password alone will sign you in\./)).toBeNull());
+    await screen.findByText(/New backup codes replace the old ones\./);
     expect(await screen.findAllByLabelText('Code from your authenticator app')).toHaveLength(1);
   });
 

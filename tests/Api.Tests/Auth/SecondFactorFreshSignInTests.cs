@@ -26,6 +26,9 @@ public class SecondFactorFreshSignInTests
     /// <summary>What the requests need to exist: another person linked to nothing, an invite, a budget, an assistant's key.</summary>
     private sealed record World(Guid AdminId, Guid MemberId, Guid InviteId, Guid BudgetId, Guid PlainKeyId, Guid PlainKeyBudgetId, Guid PayeesKeyId, Guid PayeesKeyBudgetId);
 
+    /// <summary>A change that asks for the code alone.</summary>
+    private static readonly object SomeInvite = new { displayName = "Someone", isAdmin = false };
+
     private static readonly HttpMethod Post = HttpMethod.Post, Put = HttpMethod.Put, Patch = HttpMethod.Patch, Delete = HttpMethod.Delete;
 
     private static readonly Caller[] Callers =
@@ -45,7 +48,7 @@ public class SecondFactorFreshSignInTests
         new("InviteEndpoints.RenewAsync", FreshStrength.Fresh, Post, w => $"/api/users/invites/{w.InviteId}/renew", _ => new { currentPassword = AdminPassword }),
         new("OidcLinkEndpoints.LinkStartAsync", FreshStrength.Fresh, Post, _ => "/api/auth/oidc/link/start", _ => new { currentPassword = AdminPassword }),
         new("OidcLinkEndpoints.UnlinkAsync", FreshStrength.Fresh, Post, _ => "/api/auth/oidc/unlink", _ => new { currentPassword = AdminPassword }),
-        new("SecondFactorEndpoints.NewBackupCodesAsync", FreshStrength.Fresh, Post, _ => Base + "/backup-codes", _ => new { currentPassword = AdminPassword }),
+        new("SecondFactorEndpoints.NewBackupCodesAsync", FreshStrength.Both, Post, _ => Base + "/backup-codes", _ => new { currentPassword = AdminPassword }),
         new("SecondFactorEndpoints.OffAsync", FreshStrength.Both, Post, _ => Base + "/off", _ => new { currentPassword = AdminPassword }),
         new("SecondFactorEndpoints.OffForAsync", FreshStrength.Fresh, Post, w => $"/api/users/{w.MemberId}/second-factor/off", _ => new { currentPassword = AdminPassword }),
         new("SignInSettingsEndpoints.PutAsync", FreshStrength.Fresh, Put, _ => "/api/auth/settings", _ => new { oidc = new { autoCreate = true }, currentPassword = AdminPassword }),
@@ -230,7 +233,7 @@ public class SecondFactorFreshSignInTests
         var (app, admin, phone, _) = await StartWithItOnAsync();
         await using var _app = app;
         await LoseTheKeysAsync(app);
-        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next()),
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, "/api/users/invites", SomeInvite, code: phone.Next()),
             HttpStatusCode.Forbidden, "second_factor_unreadable", UnreadableWords, "code");
     }
 
@@ -239,10 +242,10 @@ public class SecondFactorFreshSignInTests
     {
         var (app, admin, phone, _) = await StartWithItOnAsync();
         await using var _app = app;
-        for (var i = 0; i < 19; i++) await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: "0000-0000-0000-0000", from: "203.0.113.7");
+        for (var i = 0; i < 19; i++) await SendAsync(admin, HttpMethod.Post, "/api/users/invites", SomeInvite, code: "0000-0000-0000-0000", from: "203.0.113.7");
         Assert.Equal(HttpStatusCode.NoContent, (await LoginAsync(app, phone.Next(), from: "203.0.113.7")).StatusCode); // the twentieth from there
-        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next(), from: "203.0.113.7"), HttpStatusCode.TooManyRequests, null);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Now, from: "198.51.100.9")).StatusCode); // not spent by the refusal
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, "/api/users/invites", SomeInvite, code: phone.Next(), from: "203.0.113.7"), HttpStatusCode.TooManyRequests, null);
+        Assert.Equal(HttpStatusCode.Created, (await SendAsync(admin, HttpMethod.Post, "/api/users/invites", SomeInvite, code: phone.Now, from: "198.51.100.9")).StatusCode); // not spent by the refusal
     }
 
     [Fact]
@@ -252,8 +255,8 @@ public class SecondFactorFreshSignInTests
         const string tries = "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.";
         var (app, admin, phone, _) = await StartWithItOnAsync();
         await using var _app = app;
-        for (var i = 0; i < CodeThrottle.MaxWrong; i++) await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Wrong());
-        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next()),
+        for (var i = 0; i < CodeThrottle.MaxWrong; i++) await SendAsync(admin, HttpMethod.Post, "/api/users/invites", SomeInvite, code: phone.Wrong());
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, "/api/users/invites", SomeInvite, code: phone.Next()),
             HttpStatusCode.TooManyRequests, "second_factor_tries", codeAlone, "code");
         await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/off", new { currentPassword = AdminPassword }, phone.Now),
             HttpStatusCode.TooManyRequests, "second_factor_tries", tries, "password_and_code");
@@ -266,7 +269,7 @@ public class SecondFactorFreshSignInTests
     {
         var (app, admin, _, _) = await StartWithItOnAsync();
         await using var _app = app;
-        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: new string('1', length)),
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, "/api/users/invites", SomeInvite, code: new string('1', length)),
             HttpStatusCode.Forbidden, "second_factor_wrong", WrongWords, "code");
     }
 

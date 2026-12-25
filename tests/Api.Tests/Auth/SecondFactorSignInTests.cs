@@ -134,8 +134,8 @@ public class SecondFactorSignInTests
     {
         var (app, admin, phone, _) = await StartWithItOnAsync();
         await using var _app = app;
-        for (var i = 1; i <= 5; i++) await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Wrong(), from: $"203.0.113.{i}");
-        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next(), from: "198.51.100.9"),
+        for (var i = 1; i <= 5; i++) await SendAsync(admin, HttpMethod.Post, "/api/users/invites", new { displayName = "Someone", isAdmin = false }, code: phone.Wrong(), from: $"203.0.113.{i}");
+        await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, "/api/users/invites", new { displayName = "Someone", isAdmin = false }, code: phone.Next(), from: "198.51.100.9"),
             HttpStatusCode.TooManyRequests, "second_factor_tries",
             "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone may be using your account: sign out everywhere and change your password.", "code");
         Assert.Equal(HttpStatusCode.NoContent, (await LoginAsync(app, phone.Now, from: "198.51.100.9")).StatusCode);
