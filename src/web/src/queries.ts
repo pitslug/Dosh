@@ -16,9 +16,9 @@ export const keys = {
   version: ['version'] as const,
   me: ['me'] as const,
   /** Your two-step sign-in: whether it is on and how many backup codes are left. Never the key or a code (SPEC 4.45). */
+  secondFactor: (userId: string) => ['second-factor', userId] as const,
   /** Every person's two-step read, for a write that may have used a backup code. */
   secondFactorAll: ['second-factor'] as const,
-  secondFactor: (userId: string) => ['second-factor', userId] as const,
   users: ['users'] as const,
   invites: ['invites'] as const,
   signInSettings: ['sign-in-settings'] as const,

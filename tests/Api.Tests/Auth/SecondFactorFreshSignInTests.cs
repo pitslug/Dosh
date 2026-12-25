@@ -248,12 +248,13 @@ public class SecondFactorFreshSignInTests
     [Fact]
     public async Task Too_many_wrong_codes_name_the_same_boxes_as_a_wrong_one_does()
     {
+        const string codeAlone = "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone may be using your account: sign out everywhere and change your password.";
         const string tries = "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.";
         var (app, admin, phone, _) = await StartWithItOnAsync();
         await using var _app = app;
         for (var i = 0; i < CodeThrottle.MaxWrong; i++) await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Wrong());
         await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/backup-codes", code: phone.Next()),
-            HttpStatusCode.TooManyRequests, "second_factor_tries", tries, "code");
+            HttpStatusCode.TooManyRequests, "second_factor_tries", codeAlone, "code");
         await AssertRefusedAsync(await SendAsync(admin, HttpMethod.Post, Base + "/off", new { currentPassword = AdminPassword }, phone.Now),
             HttpStatusCode.TooManyRequests, "second_factor_tries", tries, "password_and_code");
     }

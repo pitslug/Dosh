@@ -230,6 +230,12 @@ describe('http api client', () => {
     ]);
   });
 
+  it('reads which boxes to keep open from a 429 for too many wrong codes, and nothing from any other refusal', async () => {
+    const refused = (status: number) => createHttpApi({ fetch: fakeFetch(status, { detail: 'No.', code: 'second_factor_tries', freshSignIn: 'code' }) }).newBackupCodes({});
+    await expect(refused(429)).rejects.toMatchObject({ status: 429, freshSignIn: 'code' });
+    await expect(refused(409)).rejects.toMatchObject({ status: 409, freshSignIn: null });
+  });
+
   it('reads each of the four words a 403 may ask for', async () => {
     for (const word of ['password', 'oidc', 'code', 'password_and_code']) {
       const api = createHttpApi({ fetch: fakeFetch(403, { detail: 'No.', freshSignIn: word }) });

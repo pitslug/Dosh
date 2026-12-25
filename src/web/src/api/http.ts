@@ -77,7 +77,7 @@ export function fileImportForm(body: { file: Blob; columns?: unknown; planHash?:
   return form;
 }
 
-/** The words a 403's `freshSignIn` may say (SPEC 4.1a and 4.45); any other is no request for proof. */
+/** The words a refusal's `freshSignIn` may say (a 403, or a 429 for too many wrong codes: SPEC 4.1a and 4.45); any other is no request for proof. */
 const FRESH_WORDS: readonly (FreshSignIn | undefined)[] = ['password', 'oidc', 'code', 'password_and_code'];
 
 /**
@@ -129,7 +129,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       } catch {
         // not JSON; the message falls back to the status
       }
-      const fresh = res.status === 403 && FRESH_WORDS.includes(problem?.freshSignIn) ? problem?.freshSignIn ?? null : null;
+      const fresh = (res.status === 403 || res.status === 429) && FRESH_WORDS.includes(problem?.freshSignIn) ? problem?.freshSignIn ?? null : null;
       const code = typeof problem?.code === 'string' ? problem.code : null;
       const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code, problem);
       if (budgetId !== undefined && res.status === 404 && code === BUDGET_NOT_FOUND) options.onBudgetNotFound?.(budgetId);

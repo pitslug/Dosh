@@ -515,6 +515,9 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .keepfrom { display: grid; gap: 6px; margin: 0 0 14px; }
 .inline { display: flex; gap: 8px; align-items: center; }
 .inline input { flex: 1; min-width: 0; }
+/* A box or a choice on a person's panel looks as it does in any form. */
+.prow .inline > input, .prow .inline > select { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.prow .inline > select:disabled { background: var(--paper); color: var(--muted); }
 .field.sm input[readonly] { background: var(--paper); color: var(--muted); }
 .field.sm small { display: block; margin-top: 4px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

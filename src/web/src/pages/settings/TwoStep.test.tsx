@@ -285,6 +285,21 @@ describe('while two-step sign-in is on', () => {
     expect(patch.mock.calls).toEqual([[{ password: 'new-password-1', proof: { password: 'right', code: '123456' } }]]);
   });
 
+  it('a password change refused after its form sent a code reads the number of backup codes again', async () => {
+    on(); open();
+    await (await row()).findByText('On.');
+    vi.spyOn(server.api, 'updateMe').mockRejectedValue(new ApiError(409, 'Your password was changed meanwhile.', null, 'password_changed'));
+    const read = vi.spyOn(server.api, 'getSecondFactor');
+    press('Change password');
+    type(screen.getByLabelText('Current password'), 'right');
+    type(screen.getByLabelText('Code from your authenticator app'), '123456');
+    type(screen.getByLabelText('New password'), 'new-password-1');
+    type(screen.getByLabelText('New password again'), 'new-password-1');
+    press('Change password');
+    expect(await screen.findByText('Your password was changed meanwhile.')).toBeTruthy();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  });
+
   it('is not shown once password sign-in is off, whatever was read before', async () => {
     on(); open();
     await (await row()).findByText('On.');
