@@ -1,5 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
+import { resetBackForTests } from './src/back';
+import { missing, noteSignIn } from './src/contractWatch';
 import { page } from './src/fullSite';
 import { WebRoot } from './src/WebRoot';
 
@@ -16,16 +18,18 @@ const ME = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, has
 const CONFIG = { appName: 'Budgie', passwordEnabled: true, oidcEnabled: true, oidcLabel: 'Single sign-on', needsSetup: false, oidcIconUrl: null, appSignIn: true };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+type SignIn = { username: string; password: string; code?: string };
 const server = {
   signedIn: false, config: CONFIG as Partial<typeof CONFIG>, calls: [] as string[],
-  me: null as null | (() => Promise<Response>), logout: null as null | (() => Promise<Response>), configAnswer: null as null | (() => Promise<Response>),
+  me: null as null | (() => Promise<Response>), logout: null as null | (() => Promise<Response>), login: null as null | ((sent: SignIn) => Response | Promise<Response>), sent: [] as SignIn[], configAnswer: null as null | (() => Promise<Response>),
 };
 
 beforeEach(() => {
   window.localStorage.clear();
   window.history.replaceState(null, '', '/phone/');
   document.title = '';
-  Object.assign(server, { signedIn: false, config: CONFIG, calls: [], me: null, logout: null, configAnswer: null });
+  Object.assign(server, { signedIn: false, config: CONFIG, calls: [], me: null, logout: null, login: null, sent: [], configAnswer: null });
+  resetBackForTests();
   jest.spyOn(page, 'open').mockImplementation(() => undefined);
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -33,7 +37,14 @@ beforeEach(() => {
     const path = url.replace(`${ORIGIN}/api`, '');
     if (path === '/auth/me') return server.me ? server.me() : server.signedIn ? json(ME) : json({ status: 401 }, 401);
     if (path === '/auth/config') return server.configAnswer ? server.configAnswer() : json(server.config);
-    if (path === '/auth/login') { server.signedIn = true; return new Response(null, { status: 204 }); }
+    if (path === '/auth/login') {
+      return noteSignIn(init?.body, async (sent) => {
+        server.sent.push(sent as SignIn);
+        if (server.login) return server.login(sent as SignIn);
+        server.signedIn = true;
+        return new Response(null, { status: 204 });
+      });
+    }
     if (path === '/auth/logout') { if (server.logout) return server.logout(); server.signedIn = false; return new Response(null, { status: 204 }); }
     throw new Error(`no answer for ${url}`);
   }) as typeof fetch;
@@ -104,6 +115,32 @@ describe('signing in on the web', () => {
     expect(page.open).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Update your server to use single sign-on here.')).toBeNull();
     expect(screen.queryByText("Sign-in isn't finished")).toBeNull();
+  });
+  it('asks again who is signed in when the browser brings the page back as it was, and only then', async () => {
+    const back = (persisted: boolean) => act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted })); });
+    render(<App />);
+    await screen.findByLabelText('Username');
+    server.signedIn = true; // signed in on the full site, or at the provider, then Back
+    const asked = server.calls.length;
+    await back(false);
+    expect(server.calls.length).toBe(asked);
+    await back(true);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    server.signedIn = false; // and signed out there
+    await back(true);
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(screen.queryByText('Signed in as Alex')).toBeNull();
+  });
+  it('does not leave for the full site while a password is being checked', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = done; });
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'pw' } });
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })); fireEvent.click(screen.getByRole('button', { name: 'Full site' })); });
+    expect(page.open).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Full site' }).getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { answer(new Response('{}', { status: 401 })); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Full site' }).getAttribute('aria-disabled')).not.toBe('true'));
   });
   it('does not leave while a password is being checked', async () => {
     const real = global.fetch;
@@ -206,6 +243,188 @@ describe('signing in on the web', () => {
   });
 });
 
+// docs/SPEC.md 4.45: the same second step, here with the box as the browser sees it.
+describe('two-step sign-in on the web', () => {
+  const WRONG = 'That code is not right. Codes change every 30 seconds and work once.';
+  const APP = 'Code from your authenticator app';
+  const refuse = (code: string, detail: string) => json({ status: 401, code, detail }, 401);
+  const box = (name = APP) => screen.getByLabelText(name) as HTMLInputElement;
+  const type = (value: string, name = APP) => fireEvent.change(box(name), { target: { value } });
+  const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+  beforeEach(settle); // the last test's page gives its history entry back as it goes, which is not this one's Back
+  /** The browser's own Back or Forward, done once the page has heard of it. */
+  const move = (way: 'back' | 'forward') => act(async () => {
+    const heard = new Promise((done) => { window.addEventListener('popstate', done, { once: true }); });
+    window.history[way]();
+    await heard;
+  });
+  async function atCode(right = '481516') {
+    server.login = ({ code }) => {
+      if (code === undefined) return refuse('second_factor_needed', 'Enter the code from your authenticator app. If this app has no box for it, update the app.');
+      if (code !== right) return refuse('second_factor_wrong', WRONG);
+      server.signedIn = true;
+      return new Response(null, { status: 204 });
+    };
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'alex' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    box('Password').focus();
+    fireEvent.keyDown(box('Password'), { key: 'Enter' });
+    await screen.findByLabelText(APP);
+  }
+  it('is one real box, seen by the browser and by a password manager, with the focus', async () => {
+    await atCode();
+    await settle(); // the password box's own leaving, which Enter asks for
+    expect(document.querySelectorAll('input')).toHaveLength(1);
+    expect(document.activeElement).toBe(box());
+    expect([box().type, box().inputMode || box().getAttribute('inputmode'), box().getAttribute('autocomplete'), box().readOnly]).toEqual(['text', 'numeric', 'one-time-code', false]);
+    expect(box().hasAttribute('maxlength')).toBe(false);
+    expect(box().style.opacity).toBe('');
+    expect(box().getAttribute('style')).toContain('caret-color: transparent'); // the drawn boxes say where the next digit goes
+    expect(box().getAttribute('aria-invalid')).toBeNull();
+    const drawn = screen.getAllByTestId('code-cell');
+    expect(drawn).toHaveLength(6);
+    expect(drawn.every((d) => d.closest('[aria-hidden="true"]') !== null)).toBe(true);
+  });
+  it('signs in with the sixth digit, once, and never sends a code first', async () => {
+    await atCode();
+    type('481 516');
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(server.sent).toEqual([{ username: 'alex', password: 'pw' }, { username: 'alex', password: 'pw', code: '481516' }]);
+    expect(window.location.pathname + window.location.search).toBe('/phone/');
+    expect(Object.keys(window.localStorage)).toEqual([]);
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+  });
+  it('refused, is marked wrong, says why, and takes the focus back empty', async () => {
+    await atCode();
+    type('111111');
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toBe(WRONG);
+    expect(box().value).toBe('');
+    expect(box().getAttribute('aria-invalid')).toBe('true');
+    expect(box().getAttribute('aria-describedby')).toBe(said.id);
+    expect(said.id).not.toBe('');
+    expect(document.activeElement).toBe(box());
+    type('4');
+    expect(box().getAttribute('aria-invalid')).toBeNull();
+  });
+  it('sends a backup code with Enter in its box, which has the focus and keeps it when refused', async () => {
+    await atCode('7kqm-x2dp-94tr-b6hn');
+    fireEvent.click(screen.getByRole('button', { name: 'Use a backup code' }));
+    expect(document.activeElement).toBe(box('Backup code'));
+    type('nope', 'Backup code');
+    fireEvent.keyDown(box('Backup code'), { key: 'Enter' });
+    expect((await screen.findByRole('alert')).textContent).toBe(WRONG);
+    await settle();
+    expect(box('Backup code').value).toBe('');
+    expect(box('Backup code').getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(box('Backup code'));
+    type('7kqm-x2dp-94tr-b6hn', 'Backup code');
+    fireEvent.keyDown(box('Backup code'), { key: 'Enter' });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('keeps the focus while Enter\'s code is on its way, and takes it back from the button after a refusal', async () => {
+    await atCode();
+    fireEvent.click(screen.getByRole('button', { name: 'Use a backup code' }));
+    let answer: (r: Response) => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = done; });
+    type('nope', 'Backup code');
+    fireEvent.keyDown(box('Backup code'), { key: 'Enter' });
+    await settle();
+    expect(document.activeElement).toBe(box('Backup code'));
+    await act(async () => { answer(refuse('second_factor_wrong', WRONG)); });
+    await screen.findByRole('alert');
+    type('nope again', 'Backup code');
+    const button = screen.getByRole('button', { name: 'Sign in' });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    await settle();
+    await act(async () => { answer(refuse('second_factor_wrong', WRONG)); });
+    await settle();
+    expect(document.activeElement).toBe(box('Backup code'));
+  });
+  it('has the focus back after a press with no code to send', async () => {
+    await atCode();
+    const button = screen.getByRole('button', { name: 'Sign in' });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText('Enter the code.')).toBeTruthy();
+    expect(document.activeElement).toBe(box());
+  });
+  it('stays through the browser\'s Back while a code is on its way, and Back works once it is answered', async () => {
+    await atCode();
+    let answer: (r: Response) => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = done; });
+    type('111111');
+    await move('back'); await move('back'); // each takes the entry, and the step takes another
+    expect(box().value).toBe('111111');
+    await act(async () => { answer(refuse('second_factor_wrong', WRONG)); });
+    await screen.findByText(WRONG);
+    await move('back');
+    expect(box('Password')).toBeTruthy();
+    expect(server.signedIn).toBe(false);
+    expect(window.location.pathname).toBe('/phone/');
+  });
+  it('signs in after a Back that was refused', async () => {
+    await atCode();
+    let answer: () => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = () => { server.signedIn = true; done(new Response(null, { status: 204 })); }; });
+    type('481516');
+    await move('back');
+    await act(async () => { answer(); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('taken, with no answer to who is signed in, ends at the page that asks again, not at a sign-in page', async () => {
+    await atCode();
+    server.me = noAnswer;
+    type('481516');
+    expect(await screen.findByText("Can't reach your server.")).toBeTruthy();
+    await settle(); // the step gives its history entry back
+    expect(screen.queryByLabelText(APP)).toBeNull();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(server.signedIn).toBe(true);
+    server.me = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('the page made again while a code is on its way waits for its answer', async () => {
+    await atCode();
+    let answer: () => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = () => { server.signedIn = true; done(new Response(null, { status: 204 })); }; });
+    type('481516');
+    await settle();
+    cleanup();
+    render(<App />);
+    await settle();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    await act(async () => { answer(); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('is left by the browser\'s Back, and Forward does not bring it back', async () => {
+    await atCode();
+    await move('back');
+    expect(box('Password').value).toBe('');
+    expect(box('Username').value).toBe('');
+    await move('forward');
+    expect(screen.queryByLabelText(APP)).toBeNull();
+    expect(box('Password')).toBeTruthy();
+    expect(server.sent).toHaveLength(1);
+  });
+  it('keeps the caret at the end, and leaves a selection alone', async () => {
+    await atCode();
+    await settle(); // the password box's own leaving, which Enter asks for
+    fireEvent.mouseUp(box()); // React tells of no selection while an earlier test's mouse button is down
+    type('4815');
+    box().setSelectionRange(1, 1);
+    fireEvent.select(box());
+    expect(box().selectionStart).toBe(4);
+    box().setSelectionRange(0, 4);
+    fireEvent.select(box());
+    expect([box().selectionStart, box().selectionEnd]).toEqual([0, 4]);
+  });
+});
+
 describe('the page\'s name', () => {
   it('draws the app after a short wait when the server\'s name is slow, and names the page when it comes', async () => {
     let answer: (r: Response) => void = () => undefined;
@@ -292,3 +511,5 @@ describe('signing out on the web', () => {
     expect(screen.queryByRole('button', { name: 'Back to the budget' })).toBeNull(); // nobody is known to be signed in
   });
 });
+
+it('asks its server to sign in as contract.json lists, the code included', () => expect(missing()).toEqual([]));

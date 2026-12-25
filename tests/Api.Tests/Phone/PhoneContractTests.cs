@@ -183,6 +183,46 @@ public sealed class PhoneContractTests
         AssertNone(wrong.Concat(contract.NeverSent(SignIn.Select(Listed))));
     }
 
+    /// <summary>
+    /// The second step of signing in (docs/SPEC.md 4.45), which the app sends only to a server that asked for it. The person has
+    /// two-step sign-in on, so an answer of 204 shows that the server read the code: without it the same request is refused.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_in_with_a_code_is_taken_as_listed_and_refused_with_the_codes_the_app_knows()
+    {
+        var contract = PhoneContract.Read();
+        var login = contract.Calls.Single(c => c.Name == "POST /auth/login");
+        // Nothing else is optional: whatever joins it needs a request of its own here, sent to a server that asks for it.
+        Assert.Equal([login.Name], contract.Calls.Where(c => !c.Optional.IsNone).Select(c => c.Name));
+        var (app, _, phone, clock) = await SecondFactorKit.StartWithItOnAsync();
+        await using var _app = app;
+        var refusals = new HashSet<string>();
+
+        // Each from an address of its own, so that the limit by person answers and not the one by address.
+        var address = 0;
+        async Task<HttpResponseMessage> SendAsync(string body, string code = "")
+        {
+            var filled = body.Replace("{username}", AuthTestKit.AdminUsername, StringComparison.Ordinal)
+                .Replace("{password}", AuthTestKit.AdminPassword, StringComparison.Ordinal).Replace("{code}", code, StringComparison.Ordinal);
+            var request = new HttpRequestMessage(HttpMethod.Post, login.Path) { Content = new StringContent(filled, Encoding.UTF8, "application/json") };
+            request.Headers.Add("X-Forwarded-For", $"203.0.113.{++address}");
+            var response = await InviteKit.Bare(app).SendAsync(request);
+            if (!response.IsSuccessStatusCode && JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.TryGetProperty("code", out var why)) refusals.Add(why.GetString()!);
+            return response;
+        }
+
+        var second = Assert.Single(login.Optional.Bodies);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(Assert.Single(login.Bodies))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(second, phone.Next())).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(second, phone.BackupCodes[0])).StatusCode);
+        for (var i = 0; i < 6; i++) await SendAsync(second, phone.Wrong());
+        clock.Now += TimeSpan.FromDays(2); // the wrong ones no longer count
+        await SecondFactorKit.LoseTheKeysAsync(app);
+        await SendAsync(second, phone.Next());
+
+        Assert.Equal(login.Optional.Refusals.Order(StringComparer.Ordinal), refusals.Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public async Task A_check_for_updates_is_asked_for_and_its_outcome_read_as_listed()
     {
