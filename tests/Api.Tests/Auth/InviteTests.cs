@@ -39,7 +39,7 @@ public class InviteTests
         await using var app = AuthApp.Start(clock: clock);
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "member.one", "member-password-1");
+        await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         await CreateInviteAsync(admin, "First");
         clock.Now += TimeSpan.FromMinutes(1);
         await CreateInviteAsync(admin, "Second");
@@ -48,9 +48,9 @@ public class InviteTests
 
         Assert.Equal(["Second", "First"], list!.Select(i => i.DisplayName));
         var member = app.Client();
-        await Login(member, "member.one", "member-password-1");
+        await Login(member, "member.one", "member-likes-limes-1");
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/users/invites")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync("/api/users/invites", new { displayName = "X", isAdmin = true, currentPassword = "member-password-1" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync("/api/users/invites", new { displayName = "X", isAdmin = true, currentPassword = "member-likes-limes-1" })).StatusCode);
     }
 
     [Fact]
@@ -82,8 +82,8 @@ public class InviteTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "Alex", "member-password-1");
-        await CreateUserAsync(admin, "Alex-2", "member-password-1");
+        await CreateUserAsync(admin, "Alex", "member-likes-limes-1");
+        await CreateUserAsync(admin, "Alex-2", "member-likes-limes-1");
         var (_, alex) = await CreateInviteAsync(admin, "Alex");
         var (_, symbols) = await CreateInviteAsync(admin, "!!! ???");
 
@@ -133,11 +133,11 @@ public class InviteTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "admin.two", "admin-two-password", isAdmin: true);
+        await CreateUserAsync(admin, "admin.two", "admin-two-likes-limes", isAdmin: true);
         var second = app.Client();
-        await Login(second, "admin.two", "admin-two-password");
-        var demoted = await CreateInviteFromAsync(second, "admin-two-password", "From demoted");
-        var disabled = await CreateInviteFromAsync(second, "admin-two-password", "From disabled");
+        await Login(second, "admin.two", "admin-two-likes-limes");
+        var demoted = await CreateInviteFromAsync(second, "admin-two-likes-limes", "From demoted");
+        var disabled = await CreateInviteFromAsync(second, "admin-two-likes-limes", "From disabled");
 
         // Change the creator directly, as a concurrent demotion could, so the invites are still there.
         await app.Db(async db => { (await db.Set<User>().SingleAsync(u => u.Username == "admin.two")).IsAdmin = false; await db.SaveChangesAsync(); });
@@ -155,14 +155,14 @@ public class InviteTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var twoId = await CreateUserAsync(admin, "admin.two", "admin-two-password", isAdmin: true);
-        var threeId = await CreateUserAsync(admin, "admin.three", "admin-three-password", isAdmin: true);
+        var twoId = await CreateUserAsync(admin, "admin.two", "admin-two-likes-limes", isAdmin: true);
+        var threeId = await CreateUserAsync(admin, "admin.three", "admin-three-likes-limes", isAdmin: true);
         var two = app.Client();
-        await Login(two, "admin.two", "admin-two-password");
+        await Login(two, "admin.two", "admin-two-likes-limes");
         var three = app.Client();
-        await Login(three, "admin.three", "admin-three-password");
-        var fromTwo = await CreateInviteFromAsync(two, "admin-two-password", "From two");
-        var fromThree = await CreateInviteFromAsync(three, "admin-three-password", "From three");
+        await Login(three, "admin.three", "admin-three-likes-limes");
+        var fromTwo = await CreateInviteFromAsync(two, "admin-two-likes-limes", "From two");
+        var fromThree = await CreateInviteFromAsync(three, "admin-three-likes-limes", "From three");
         var (_, fromOne) = await CreateInviteAsync(admin, "From one");
 
         Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{twoId}", new { isAdmin = false })).StatusCode);
@@ -216,7 +216,7 @@ public class InviteTests
         var (_, token) = await CreateInviteAsync(admin);
 
         var result = await WithRaceBeforeSaveAsync(app,
-            race: () => CreateUserAsync(admin, "contested.name", "member-password-1"),
+            race: () => CreateUserAsync(admin, "contested.name", "member-likes-limes-1"),
             act: async service =>
             {
                 var invite = await service.FindUsableAsync(token, default);
@@ -545,7 +545,7 @@ public class InviteTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "never.in", "member-password-1");
+        await CreateUserAsync(admin, "never.in", "member-likes-limes-1");
 
         var users = (await admin.GetFromJsonAsync<List<UserEndpoints.UserResponse>>("/api/users"))!;
 

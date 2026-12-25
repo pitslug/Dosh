@@ -105,7 +105,7 @@ function kindOf(el: Element): string {
 const offered = () => [...new Set([...document.querySelectorAll(CONTROL)].filter((el) => !el.closest('header.nav')).map(kindOf))].sort();
 const sorted = (...lists: string[][]) => [...new Set(lists.flat())].sort();
 
-const PANEL = ['All accounts', 'an account', 'an account group', 'Resize the accounts panel'];
+const PANEL = ['All accounts', 'an account', 'an account group', 'Resize the accounts panel', 'Report a problem or idea'];
 const HEADLINE = ['About days of cash', 'About weeks counted', 'Dec 2026December 2026', 'Previous month', 'Next month',
   'Layout: List', 'Layout: Runway', 'Layout: Board', 'Mode: Now', 'Mode: Plan'];
 const CATEGORY = ['a latest transaction', 'Resize the category panel'];

@@ -118,6 +118,12 @@ public static class TrayWords
     public const string ResetConfirm = "Reset password";
     public const string Cancel = "Cancel";
 
+    /// <summary>
+    /// Under the reset dialog's boxes: a reset's other effect (docs/SPEC.md 4.34, 4.45). The tray cannot tell whether the
+    /// person has two-step sign-in, so it says so to everyone.
+    /// </summary>
+    public const string ResetTurnsOffTwoStep = "If two-step sign-in is on for this person, this turns it off too.";
+
     // The reset dialog's refusals.
     public const string ResetEmpty = "Fill in every box.";
     public const string ResetLineBreak = "A username or password can't contain a line break.";

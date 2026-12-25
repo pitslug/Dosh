@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategoryKind, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInProof, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategoryKind, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, CopiedCounts, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck, AssistantChecked, AssistantCheckedRequest, AssistantMark, IsoDate,
@@ -19,6 +19,8 @@ import { fixtureFileImport, type FixtureFileImportSeed } from './fileImport';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
+import { fixtureSecondFactors, WORDS as TWO_STEP, type FixtureTwoStep } from './secondFactor';
+import { refusePassword } from './obviousPassword';
 import { addDays, countWeekday, monthTitle, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import { RECONCILED_TEXT } from '../../labels';
@@ -119,9 +121,10 @@ function refuseOrder(listIds: readonly string[], ids: readonly string[] | undefi
   }
 }
 const NO_HISTORY = 'category_has_no_history';
-export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
+export { FIXTURE_BACKUP_CODE } from './secondFactor';
+export type SignInCase = 'both' | 'password' | 'sso' | 'code' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
-  ['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['setup', 'First run'],
+  ['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['code', 'Two-step sign-in'], ['setup', 'First run'],
 ];
 const CASE_KEY = 'fixtures-sign-in-case';
 const SIGNED_IN_KEY = 'fixtures-signed-in';
@@ -131,7 +134,7 @@ function store(): Storage | null {
 }
 export function getSignInCase(): SignInCase {
   const v = store()?.getItem(CASE_KEY);
-  return v === 'password' || v === 'sso' || v === 'setup' ? v : 'both';
+  return v === 'password' || v === 'sso' || v === 'code' || v === 'setup' ? v : 'both';
 }
 export function setSignInCase(v: SignInCase): void { store()?.setItem(CASE_KEY, v); }
 
@@ -213,6 +216,11 @@ export interface FixtureOptions {
   onBudgetViewOnly?: (budgetId: string, words: string) => void;
   signedIn?: boolean;
   viewer?: FixtureViewer;
+  /**
+   * Who has two-step sign-in on (SPEC 4.45), by user id, with how many backup codes are left. By default Morgan, with two
+   * left. `backupCodes` names some of them; `unreadable`: the server has lost the key that protects the secret.
+   */
+  twoStep?: Record<string, FixtureTwoStep>;
   /** Tests only: handed a function that changes the signed-in person's access to a budget, as an administrator would from elsewhere. */
   giveAccess?: (give: (budgetId: string, access: BudgetAccess | null) => void) => void;
   /**
@@ -458,12 +466,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const daysFromNow = (n: number, h = 10, m = 30): string => { const d = addDays(parseIso(FIXTURE_TODAY), n); d.setHours(h, m); return d.toISOString(); };
   // The day last used is the server's day (SPEC 4.1d), so the fixtures give their own day, not a moment.
   const dayFromNow = (n: number): string => toIso(addDays(parseIso(FIXTURE_TODAY), n));
+  const factors = fixtureSecondFactors(options.twoStep ?? { u4: { left: 2 } });
   const users: UserSummary[] = [
-    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(0, 9, 14), lastUsedOn: dayFromNow(0), budgets: [] },
-    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true, lastSignedInAt: daysFromNow(-7, 19, 2), lastUsedOn: dayFromNow(-2), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }] },
-    { id: 'u3', username: 'riley', displayName: 'Riley', isAdmin: false, isDisabled: true, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-87, 8, 40), lastUsedOn: dayFromNow(-60), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }] },
-    { id: 'u4', username: 'morgan', displayName: 'Morgan', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-4, 11, 25), lastUsedOn: dayFromNow(-4), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'view' }] },
+    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false, hasSecondFactor: false, lastSignedInAt: daysFromNow(0, 9, 14), lastUsedOn: dayFromNow(0), budgets: [] },
+    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true, hasSecondFactor: false, lastSignedInAt: daysFromNow(-7, 19, 2), lastUsedOn: dayFromNow(-2), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }] },
+    { id: 'u3', username: 'riley', displayName: 'Riley', isAdmin: false, isDisabled: true, hasPassword: true, hasOidc: false, hasSecondFactor: false, lastSignedInAt: daysFromNow(-87, 8, 40), lastUsedOn: dayFromNow(-60), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }] },
+    { id: 'u4', username: 'morgan', displayName: 'Morgan', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, hasSecondFactor: false, lastSignedInAt: daysFromNow(-4, 11, 25), lastUsedOn: dayFromNow(-4), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'view' }] },
   ];
+  for (const u of users) u.hasSecondFactor = factors.isOn(u.id);
   let currentUserId = VIEWER_IDS[options.viewer ?? getViewer()];
 
   // ---------- invites (SPEC 4.1b) ----------
@@ -516,7 +526,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const join = (inv: FixtureInvite, username: string, displayName: string, how: 'password' | 'oidc') => {
     // Like the server: the invite's budgets that still exist become the new person's.
     const given = inv.budgets.filter((g) => budgets.some((b) => b.id === g.budgetId)).map((g) => ({ ...g }));
-    const u: UserSummary = { id: newId('u'), username, displayName, isAdmin: inv.isAdmin, isDisabled: false, hasPassword: how === 'password', hasOidc: how === 'oidc', lastSignedInAt: fixtureNow().toISOString(), lastUsedOn: null, budgets: given };
+    const u: UserSummary = { id: newId('u'), username, displayName, isAdmin: inv.isAdmin, isDisabled: false, hasPassword: how === 'password', hasOidc: how === 'oidc', hasSecondFactor: false, lastSignedInAt: fixtureNow().toISOString(), lastUsedOn: null, budgets: given };
     users.push(u);
     invites = invites.filter((i) => i !== inv);
     for (const [t, id] of tokens) if (id === inv.id) tokens.delete(t);
@@ -591,12 +601,25 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
   };
 
-  /** The fresh sign-in rule: the current password while it is usable, otherwise a recent single-sign-on round trip. */
-  const requireFresh = (currentPassword: string | undefined) => {
+  const passwordUsable = (u: UserSummary) => signInView().passwordEnabled.value && u.hasPassword;
+  const requireTwoStepAvailable = () => { if (!passwordUsable(me())) throw new ApiError(409, TWO_STEP.unavailable, null, 'second_factor_unavailable'); };
+  /**
+   * The fresh sign-in rule: the current password while it is usable, otherwise a recent single-sign-on round trip. With
+   * two-step sign-in on (SPEC 4.45), a code in the password's place, or, for the two changes that need `both`, the two
+   * together, the password judged first.
+   */
+  const requireFresh = (proof: SignInProof | undefined, strength: 'fresh' | 'both' = 'fresh') => {
     const u = me();
-    if (signInView().passwordEnabled.value && u.hasPassword) {
-      if (!currentPassword) throw new ApiError(403, 'Enter your current password to make this change.', 'password');
-      if (currentPassword === 'wrong') throw new ApiError(403, 'That is not your current password.', 'password');
+    if (passwordUsable(u) && factors.isOn(u.id)) {
+      const both = strength === 'both';
+      if (!proof?.code || (both && !proof.password)) throw new ApiError(403, both ? TWO_STEP.both : TWO_STEP.code, both ? 'password_and_code' : 'code');
+      if (both && proof.password === 'wrong') throw new ApiError(403, 'That is not your current password.', 'password_and_code');
+      factors.fresh(u.id, proof.code, both ? 'password_and_code' : 'code');
+      return;
+    }
+    if (passwordUsable(u)) {
+      if (!proof?.password) throw new ApiError(403, 'Enter your current password to make this change.', 'password');
+      if (proof.password === 'wrong') throw new ApiError(403, 'That is not your current password.', 'password');
       return;
     }
     if (!reauthed) throw new ApiError(403, 'Sign in again with single sign-on to make this change.', 'oidc');
@@ -632,7 +655,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       throw new ApiError(409, 'A client secret cannot be stored while the signing keys are not being kept in the data folder: it could not be read back after a restart.');
     }
     const sensitive = 'passwordEnabled' in body || 'issuer' in o || 'clientId' in o || 'clientSecret' in o || 'autoCreate' in o;
-    if (sensitive) requireFresh(body.currentPassword);
+    if (sensitive) requireFresh(body.proof);
     if (body.passwordEnabled !== undefined) signIn.passwordEnabled = body.passwordEnabled;
     if ('issuer' in o) {
       if (o.issuer !== cur.oidc.issuer.value && !('clientSecret' in o)) signIn.secretSet = false;
@@ -4534,7 +4557,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const b = budgets.find((x) => x.id === id);
       if (!b) throw new ApiError(404, 'There is no such budget.');
       if (body.confirmName !== b.name) throw new ApiError(400, "Type the budget's name exactly as it is shown to confirm deleting it.");
-      requireFresh(body.currentPassword);
+      requireFresh(body.proof);
       budgets = budgets.filter((x) => x.id !== id);
       for (const x of [...users, ...invites]) x.budgets = x.budgets.filter((g) => g.budgetId !== id);
       bound.delete(id);
@@ -4546,7 +4569,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const wanted = judgeGrants(body, true);
       // Like the server: more than the stored row gives (none to view, none to edit, view to edit) needs a fresh sign-in; less does not.
       const rises = (g: BudgetGrant) => { const now = u.budgets.find((x) => x.budgetId === g.budgetId)?.access; return !now || (now === 'view' && g.access === 'edit'); };
-      if (wanted.some(rises)) requireFresh(body.currentPassword);
+      if (wanted.some(rises)) requireFresh(body.proof);
       u.budgets = wanted;
       return { ...u };
     }),
@@ -4564,7 +4587,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     },
     setup: (body) => {
       if (getSignInCase() !== 'setup') return fail(409, 'This server already has its first account. Sign in instead.');
-      if (body.password.length < 10) return fail(400, 'Use a password of at least 10 characters.');
+      const refused = refusePassword(body.password, body.username, body.displayName);
+      if (refused) return fail(400, refused);
       const owner = users[0];
       if (owner) Object.assign(owner, { username: body.username, displayName: body.displayName });
       setSignInCase('both');
@@ -4575,6 +4599,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // Any username works; the password "wrong" shows the refusal message and "busy" the 429.
       if (body.password === 'busy') return fail(429, 'Too many sign-in attempts. Wait a few minutes and try again.');
       if (!body.username || body.password === 'wrong') return fail(401, 'That username and password did not match an account.');
+      try {
+        factors.signIn(currentUserId, body.code, getSignInCase() === 'code');
+      } catch (e) {
+        return e instanceof ApiError ? fail(e.status, e.message, e.freshSignIn, e.code) : Promise.reject(e);
+      }
       setSignedIn(true);
       return wait(undefined);
     },
@@ -4635,7 +4664,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     startOidcLink: (body) => signedInOnly(() => {
       if (!signInView().oidc.issuer.value) throw new ApiError(404, 'Single sign-on is not set up on this server.');
       if (me().hasOidc) throw new ApiError(409, 'Your account is already connected to single sign-on.');
-      requireFresh(body.currentPassword);
+      requireFresh(body.proof);
       me().hasOidc = true;
       return { url: body.returnUrl };
     }),
@@ -4645,16 +4674,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (!(signInView().passwordEnabled.value && u.hasPassword)) {
         throw new ApiError(409, 'Disconnecting would leave you no way to sign in. You need a password, with password sign-in turned on, first.');
       }
-      requireFresh(body.currentPassword);
+      requireFresh(body.proof);
       u.hasOidc = false;
     }),
     createUser: (body) => signedInOnly(() => {
       requireAdmin();
-      requireFresh(body.currentPassword);
+      const weak = body.password === undefined ? null : refusePassword(body.password, body.username, body.displayName);
+      if (weak) throw new ApiError(400, weak);
+      requireFresh(body.proof);
       if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
-      if (body.password !== undefined && body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
       const u: UserSummary = {
-        id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, lastSignedInAt: null, lastUsedOn: null,
+        id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, hasSecondFactor: false, lastSignedInAt: null, lastUsedOn: null,
         budgets: [],
       };
       users.push(u);
@@ -4664,7 +4694,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       requireAdmin();
       const u = users.find((x) => x.id === id);
       if (!u) throw new ApiError(404, 'There is no such user.');
-      if (body.password || body.isAdmin === true || body.isDisabled === false) requireFresh(body.currentPassword);
+      const weak = body.password === undefined ? null : refusePassword(body.password, u.username, body.displayName ?? u.displayName);
+      if (weak) throw new ApiError(400, weak);
+      if (body.password || body.isAdmin === true || body.isDisabled === false) requireFresh(body.proof, body.password && id === me().id ? 'both' : 'fresh');
       const losing = u.isAdmin && !u.isDisabled && (body.isAdmin === false || body.isDisabled === true);
       if (losing && !users.some((x) => x.id !== id && x.isAdmin && !x.isDisabled)) {
         throw new ApiError(409, 'There must always be at least one enabled administrator. Make someone else an administrator first.');
@@ -4682,11 +4714,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     updateMe: (body) => signedInOnly(() => {
       const u = me();
       // All or nothing: the proof is checked before anything changes.
+      const weak = body.password === undefined ? null : refusePassword(body.password, u.username, body.displayName ?? u.displayName);
+      if (weak) throw new ApiError(400, weak);
       if (body.password !== undefined) {
         if (!signInView().passwordEnabled.value) throw new ApiError(409, 'Password sign-in is turned off, so a password cannot be set.');
-        if (!body.password) throw new ApiError(400, 'Use a password of at least 10 characters.');
-        requireFresh(body.currentPassword);
-        if (body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
+        requireFresh(body.proof, 'both');
       }
       if (body.displayName !== undefined) {
         if (!body.displayName.trim()) throw new ApiError(400, 'A name cannot be empty.');
@@ -4694,6 +4726,49 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       if (body.password) { u.hasPassword = true; reauthed = false; }
       return meView(u);
+    }),
+    // ---------- 4.45 ----------
+    getSecondFactor: () => signedInOnly(() => {
+      const u = me();
+      return { state: !passwordUsable(u) ? 'unavailable' as const : factors.isOn(u.id) ? 'on' as const : 'off' as const, backupCodesLeft: factors.left(u.id) };
+    }),
+    startSecondFactor: (body) => signedInOnly(() => {
+      const u = me();
+      requireTwoStepAvailable();
+      if (factors.isOn(u.id)) throw new ApiError(409, TWO_STEP.on, null, 'second_factor_on');
+      if (!signInView().keysInDataDir) throw new ApiError(409, TWO_STEP.keysNotKept, null, 'second_factor_keys_not_kept');
+      requireFresh(body.proof);
+      return factors.start(u.id, 'Dosh', u.username);
+    }),
+    confirmSecondFactor: (code) => signedInOnly(() => {
+      requireTwoStepAvailable();
+      const backupCodes = factors.confirm(me().id, code);
+      me().hasSecondFactor = true;
+      return { backupCodes };
+    }),
+    newBackupCodes: (body) => signedInOnly(() => {
+      requireTwoStepAvailable();
+      if (!factors.isOn(me().id)) throw new ApiError(409, TWO_STEP.off, null, 'second_factor_off');
+      requireFresh(body.proof, 'both');
+      return { backupCodes: factors.renew(me().id) };
+    }),
+    turnOffSecondFactor: (body) => signedInOnly(() => {
+      const u = me();
+      if (!factors.isOn(u.id)) return;
+      requireFresh(body.proof, 'both');
+      factors.off(u.id);
+      u.hasSecondFactor = false;
+    }),
+    turnOffSecondFactorFor: (id, body) => signedInOnly(() => {
+      requireAdmin();
+      const u = users.find((x) => x.id === id);
+      if (!u) throw new ApiError(404, 'There is no such user.');
+      if (u.id === me().id) throw new ApiError(409, TWO_STEP.notYours);
+      if (!factors.isOn(id)) return u;
+      requireFresh(body.proof);
+      factors.off(id);
+      u.hasSecondFactor = false;
+      return u;
     }),
     listInvites: () => signedInOnly(() => {
       requireAdmin();
@@ -4704,7 +4779,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // The server's order: the name, the budgets, then the fresh sign-in.
       if (!body.displayName.trim()) throw new ApiError(400, 'Enter a name.');
       const given = judgeGrants(body, false);
-      requireFresh(body.currentPassword);
+      requireFresh(body.proof);
       const inv: FixtureInvite = { id: newId('inv'), displayName: body.displayName.trim(), isAdmin: body.isAdmin, createdAt: fixtureNow().toISOString(), expiresAt: daysFromNow(INVITE_DAYS), createdBy: me().id, budgets: given };
       invites.push(inv);
       return { invite: inviteView(inv), token: issueToken(inv.id) };
@@ -4713,7 +4788,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       requireAdmin();
       const inv = invites.find((i) => i.id === id);
       if (!inv) throw new ApiError(404, 'There is no such invite. It may have been accepted or cancelled.');
-      requireFresh(body.currentPassword);
+      requireFresh(body.proof);
       inv.expiresAt = daysFromNow(INVITE_DAYS);
       return { invite: inviteView(inv), token: issueToken(inv.id) };
     }),
@@ -4736,7 +4811,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       try {
         const { inv, username, displayName } = checkJoin(body);
         if (getSignInCase() === 'sso') throw new ApiError(400, 'Password sign-in is turned off here. Continue with single sign-on instead.');
-        if (body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
+        const weak = refusePassword(body.password, username, displayName);
+        if (weak) throw new ApiError(400, weak);
         join(inv, username, displayName, 'password');
         return wait(undefined);
       } catch (e) {
@@ -4750,7 +4826,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       requireAdmin();
       if (!bankFeed.keysInDataDir) throw new ApiError(409, BF_KEYS_NOT_KEPT, null, 'bank_feed_keys_not_kept');
       if (bankFeed.keys === 'ready' && !body.replace) throw new ApiError(409, BF_KEYS_EXIST, null, 'bank_feed_keys_exist');
-      requireFresh(body.currentPassword);
+      requireFresh(body.proof);
       if (bankFeed.keys !== 'none') bankFeed.pair += 1;
       bankFeed.keys = 'ready';
       return bankFeedView();

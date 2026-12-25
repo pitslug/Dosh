@@ -80,10 +80,10 @@ public class OidcLinkTests
         await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var memberId = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var member = app.Client();
-        await Login(member, "member.one", "member-password-1");
-        Assert.Equal("/", (await app.LinkAsync(member, "member-password-1", "shared-subject")).Headers.Location!.OriginalString);
+        await Login(member, "member.one", "member-likes-limes-1");
+        Assert.Equal("/", (await app.LinkAsync(member, "member-likes-limes-1", "shared-subject")).Headers.Location!.OriginalString);
 
         var callback = await app.LinkAsync(admin, AdminPassword, "shared-subject", "/settings");
 
@@ -97,13 +97,13 @@ public class OidcLinkTests
         await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "member.one", "member-password-1");
+        await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var browser = app.Client();
         await Login(browser, AdminUsername, AdminPassword);
 
         // Started as the admin, but by the time the provider sends the browser back it is signed in as the member.
         var callback = await app.LinkAsync(browser, AdminPassword, "some-subject",
-            beforeCallback: () => Login(browser, "member.one", "member-password-1"));
+            beforeCallback: () => Login(browser, "member.one", "member-likes-limes-1"));
 
         Assert.Equal("/?error=oidc_session_mismatch", callback.Headers.Location!.OriginalString);
         Assert.Equal("member.one", (await browser.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.Username);

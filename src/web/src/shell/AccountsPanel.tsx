@@ -147,6 +147,12 @@ function useAccountEdit(onEdit: (id: string) => void, mayEdit: boolean) {
 }
 
 /**
+ * Where a problem or an idea is reported (SPEC 4.16): the project's page that offers its two forms, which fill in the version
+ * from the address. The version is all it says: nothing about the person, the budget or the page.
+ */
+const reportUrl = (version: string) => `https://github.com/pitslug/Dosh/issues/new/choose?version=${encodeURIComponent(version)}`;
+
+/**
  * The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. All accounts
  * (owner, 2 December 2026) is the first row under the heading, above the groups, with no figure; `allActive` while it is
  * open. It carries no dot (owner, 4 December 2026): each account that waits has its own. For someone who may not change the
@@ -222,6 +228,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
       <div className="acct-foot">
         {running && <UpdateBox view={running} appName={config?.appName} />}
         {running && <p className="version">{L.version(running.version)}{running.canCheck && <VersionCheck />}</p>}
+        {running && <p className="version"><a href={reportUrl(running.version)} target="_blank" rel="noreferrer">{L.report}</a></p>}
       </div>
     </div>
   );

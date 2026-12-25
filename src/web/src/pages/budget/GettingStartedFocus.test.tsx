@@ -15,7 +15,7 @@ afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); });
 describe('Getting started’s focus with the account dialog (SPEC 4.38)', () => {
   it('puts the focus on the next step when the dialog step 1 opened closes after that step was done', async () => {
     server.api = createFixtureApi({ signedIn: true });
-    for (const old of await server.api.listBudgets()) await server.api.deleteBudget(old.id, { confirmName: old.name, currentPassword: 'right' });
+    for (const old of await server.api.listBudgets()) await server.api.deleteBudget(old.id, { confirmName: old.name, proof: { password: 'right' } });
     const fresh = await server.api.createBudget('First of mine');
     const qc = open(`/b/${fresh.id}/budget`);
     const card = await screen.findByRole('region', { name: 'Getting started' });
@@ -35,7 +35,7 @@ describe('Getting started’s focus with the account dialog (SPEC 4.38)', () => 
 /** A fresh household with one empty budget, its budget page open. */
 async function freshBudget(): Promise<string> {
   server.api = createFixtureApi({ signedIn: true });
-  for (const old of await server.api.listBudgets()) await server.api.deleteBudget(old.id, { confirmName: old.name, currentPassword: 'right' });
+  for (const old of await server.api.listBudgets()) await server.api.deleteBudget(old.id, { confirmName: old.name, proof: { password: 'right' } });
   return (await server.api.createBudget('First of mine')).id;
 }
 async function addNamed(name: string) {

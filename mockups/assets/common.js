@@ -21,7 +21,8 @@ function updateBoxHtml() {
     return `<div class="update-box warn" role="status"><p class="ub-head">${NEW_VERSION} did not install</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Try again</button></div></div>`;
   return `<div class="update-box" role="status">${head}<p>${notes}</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Install</button></div></div>`;
 }
-/* The panel's foot: the update box (when there is one) above the version, outside the scrolling list. */
+/* The panel's foot: the update box (when there is one) above the version, outside the scrolling list; under the version,
+   the link to report a problem or an idea (owner, 25 December 2026). */
 /* Check for updates beside the version (proposed 19 December 2026, for the owner to approve): an administrator's
    button, a circular arrow. On Windows the page asks the tray; on a server the server asks GitHub (at most once a
    minute). &check=checking | uptodate | failed shows those moments; a check that finds one shows the box above. On Windows
@@ -41,7 +42,7 @@ function checkHtml() {
 }
 function panelFootHtml() {
   const version = UPDATE_STEP === 'updated' ? NEW_VERSION : RUNNING_VERSION;
-  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}${checkHtml()}</p></div>`;
+  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}${checkHtml()}</p><p class="version"><a href="https://github.com/" target="_blank" rel="noreferrer">Report a problem or idea</a></p></div>`;
 }
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-check]')) return;
@@ -457,6 +458,26 @@ document.addEventListener('click', e => {
   eye.innerHTML = show ? EYE_OFF_ICON : EYE_ICON;
 });
 
+/* ---------- the six-digit code (SPEC 4.45) ---------- */
+/* Six drawn boxes under ONE real input, never six inputs: so a paste, a password manager, a phone's own filling in, Backspace
+   and a screen reader all work as in any box. The drawn boxes are hidden from a screen reader; the next one to fill is lit
+   while the input has the focus. Anything but a digit is dropped, and the caret stays at the end. */
+const digitsOf = text => text.replace(/\D/g, '').slice(0, 6);
+const codeCells = text => Array.from({ length: 6 }, (_, i) => `<i class="${i === Math.min(text.length, 5) ? 'on' : ''}">${text[i] || ''}</i>`).join('');
+const codeInput = (attrs, value = '') => `<span class="code6"><input type="text" inputmode="numeric" autocomplete="one-time-code" value="${digitsOf(value)}" ${attrs}><span class="cells" aria-hidden="true">${codeCells(digitsOf(value))}</span></span>`;
+/* A backup code has letters, so it is typed in one plain box. */
+const backupInput = (attrs, value = '') => `<input type="text" class="codebox" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24" value="${value}" ${attrs}>`;
+document.addEventListener('input', e => {
+  if (!e.target.matches || !e.target.matches('.code6 > input')) return;
+  const typed = digitsOf(e.target.value);
+  if (typed !== e.target.value) e.target.value = typed;
+  e.target.nextElementSibling.innerHTML = codeCells(typed);
+}, true);
+document.addEventListener('selectionchange', () => {
+  const box = document.activeElement; if (!box || !box.matches('.code6 > input')) return;
+  const end = box.value.length; if (box.selectionStart !== end && box.selectionStart === box.selectionEnd) box.setSelectionRange(end, end);
+});
+
 /* ---------- accounts side panel: grouped, collapsible, with add and edit ---------- */
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };
@@ -502,7 +523,7 @@ function accountsHtml(activeId) {
      groups. No figure: a sum of cash, cards, loans and tracking reads as nothing in particular. No dot (owner, 4 December 2026): each account that waits has its own. */
   const allOn = activeId === 'all';
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
-  /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
+  /* The running version (owner, 5 December 2026), at the panel's foot: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
   return `<div class="acct-list${viewOnly() ? ' viewing' : ''}"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${viewOnly() ? '' : attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}${viewOnly() ? '' : '<button class="btn ghost addacct" data-acct-add="1">+ Add account</button>'}</div>${panelFootHtml()}</div>`;
 }

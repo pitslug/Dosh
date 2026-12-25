@@ -154,7 +154,7 @@ public static class SignInSettingsEndpoints
         // 5. Changes to who the app trusts need a fresh sign-in in this request.
         if (passwordChanged || issuerChanged || clientIdChanged || secretChanged || autoCreateChanged)
         {
-            if (await fresh.RequireAsync(http, acting, current, change.CurrentPassword, ct) is { } refused) return refused;
+            if (await fresh.RequireAsync(http, acting, current, FreshStrength.Fresh, change.CurrentPassword, ct) is { } refused) return refused;
         }
 
         // 6. The issuer is pinned: its discovery document must name exactly this issuer.

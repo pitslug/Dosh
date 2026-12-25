@@ -136,7 +136,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
 
     void ITrayDesktop.Notify(string text) => icon.ShowBalloonTip(10_000, displayName, text, ToolTipIcon.None);
 
-    void ITrayDesktop.OpenBrowser(int port) => Program.OpenBrowser(port);
+    void ITrayDesktop.OpenBrowser(string address) => Program.OpenBrowser(address);
 
     void ITrayDesktop.UpdateRequestAnswered()
     {

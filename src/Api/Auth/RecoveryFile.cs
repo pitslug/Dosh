@@ -14,12 +14,13 @@ namespace Budgeting.Api.Auth;
 /// file is stored so the same file is applied only once. The password is never logged. When
 /// <c>AUTH_RESET_OUTCOME_FILE</c> is set, the outcome is also written there as one word (<see cref="Word"/>) for the
 /// Windows app (docs/SPEC.md 4.34 "Reset password"); with recovery not set nothing is written.
-/// On the Windows app (<c>INSTALL_KIND=windows</c>), whose tray's Reset password uses this, it sets the password and signs
-/// that user out everywhere, and nothing else: no administrator rights, no turning a disabled user back on, and password
+/// Two-step sign-in is turned off for that user in the same save, on every kind of install (4.45): this is the way back in.
+/// On the Windows app (<c>INSTALL_KIND=windows</c>), whose tray's Reset password uses this, it does that, sets the password and
+/// signs that user out everywhere, and nothing else: no administrator rights, no turning a disabled user back on, and password
 /// sign-in left as it is (owner, 21 December 2026). A server's recovery is unchanged.
 /// </summary>
 public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
-    About.InstallSettings install, ILogger<RecoveryFile> logger)
+    SecondFactorService factors, About.InstallSettings install, ILogger<RecoveryFile> logger)
 {
     /// <summary>
     /// <see cref="AppliedTurnedOff"/> and <see cref="AppliedPasswordOff"/>: the Windows app's reset set the password, but the
@@ -42,7 +43,7 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
         _ => null,
     };
 
-    /// <summary>The Windows app's Reset password: the password alone (docs/SPEC.md 4.34).</summary>
+    /// <summary>The Windows app's Reset password: the password, and two-step sign-in off, alone (docs/SPEC.md 4.34).</summary>
     public bool PasswordOnly => install.Kind == About.InstallKind.Windows;
 
     public async Task<Outcome> ApplyAsync(CancellationToken ct = default)
@@ -104,6 +105,8 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
         var lines = Encoding.UTF8.GetString(bytes).Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var username = lines.Length > 0 ? lines[0].Trim() : "";
         var password = lines.Length > 1 ? lines[1] : "";
+        // The length alone, not UsernameRules.ValidateNewPassword: this is the way back in when every other is lost (the tray's
+        // Reset password uses it too), so it must not turn away a password for being an obvious one.
         if (username.Length == 0 || UsernameRules.ValidatePassword(password) is not null)
         {
             logger.LogError("The recovery file must hold a username on the first line and a new password of at least {Min} characters on the second, so nothing was changed.", UsernameRules.MinPasswordLength);
@@ -127,12 +130,14 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
         }
 
         user.ChangePassword(newHash); // ends the user's sessions (User.EndAllSessions)
+        var hadSecondFactor = await factors.StageOffAsync(db, user.Id, ct);
         await UpsertAsync(AuthSettingKeys.RecoveryFileHash, hash, ct);
         if (PasswordOnly)
         {
             var passwordRow = await db.Set<Setting>().Where(s => s.Key == AuthSettingKeys.PasswordEnabled).Select(s => s.Value).SingleOrDefaultAsync(ct);
             await db.SaveChangesAsync(ct);
-            logger.LogWarning("The recovery file was applied: user {UserId} has a new password and was signed out everywhere. Nothing else was changed.", user.Id);
+            logger.LogWarning("The recovery file was applied: user {UserId} has a new password and was signed out everywhere. Their rights and password sign-in were left as they were.", user.Id);
+            if (hadSecondFactor) Logging.AppEvents.SecondFactorOffByRecovery(logger, user.Id);
             // The tray's words must be true for the state this leaves: say when the password still cannot be used.
             if (user.IsDisabled) return Outcome.AppliedTurnedOff;
             return SignInSettingsService.PasswordSignInOn(environment.Value, passwordRow) ? Outcome.Applied : Outcome.AppliedPasswordOff;
@@ -144,6 +149,7 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
         await db.SaveChangesAsync(ct);
 
         logger.LogWarning("The recovery file was applied: user {UserId} has a new password, is an enabled administrator and was signed out everywhere. Password sign-in is on for this run.", user.Id);
+        if (hadSecondFactor) Logging.AppEvents.SecondFactorOffByRecovery(logger, user.Id);
         return Outcome.Applied;
     }
 
@@ -191,7 +197,7 @@ public sealed class SignInStartup(IServiceScopeFactory scopes, SignInSettingsSer
             }
             var recovery = scope.ServiceProvider.GetRequiredService<RecoveryFile>();
             var outcome = await recovery.ApplyAsync(cancellationToken);
-            // The Windows app's reset changes the password alone, so it leaves this run's sign-in as it is too.
+            // The Windows app's reset changes no sign-in setting, so it leaves this run's sign-in as it is too.
             if (outcome == RecoveryFile.Outcome.Applied && !recovery.PasswordOnly) settings.ForcePasswordSignInForThisRun();
         }
         var current = schemes.ReloadAndApply(settings);

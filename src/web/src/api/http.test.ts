@@ -186,8 +186,8 @@ describe('http api client', () => {
     const f = fakeFetch(200, {});
     const api = createHttpApi({ fetch: f }).forBudget('b1');
     await api.getAssistant();
-    await api.makeAssistantKey({ replaces: null, includePayees: false, currentPassword: 'p' });
-    await api.setAssistantPayees({ keyId: 'k1', includePayees: true, currentPassword: 'p' });
+    await api.makeAssistantKey({ replaces: null, includePayees: false, proof: { password: 'p' } });
+    await api.setAssistantPayees({ keyId: 'k1', includePayees: true, proof: { password: 'p' } });
     f.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await api.turnOffAssistant();
     expect(f.mock.calls.map(([url, init]) => [init?.method, url, init?.body])).toEqual([
@@ -201,7 +201,7 @@ describe('http api client', () => {
   it('lets the AI assistant categorise and approve, and takes its marks off, under that budget (SPEC 4.42)', async () => {
     const f = fakeFetch(200, {});
     const api = createHttpApi({ fetch: f }).forBudget('b1');
-    await api.setAssistantChanges({ keyId: 'k1', mayChange: true, currentPassword: 'p' });
+    await api.setAssistantChanges({ keyId: 'k1', mayChange: true, proof: { password: 'p' } });
     await api.assistantChecked({ markIds: ['m1', 'm2'] });
     expect(f.mock.calls.map(([url, init]) => [init?.method, url, init?.body])).toEqual([
       ['PUT', '/api/budgets/b1/assistant/changes', '{"keyId":"k1","mayChange":true,"currentPassword":"p"}'],
@@ -216,10 +216,58 @@ describe('http api client', () => {
     await expect(odd.unlinkOidc({})).rejects.toMatchObject({ status: 403, freshSignIn: null });
   });
 
+  it('turns what a person typed to confirm it is them into currentPassword in the body and the code in a header, for any request (SPEC 4.45)', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f });
+    await api.updateUser('u2', { isAdmin: true, proof: { code: '123456' } });
+    await api.updateMe({ password: 'new-password-1', proof: { password: 'old', code: ' abcd\u2013efgh ' } });
+    await api.updateUser('u2', { isAdmin: false });
+    expect(f.mock.calls.map(([, init]) => [init?.body, headersOf(init)['X-Sign-In-Code']])).toEqual([
+      ['{"isAdmin":true}', '123456'],
+      // A header takes plain characters only: a dash a phone made long, and spaces, are ignored by the server anyway.
+      ['{"password":"new-password-1","currentPassword":"old"}', 'abcdefgh'],
+      ['{"isAdmin":false}', undefined],
+    ]);
+  });
+
+  it('reads which boxes to keep open from a 429 for too many wrong codes, and nothing from any other refusal', async () => {
+    const refused = (status: number) => createHttpApi({ fetch: fakeFetch(status, { detail: 'No.', code: 'second_factor_tries', freshSignIn: 'code' }) }).newBackupCodes({});
+    await expect(refused(429)).rejects.toMatchObject({ status: 429, freshSignIn: 'code' });
+    await expect(refused(409)).rejects.toMatchObject({ status: 409, freshSignIn: null });
+  });
+
+  it('reads each of the four words a 403 may ask for', async () => {
+    for (const word of ['password', 'oidc', 'code', 'password_and_code']) {
+      const api = createHttpApi({ fetch: fakeFetch(403, { detail: 'No.', freshSignIn: word }) });
+      await expect(api.unlinkOidc({})).rejects.toMatchObject({ freshSignIn: word });
+    }
+  });
+
+  it('asks for two-step sign-in at its own addresses, and signs in with the code in the body (SPEC 4.45)', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f });
+    await api.login({ username: 'sam', password: 'pw', code: '123456' });
+    await api.getSecondFactor();
+    await api.startSecondFactor({ proof: { password: 'pw' } });
+    await api.confirmSecondFactor('123456');
+    await api.newBackupCodes({ proof: { password: 'pw', code: '234567' } });
+    await api.turnOffSecondFactor({ proof: { password: 'pw', code: '345678' } });
+    await api.turnOffSecondFactorFor('u 2', { proof: { code: '456789' } });
+    expect(f.mock.calls.map(([url, init]) => [init?.method, url, init?.body, headersOf(init)['X-Sign-In-Code']])).toEqual([
+      ['POST', '/api/auth/login', '{"username":"sam","password":"pw","code":"123456"}', undefined],
+      ['GET', '/api/auth/me/second-factor', undefined, undefined],
+      ['POST', '/api/auth/me/second-factor/start', '{"currentPassword":"pw"}', undefined],
+      ['POST', '/api/auth/me/second-factor/confirm', '{"code":"123456"}', undefined],
+      ['POST', '/api/auth/me/second-factor/backup-codes', '{"currentPassword":"pw"}', '234567'],
+      ['POST', '/api/auth/me/second-factor/off', '{"currentPassword":"pw"}', '345678'],
+      ['POST', '/api/users/u%202/second-factor/off', '{}', '456789'],
+    ]);
+  });
+
   it('starts connecting single sign-on with a POST, never putting a password in the address', async () => {
     const f = fakeFetch(200, { url: 'https://id.example.test/authorize' });
     const api = createHttpApi({ fetch: f });
-    await api.startOidcLink({ currentPassword: 'p', returnUrl: '/budget?settings=me' });
+    await api.startOidcLink({ proof: { password: 'p' }, returnUrl: '/budget?settings=me' });
     expect(f.mock.calls[0]?.[0]).toBe('/api/auth/oidc/link/start');
     expect(f.mock.calls[0]?.[1]?.method).toBe('POST');
     expect(api.oidcReauthUrl('/budget?settings=signin')).toBe('/api/auth/oidc/reauth/start?returnUrl=%2Fbudget%3Fsettings%3Dsignin');
@@ -287,6 +335,21 @@ describe('problemMessage', () => {
 });
 
 describe('safeReturnUrl', () => {
+  // A browser drops a tab or a line break from an address, which would make /<tab>/evil.example another site's (ReturnUrl.cs).
+  it('refuses every control character, wherever it is, as the server does', () => {
+    const controls = [...Array(0x20).keys(), ...Array.from({ length: 0x21 }, (_, i) => 0x7f + i)];
+    for (const code of controls) {
+      expect(safeReturnUrl(`/${String.fromCharCode(code)}/evil.example`), `at the start, ${code}`).toBe('/budget');
+      expect(safeReturnUrl(`/b/1/accounts${String.fromCharCode(code)}`), `at the end, ${code}`).toBe('/budget');
+    }
+    expect(safeReturnUrl(new URLSearchParams('returnUrl=/%09/evil.example').get('returnUrl'))).toBe('/budget');
+  });
+  it('keeps the characters beside them', () => {
+    for (const code of [0x20, 0x7e, 0xa0, 0xe9]) {
+      const path = `/b/1/${String.fromCharCode(code)}`;
+      expect(safeReturnUrl(path)).toBe(path);
+    }
+  });
   it('keeps a path on this site', () => expect(safeReturnUrl('/accounts/everyday')).toBe('/accounts/everyday'));
   it('refuses other sites and odd forms', () => {
     for (const bad of [null, '', 'https://elsewhere.example', '//elsewhere.example', '/\\elsewhere.example', 'budget']) {
@@ -314,7 +377,7 @@ describe('signInUrl', () => {
     await api.createBudget('Test');
     await api.renameBudget('b1', 'Renamed');
     f.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await api.deleteBudget('b1', { confirmName: 'Renamed', currentPassword: 'pw' });
+    await api.deleteBudget('b1', { confirmName: 'Renamed', proof: { password: 'pw' } });
     await api.setUserBudgets('u1', { budgets: [{ budgetId: 'b1', access: 'view' }] });
     expect(f.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
       ['/api/budgets/b%202/accounts', 'GET'], ['/api/budgets/b1/settings', 'PUT'], ['/api/budgets/b1/ingest/accounts/a1/transactions', 'POST'],

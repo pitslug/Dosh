@@ -10,7 +10,10 @@ import './styles/tokens-and-layout.css';
 import './styles/app.css';
 import { App } from './App';
 import { ApiError } from './api';
+import { tidyOpenedAddress } from './openedAddress';
 import { PhoneMove } from './shell/PhoneMove';
+
+tidyOpenedAddress(); // before anything reads the address
 
 const queryClient = new QueryClient({
   defaultOptions: {

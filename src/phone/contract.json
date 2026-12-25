@@ -331,7 +331,22 @@
           "username": "{username}",
           "password": "{password}"
         }
-      ]
+      ],
+      "optional": {
+        "bodies": [
+          {
+            "username": "{username}",
+            "password": "{password}",
+            "code": "{code}"
+          }
+        ],
+        "refusals": [
+          "second_factor_needed",
+          "second_factor_tries",
+          "second_factor_unreadable",
+          "second_factor_wrong"
+        ]
+      }
     },
     "POST /auth/logout": {},
     "POST /budgets/{budget}/budget/{month}/fund-underfunded": {

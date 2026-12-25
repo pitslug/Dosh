@@ -224,7 +224,7 @@ internal sealed class AssistantTools(AppDbContext db, BudgetService budget, Acco
             AssistantChange.Categorise, false),
         ("approve_transactions", "Approve waiting transactions",
             "Approves transactions the bank sent that are waiting for approval, as the person's tick does: each is marked cleared and taken out of review. Ask the person first, and leave any charge they may not recognise for them. "
-            + "One that needs a category is given one first with categorise_transactions. One that may be a double of another, or one the person put back to waiting, is left for them. "
+            + "One that needs a category is given one first with categorise_transactions. One that may be a double of another, one the person put back to waiting, and one from a payee new to the budget that the person has not confirmed yet are left for them; giving such a payee's transaction a category does not change that. "
             + LeftForThePerson
             + "Send id and version from search_transactions with waiting, or the version categorise_transactions answered. " + Answers,
             AssistantChange.Approve, true),

@@ -17,7 +17,7 @@ public static class OidcLinkEndpoints
     {
         // Not anonymous: these act on the signed-in user, so the /api group's sign-in requirement applies.
         api.MapPost("/auth/oidc/link/start", LinkStartAsync);
-        api.MapGet("/auth/oidc/reauth/start", ReauthStartAsync);
+        api.MapGet("/auth/oidc/reauth/start", ReauthStartAsync).OnlyOpenedByTheBrowser();
         api.MapPost("/auth/oidc/unlink", UnlinkAsync);
     }
 
@@ -38,7 +38,7 @@ public static class OidcLinkEndpoints
         if (current.HasCurrentLink(user))
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Already connected", "Your account is already connected to single sign-on.");
 
-        if (await fresh.RequireAsync(http, user, current, body.CurrentPassword, ct) is { } refused) return refused;
+        if (await fresh.RequireAsync(http, user, current, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         var properties = OidcFlow.ForUser(OidcFlowMode.Link, body.ReturnUrl ?? "/", current.Version, session);
         var url = await AuthEndpoints.ChallengeUrlAsync(http, properties);
@@ -76,7 +76,7 @@ public static class OidcLinkEndpoints
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "You would be locked out",
                 "Disconnecting would leave you no way to sign in. You need a password, with password sign-in turned on, first.");
 
-        if (await fresh.RequireAsync(http, user, current, body.CurrentPassword, ct) is { } refused) return refused;
+        if (await fresh.RequireAsync(http, user, current, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         var others = await AuthEndpoints.OtherSessionIdsAsync(http, db, user.Id, ct); // read before the stamp save
         user.OidcIssuer = null;

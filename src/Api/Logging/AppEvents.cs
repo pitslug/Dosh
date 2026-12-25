@@ -21,11 +21,15 @@ public static partial class AppEvents
 
     // Sign-in. A failed attempt names the address only: the username may be a mistyped password.
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in succeeded {UserId}")]
-    public static partial void SignInSucceeded(ILogger logger, Guid userId);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in succeeded {UserId} {Address}")]
+    public static partial void SignInSucceeded(ILogger logger, Guid userId, string address);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Signed in to the app {UserId}")]
-    public static partial void AppSignedIn(ILogger logger, Guid userId);
+    /// <summary>A browser signed in, or joined by an invite, with single sign-on. A link and a proof of who you are are not sign-ins.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Single sign-on succeeded {UserId} {Address}")]
+    public static partial void SingleSignOnSucceeded(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Signed in to the app {UserId} {Address}")]
+    public static partial void AppSignedIn(ILogger logger, Guid userId, string address);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in failed {Address}")]
     public static partial void SignInFailed(ILogger logger, string address);
@@ -38,6 +42,29 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Fresh sign-in proof throttled {UserId} {Address}")]
     public static partial void FreshSignInThrottled(ILogger logger, Guid userId, string address);
+
+    // Two-step sign-in (docs/SPEC.md 4.45): user ids and addresses only, never a code or a secret.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in turned on {UserId} {Address}")]
+    public static partial void SecondFactorOn(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in turned off {UserId} {Address}")]
+    public static partial void SecondFactorOff(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in turned off by an administrator {UserId} {By} {Address}")]
+    public static partial void SecondFactorOffByAdmin(ILogger logger, Guid userId, Guid? by, string address);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Two-step sign-in turned off by the recovery file {UserId}")]
+    public static partial void SecondFactorOffByRecovery(ILogger logger, Guid userId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in code wrong {UserId} {Address}")]
+    public static partial void SecondFactorWrong(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Two-step sign-in: too many wrong codes {UserId} {Address}")]
+    public static partial void SecondFactorTooMany(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Two-step sign-in backup code used {UserId} {Address} {Left} left")]
+    public static partial void BackupCodeUsed(ILogger logger, Guid userId, string address, int left);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "App sign-in confirmed in the browser {UserId}")]
     public static partial void AppSignInConfirmed(ILogger logger, Guid userId);
@@ -441,4 +468,12 @@ public static partial class AppEvents
     /// <summary>Recovery's outcome could not be written to <c>AUTH_RESET_OUTCOME_FILE</c>: the exception's type name only.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The recovery outcome could not be written {FailureType}")]
     public static partial void RecoveryOutcomeNotWritten(ILogger logger, string failureType);
+
+    /// <summary>
+    /// The Windows app closed connections that did not come from this Windows account (docs/SPEC.md 4.34): how many since the
+    /// last such line, one line in ten minutes at most (<c>RefusalNotes</c>). Never which program.
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Connection refused: the program was not this Windows account's, or was run as administrator {Refused}")]
+    public static partial void ConnectionRefused(ILogger logger, long refused);
 }

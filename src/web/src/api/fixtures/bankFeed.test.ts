@@ -51,7 +51,7 @@ describe('fixture bank feed', () => {
     const set = JSON.parse(text ?? '') as { keys: Record<string, string>[] };
     expect(set.keys).toHaveLength(1);
     expect(Object.keys(set.keys[0] ?? {})).toEqual(['kty', 'use', 'alg', 'kid', 'n', 'e']);
-    const replaced = await api.makeBankFeedKeys({ replace: true, currentPassword: 'right' });
+    const replaced = await api.makeBankFeedKeys({ replace: true, proof: { password: 'right' } });
     expect(replaced.jwksText).toBeTruthy();
     expect(replaced.jwksText).not.toBe(text);
   });
@@ -59,7 +59,7 @@ describe('fixture bank feed', () => {
   it('is for an administrator only, on both routes', async () => {
     const member = createFixtureApi({ signedIn: true, viewer: 'member' });
     await expect(member.getBankFeed()).rejects.toMatchObject({ status: 403 });
-    await expect(member.makeBankFeedKeys({ replace: false, currentPassword: 'right' })).rejects.toMatchObject({ status: 403 });
+    await expect(member.makeBankFeedKeys({ replace: false, proof: { password: 'right' } })).rejects.toMatchObject({ status: 403 });
   });
 
   it('has no operator write: the privacy notice is not the server’s', () => {
@@ -73,15 +73,15 @@ describe('fixture bank feed', () => {
     const api = admin();
     await expect(api.makeBankFeedKeys({ replace: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
     expect(await api.getBankFeed()).toMatchObject({ keys: 'none' });
-    expect(await api.makeBankFeedKeys({ replace: false, currentPassword: 'right' })).toMatchObject({ keys: 'ready' });
+    expect(await api.makeBankFeedKeys({ replace: false, proof: { password: 'right' } })).toMatchObject({ keys: 'ready' });
 
     // Readable keys: asked to replace, before the fresh sign-in.
     await expect(api.makeBankFeedKeys({ replace: false })).rejects.toMatchObject({ status: 409, code: 'bank_feed_keys_exist', message: KEYS_EXIST });
     await expect(api.makeBankFeedKeys({ replace: true })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    expect(await api.makeBankFeedKeys({ replace: true, currentPassword: 'right' })).toMatchObject({ keys: 'ready' });
+    expect(await api.makeBankFeedKeys({ replace: true, proof: { password: 'right' } })).toMatchObject({ keys: 'ready' });
   });
 
   it('sets up again over unreadable keys without being asked to replace them', async () => {
-    expect(await admin({ keys: 'unreadable' }).makeBankFeedKeys({ replace: false, currentPassword: 'right' })).toMatchObject({ keys: 'ready' });
+    expect(await admin({ keys: 'unreadable' }).makeBankFeedKeys({ replace: false, proof: { password: 'right' } })).toMatchObject({ keys: 'ready' });
   });
 });

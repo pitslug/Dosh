@@ -76,6 +76,12 @@ public class AssistantChangeToolsTests
         return payee!;
     }
 
+    private static Task ProvisionalAsync(TestHost host, Guid rowId, bool provisional) => ChangeDbAsync(host, async db =>
+    {
+        var row = await db.Set<Transaction>().SingleAsync(t => t.Id == rowId);
+        (await db.Set<Payee>().SingleAsync(p => p.Id == row.PayeeId)).IsProvisional = provisional;
+    });
+
     private static async Task ChangeDbAsync(TestHost host, Func<Budgeting.Api.Data.AppDbContext, Task> change) =>
         await host.WithDbAsync(async db =>
         {
@@ -387,6 +393,13 @@ public class AssistantChangeToolsTests
         // To approve.
         await RefusedAsync(w, Approve, await LineForAsync(await BankRowAsync(host, await AccountAsync())), AssistantChanges.NeedsCategory);
 
+        // A payee the bank named and no person has confirmed: the same row goes through once one has.
+        var stranger = await BankRowAsync(host, await AccountAsync(), category: w.Food, payee: BudgetKit.Name("Invented Stranger"));
+        await ProvisionalAsync(host, stranger, true);
+        await RefusedAsync(w, Approve, await LineForAsync(stranger), AssistantChanges.UnconfirmedPayee);
+        await ProvisionalAsync(host, stranger, false);
+        await DoneAsync(w, Approve, await LineForAsync(stranger));
+
         // A possible double: typed beside it, and a bank file's row beside the feed's.
         var typedBeside = await AccountAsync();
         var doubled = await BankRowAsync(host, typedBeside, category: w.Food);
@@ -616,12 +629,6 @@ public class AssistantChangeToolsTests
             Action<Transaction>? asIncome = income ? t => t.IsIncome = true : null;
             var hand = await BankRowAsync(host, byHand, cents, category, prefix, payee: payee + " A", then: asIncome);
             var tool = await BankRowAsync(host, byTool, cents, category, prefix, payee: payee + " B", then: asIncome);
-            foreach (var id in new[] { hand, tool })
-                await ChangeDbAsync(host, async db =>
-                {
-                    var row = await db.Set<Transaction>().SingleAsync(t => t.Id == id);
-                    (await db.Set<Payee>().SingleAsync(p => p.Id == row.PayeeId)).IsProvisional = true;
-                });
             var monthBefore = await w.Api.Get("/api/budget/2026-11");
 
             await w.Api.Ok(w.Api.Patch($"/api/transactions/{hand}", new { cleared = true }));
@@ -641,6 +648,38 @@ public class AssistantChangeToolsTests
                 Assert.True(monthAfterTool.GetProperty(figure).GetInt64() - monthAfterHand.GetProperty(figure).GetInt64()
                     == monthAfterHand.GetProperty(figure).GetInt64() - monthBefore.GetProperty(figure).GetInt64(), $"{kind}: {figure}");
         }
+    }
+
+    [Fact]
+    public async Task Giving_a_category_never_confirms_a_payee_so_it_opens_no_way_to_approve()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        var account = await w.Api.CreateAccount(BudgetKit.Name("Everyday"));
+        var row = await BankRowAsync(host, account, payee: BudgetKit.Name("Invented Stranger"));
+        await ProvisionalAsync(host, row, true);
+
+        // Asked before it has a category too, so the assistant is not sent off to find one first.
+        await RefusedAsync(w, Approve, Line(row, await VersionAsync(host, row)), AssistantChanges.UnconfirmedPayee);
+        var version = await DoneAsync(w, Categorise, Line(row, await VersionAsync(host, row), w.Food.ToString()));
+
+        Assert.True((await PayeeOfAsync(host, row)).IsProvisional);
+        await RefusedAsync(w, Approve, Line(row, version), AssistantChanges.UnconfirmedPayee);
+        Assert.True((await StoredAsync(host, row)).NeedsApproval);
+        Assert.True((await PayeeOfAsync(host, row)).IsProvisional);
+
+        // The person's own tick approves it and confirms the payee, and the payee's next one may be approved.
+        await w.Api.Ok(w.Api.Patch($"/api/transactions/{row}", new { cleared = true }));
+        Assert.False((await PayeeOfAsync(host, row)).IsProvisional);
+    }
+
+    [Fact]
+    public async Task An_assistant_is_told_that_a_payee_nobody_has_confirmed_is_left_for_the_person()
+    {
+        using var host = new TestHost();
+        var w = await ArrangeAsync(host);
+        var tools = (await OkAsync(OlderAsync(w.Client, w.Key, "tools/list")))["result"]!["tools"]!.AsArray();
+        Assert.Contains("a payee new to the budget", (string)tools.Single(t => (string)t!["name"]! == Approve)!["description"]!, StringComparison.Ordinal);
     }
 
     [Fact]

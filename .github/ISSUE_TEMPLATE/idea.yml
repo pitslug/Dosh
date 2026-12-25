@@ -1,0 +1,20 @@
+name: Suggest an idea
+description: Something you wish it did.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This is public.** Leave out names, account numbers and real amounts, and check any screenshot for them too.
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like to be able to do?
+      description: Say what you are trying to get done, and how you manage today.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: On a computer, at the bottom of the list of accounts. On a phone, press the budget's name at the top; in the Android app, give both numbers.

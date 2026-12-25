@@ -1,26 +1,32 @@
 import { useRef } from 'react';
-import { ApiError } from '../../api';
+import { useQueryClient } from '@tanstack/react-query';
+import { asksForProof } from '../../api';
+import type { SignInProof } from '../../api/types';
+import { keys } from '../../queries';
 import { useToast } from '../../ui/Toast';
 import { useFreshSignIn } from '../../shell/FreshSignIn';
 
-type Send<T> = (currentPassword?: string) => Promise<T>;
+type Send<T> = (proof?: SignInProof) => Promise<T>;
 
 /**
  * A request the server may refuse for want of a fresh sign-in (SPEC 4.1a). `act` sends it; if the server asks for
  * proof, the request is held here, in memory only, until FreshProof's Confirm resends it (`retry`) or Cancel drops
- * it (`drop`). Any password inside the held request goes with it.
+ * it (`drop`). Any password inside the held request goes with it. A code sent may have been a backup code, spent whether the
+ * change was then taken or not, so how many are left is read again, on screen or not.
  */
 export function useGuarded() {
+  const qc = useQueryClient();
   const fresh = useFreshSignIn();
   const pending = useRef<{ send: Send<unknown>; done: (v: unknown) => void; refused?: (e: unknown) => void } | null>(null);
   // Raised by `drop`: an answer to a request sent before the drop opens no proof box, since nothing is held to resend.
   const generation = useRef(0);
 
-  async function send<T>(s: Send<T>, done: (v: T) => void, withPassword: boolean, refused?: (e: unknown) => void): Promise<boolean> {
+  async function send<T>(s: Send<T>, done: (v: T) => void, withProof: boolean, refused?: (e: unknown) => void): Promise<boolean> {
     const sentAt = generation.current;
-    const r = await fresh.run(async (pw) => ({ v: await s(pw) }), withPassword, (e) => {
-      const askedForProof = e instanceof ApiError && e.status === 403 && !!e.freshSignIn;
-      if (!askedForProof) pending.current = null;
+    const r = await fresh.run(async (proof) => {
+      try { return { v: await s(proof) }; } finally { if (proof?.code) void qc.invalidateQueries({ queryKey: keys.secondFactorAll, refetchType: 'all' }); }
+    }, withProof, (e) => {
+      if (!asksForProof(e)) pending.current = null;
       else if (sentAt !== generation.current) fresh.reset();
       refused?.(e);
     });
@@ -45,16 +51,16 @@ export function useGuarded() {
   return { fresh, act, retry, drop, holding };
 }
 
-/** Copies text, or selects the box it is shown in and says how to copy it by hand. */
+/** Copies text, or selects the box or the list it is shown in and says how to copy it by hand. */
 export function useCopy() {
   const toast = useToast();
-  return async (text: string, inputId: string, what: string) => {
+  return async (text: string, shownIn: string, what: string) => {
     try {
       await navigator.clipboard.writeText(text);
       toast(`${what} copied`);
     } catch {
-      const el = document.getElementById(inputId);
-      if (el instanceof HTMLInputElement) { el.focus(); el.select(); }
+      const el = document.getElementById(shownIn);
+      if (el instanceof HTMLInputElement) { el.focus(); el.select(); } else if (el) window.getSelection()?.selectAllChildren(el);
       toast('Could not copy here. It is selected: press Ctrl+C.');
     }
   };

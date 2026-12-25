@@ -413,7 +413,7 @@ th { z-index: 3; }
    in line whether or not it has one. */
 .acct-list .acct .att { display: inline-block; position: absolute; left: 8px; top: 50%; margin-top: -3.5px; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
-/* The running version, the side panel's last line: small and quiet. */
+/* The running version and, under it, the link to report a problem, at the side panel's foot: small and quiet. */
 .acct-list .version { margin: 14px 8px 0; font-size: calc(12px * var(--type-scale)); color: var(--muted); }
 .acct-list .version + .version { margin-top: 4px; }
 .acct-list .version a { color: inherit; }
@@ -512,6 +512,9 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .keepfrom { display: grid; gap: 6px; margin: 0 0 14px; }
 .inline { display: flex; gap: 8px; align-items: center; }
 .inline input { flex: 1; min-width: 0; }
+/* A box or a choice on a person's panel looks as it does in any form. */
+.prow .inline > input, .prow .inline > select { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.prow .inline > select:disabled { background: var(--paper); color: var(--muted); }
 .field.sm input[readonly] { background: var(--paper); color: var(--muted); }
 .field.sm small { display: block; margin-top: 4px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -1224,6 +1227,39 @@ span.st { cursor: default; }
 }
 .reg table.viewing th:nth-child(-n+2), .reg table.viewing td:nth-child(-n+2) { padding-left: 0; padding-right: 0; }
 
+/* Two-step sign-in (SPEC 4.45): the box a code is typed in, the picture to scan and the backup codes. The picture keeps its white
+   ground and margin in any colours, high contrast too, or a phone cannot read it.
+   The one real input lies under the six drawn boxes, which let every press through to it. It is see-through by its colours and
+   never by opacity: a password manager may pass over a box at opacity 0 as hidden, and a phone may not offer Paste on it. The
+   long transition holds off the ground a browser gives a box it has filled in, which cannot be set. */
+.codebox { font-family: var(--mono, ui-monospace, Consolas, monospace); letter-spacing: .14em; }
+.code6 { position: relative; display: block; max-width: 344px; }
+.code6 > input[type][inputmode] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: transparent; box-shadow: none; cursor: text; forced-color-adjust: none; }
+.code6 > input[type][inputmode]::selection { background: transparent; color: transparent; }
+.code6 > input[type][inputmode]:autofill { transition: background-color 0s 100000s, color 0s 100000s; }
+.code6 .cells { position: relative; pointer-events: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 2px repeat(3, minmax(0, 1fr)); gap: 8px; }
+.code6 .cells i { display: grid; place-items: center; height: 52px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: 600 calc(24px * var(--type-scale)) var(--display); font-variant-numeric: tabular-nums; }
+.code6 .cells i:nth-child(4) { grid-column: 5; }
+.code6 > input:focus + .cells i.on { border-color: var(--mode); box-shadow: inset 0 0 0 1px var(--mode); }
+.code6 > input[aria-invalid="true"] + .cells i { border-color: var(--over); }
+.code6 > input[aria-invalid="true"]:focus + .cells i.on { border-color: var(--over); box-shadow: inset 0 0 0 1px var(--over); }
+@media (forced-colors: active) {
+  .code6 > input:focus + .cells i.on { outline: 3px solid Highlight; outline-offset: 1px; }
+  .code6 > input[aria-invalid="true"] + .cells i { border: 3px dashed; }
+}
+.codelinks { display: flex; justify-content: space-between; gap: 12px; }
+.sf-steps { display: grid; gap: 14px; }
+.sf-scan { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.sf-scan > div { flex: 1 1 220px; min-width: 0; display: grid; gap: 12px; }
+.sf-qr { forced-color-adjust: none; width: 184px; height: 184px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.sf-qr svg { display: block; width: 100%; height: 100%; }
+/* The setup key, whole, for typing in by hand: groups of four that wrap. The gaps are margins, so it is copied by hand without them. */
+.sf-key { display: flex; gap: 10px; align-items: flex-start; }
+.sf-key > [role] { flex: 1; min-width: 0; user-select: all; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: calc(15px * var(--type-scale)); line-height: 1.6; }
+.sf-key span { margin-right: .7em; }
+.sf-codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 18px; margin: 0; padding: 14px 16px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--paper);
+  font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: calc(15px * var(--type-scale)); }
+.sf-low { color: var(--short); font-weight: 600; }
 /* Showing a password (SPEC 4.44): an eye at the right edge of every box a person types a password into. It is a real button
    and keeps the page's focus ring; the box keeps its own focus border. Phone version in the budget menu shows only where a
    phone at the bare address would be moved to the phone version: a touch screen of phone width. */

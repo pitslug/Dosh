@@ -12,7 +12,13 @@ namespace Budgeting.Api.Tests.Phone;
 /// </summary>
 public sealed class PhoneContract
 {
-    public sealed record Call(string Name, string Method, string Path, IReadOnlyList<string> Queries, IReadOnlyList<string> Bodies, IReadOnlyDictionary<string, string[]> Answer);
+    /// <param name="Optional">What the app sends, and the refusals it knows, only once a server has asked for it (docs/SPEC.md 4.45).</param>
+    public sealed record Call(string Name, string Method, string Path, IReadOnlyList<string> Queries, IReadOnlyList<string> Bodies, IReadOnlyDictionary<string, string[]> Answer, Optional Optional);
+
+    public sealed record Optional(IReadOnlyList<string> Bodies, IReadOnlyList<string> Refusals)
+    {
+        public bool IsNone => Bodies.Count == 0 && Refusals.Count == 0;
+    }
 
     private readonly HashSet<string> _found = [];
 
@@ -25,7 +31,9 @@ public sealed class PhoneContract
             return new Call(c.Key, parts[0], "/api" + parts[1],
                 c.Value!["queries"]?.AsArray().Select(q => "?" + q!.GetValue<string>()).ToArray() ?? [""],
                 c.Value["bodies"]?.AsArray().Select(b => b!.ToJsonString()).ToArray() ?? [""],
-                c.Value["answer"]?.AsObject().ToDictionary(a => a.Key, a => a.Value!.GetValue<string>().Split(" or ")) ?? []);
+                c.Value["answer"]?.AsObject().ToDictionary(a => a.Key, a => a.Value!.GetValue<string>().Split(" or ")) ?? [],
+                new Optional(c.Value["optional"]?["bodies"]?.AsArray().Select(b => b!.ToJsonString()).ToArray() ?? [],
+                    c.Value["optional"]?["refusals"]?.AsArray().Select(r => r!.GetValue<string>()).ToArray() ?? []));
         }).ToList();
     }
 

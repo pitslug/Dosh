@@ -27,9 +27,11 @@ export function Dialog({ label, onClose, children, wide, className, returnFocusQ
     if (e.key === 'Escape') { if (e.defaultPrevented) return; e.preventDefault(); onClose(); return; }
     if (e.key !== 'Tab' || !ref.current) return;
     const focusable = [...ref.current.querySelectorAll<HTMLElement>('input, select, button, [tabindex="0"]')].filter((el) => !el.hasAttribute('disabled'));
-    const first = focusable[0], last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+    // Judged by what lies beyond the focus, which may be on a heading or other text that Tab itself never reaches.
+    const beyond = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    if (focusable.some((el) => (document.activeElement?.compareDocumentPosition(el) ?? 0) & beyond)) return;
+    e.preventDefault();
+    focusable[e.shiftKey ? focusable.length - 1 : 0]?.focus();
   }
 
   return (

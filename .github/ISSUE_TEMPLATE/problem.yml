@@ -1,0 +1,42 @@
+name: Report a problem
+description: Something is broken, wrong or confusing.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This is public.** Leave out names, account numbers and real amounts, and check any screenshot for them too.
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong?
+      description: What you did, what happened, and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did you see it?
+      options:
+        - Website on a computer
+        - Phone version of the website
+        - Android app
+        - Installing or updating
+        - Somewhere else
+    validations:
+      required: true
+  - type: dropdown
+    id: runs
+    attributes:
+      label: How do you run it?
+      options:
+        - Docker
+        - Windows app
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: On a computer, at the bottom of the list of accounts. On a phone, press the budget's name at the top; in the Android app, give both numbers.

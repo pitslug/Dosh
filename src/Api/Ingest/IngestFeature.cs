@@ -110,7 +110,9 @@ public sealed class IngestFeature : IFeature
     public void MapBudgetEndpoints(RouteGroupBuilder budget)
     {
         var group = budget.MapGroup("/ingest").AddEndpointFilter<ApiErrorFilter>();
-        group.MapPost("/accounts/{id:guid}/transactions", (Guid id, IngestBatch batch, IngestService ingest) => ingest.IngestAsync(id, batch));
+        // Read by hand, not bound: a bound body is read before the budget filter, and this one may be large.
+        group.MapPost("/accounts/{id:guid}/transactions", async (Guid id, HttpContext http, IngestService ingest) =>
+            await ingest.IngestAsync(id, await BodyLimits.ReadJsonAsync<IngestBatch>(http.Request))).WithBodyLimit(BodyLimits.IngestBatch);
     }
 }
 

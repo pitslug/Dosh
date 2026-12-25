@@ -75,7 +75,7 @@ internal static class AssistantEndpoints
             throw ApiProblem.BadInput("mayChange is not taken with replaces: a new key may do what the old one could.");
         if (body.MayChange == true && body.IncludePayees == false)
             throw ApiProblem.BadInput("mayChange needs includePayees: the assistant categorises from payees and notes.");
-        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         var by = AuthPrincipal.UserId(http.User)!.Value;
         var epoch = await db.Set<User>().Where(u => u.Id == by).Select(u => u.InviteEpoch).SingleAsync(ct);
@@ -113,7 +113,7 @@ internal static class AssistantEndpoints
         var (row, working) = await ReadAsync(db, budgetId, ct);
         if (row is null || working is null || body.KeyId != working.KeyId) return Changed();
         if (row.IncludePayees == wanted) return Results.Ok(await ViewAsync(http, db, current, ct));
-        if (wanted && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
+        if (wanted && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         row.IncludePayees = wanted;
         // Categorising and approving needs payees (docs/SPEC.md 4.42): turning them off turns it off in the same save.
@@ -148,7 +148,7 @@ internal static class AssistantEndpoints
         if (wanted && !row.IncludePayees)
             return Results.Problem(title: "Not saved", detail: NeedsPayeesWords, statusCode: StatusCodes.Status409Conflict,
                 extensions: new Dictionary<string, object?> { ["code"] = NeedsPayeesCode });
-        if (wanted && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
+        if (wanted && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         row.MayChange = wanted;
         if (await SaveAsync(db, ct) is { } clash) return clash;

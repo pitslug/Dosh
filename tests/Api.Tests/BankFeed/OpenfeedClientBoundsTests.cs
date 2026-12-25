@@ -271,6 +271,96 @@ public class OpenfeedClientBoundsTests
         Assert.Equal(OpenfeedOutcome.TooMuch, (await Transactions(app, keys)).Outcome);
     }
 
+    // ---------- what a transaction's text may hold (security review, 25 December 2026) ----------
+
+    /// <summary>Texts whose cut could change what is stored: long, padded, split by an emoji at each limit, or blank until late.</summary>
+    public static TheoryData<string> Texts => new()
+    {
+        new string('a', 5000),
+        "  Corner" + new string(' ', 3000) + "shop\t\n" + new string('b', 3000),
+        new string('c', 199) + char.ConvertFromUtf32(0x1F600) + new string('c', 799) + char.ConvertFromUtf32(0x1F600) + new string('c', 50),
+        new string('d', 198) + char.ConvertFromUtf32(0x1F600) + " " + new string('d', 797) + " " + char.ConvertFromUtf32(0x1F600) + "e",
+        new string(' ', 4000) + "Late",
+        new string(' ', 4000),
+        "Short",
+    };
+
+    [Theory]
+    [MemberData(nameof(Texts))]
+    public async Task A_transactions_text_is_cut_as_it_is_read_and_maps_to_the_same_row(string text)
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        var sent = new List<JsonObject>();
+        foreach (var (merchant, description, reference) in new[] { (text, text, text), (null, text, text), ("Shop", text, null), (null, null, text), (text, (string?)null, null) })
+        {
+            var one = StubOpenfeed.Transaction("t" + sent.Count);
+            one["merchantName"] = merchant;
+            one["description"] = description;
+            one["reference"] = reference;
+            sent.Add(one);
+        }
+        app.Openfeed.TransactionPages.Add(sent);
+
+        var read = (await Transactions(app, keys)).Value!;
+
+        Assert.Equal(sent.Count, read.Count);
+        for (var i = 0; i < sent.Count; i++)
+        {
+            Assert.True((read[i].MerchantName?.Length ?? 0) <= 200, "the merchant was kept past what is stored");
+            Assert.True((read[i].Description?.Length ?? 0) <= 1000, "the description was kept past what is stored");
+            Assert.True((read[i].Reference?.Length ?? 0) <= 1000, "the reference was kept past what is stored");
+            var whole = read[i] with { MerchantName = (string?)sent[i]["merchantName"], Description = (string?)sent[i]["description"], Reference = (string?)sent[i]["reference"] };
+            Assert.Equal(FeedRows.Map(whole, "acct-1", new DateOnly(2026, 1, 1), TimeZoneInfo.Utc), FeedRows.Map(read[i], "acct-1", new DateOnly(2026, 1, 1), TimeZoneInfo.Utc));
+        }
+    }
+
+    [Fact]
+    public async Task What_a_row_is_judged_by_is_kept_whole_however_long()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        var stem = new string('x', 5000);
+        var padded = StubOpenfeed.Transaction(stem + "2", amount: "-12.34" + new string('0', 3000));
+        padded["status"] = "POSTED" + new string(' ', 3000);
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction(stem + "1"), padded]);
+
+        var read = (await Transactions(app, keys)).Value!;
+
+        // Two ids that differ only at the end stay two rows, and a status that is not exactly POSTED is not made one by a cut.
+        Assert.Equal([stem + "1", stem + "2"], read.Select(r => r.Id));
+        Assert.Equal((null, (FeedSkip?)FeedSkip.Pending), FeedRows.Map(read[1], "acct-1", new DateOnly(2026, 1, 1), TimeZoneInfo.Utc));
+        Assert.Equal(-1234, FeedRows.Map(read[1] with { Status = "POSTED" }, "acct-1", new DateOnly(2026, 1, 1), TimeZoneInfo.Utc).Row!.AmountCents);
+    }
+
+    [Fact]
+    public async Task A_read_that_keeps_too_much_text_in_all_is_too_much()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        for (var page = 0; page < 5; page++) app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction(new string('x', 15 * 1024 * 1024) + page)]);
+
+        var read = await Transactions(app, keys);
+
+        Assert.Equal(OpenfeedOutcome.TooMuch, read.Outcome);
+        Assert.Null(read.Value);
+    }
+
+    [Fact]
+    public async Task An_accounts_names_are_cut_as_they_are_read()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        app.Openfeed.Accounts.Add(new JsonObject
+        {
+            ["accountId"] = "acct-long", ["displayName"] = new string('n', 5000), ["maskedNumber"] = new string('9', 5000), ["providerName"] = new string('p', 5000),
+        });
+
+        var read = (await app.WithClientAsync(c => c.AccountsAsync(keys, StubOpenfeed.AccessToken, CancellationToken.None))).Value!.Single(a => a.Id == "acct-long");
+
+        Assert.Equal((200, 50, 200), (read.Name.Length, read.MaskedNumber!.Length, read.Institution!.Length));
+    }
+
     [Fact]
     public async Task An_oversized_refusal_page_from_a_proxy_is_transient_not_too_much()
     {

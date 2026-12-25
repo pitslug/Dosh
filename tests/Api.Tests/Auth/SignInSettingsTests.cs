@@ -79,9 +79,9 @@ public class SignInSettingsTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "member.one", "member-password-1");
+        await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         var member = app.Client();
-        await Login(member, "member.one", "member-password-1");
+        await Login(member, "member.one", "member-likes-limes-1");
 
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/auth/settings")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Put(member, new { oidc = new { label = "x" } })).StatusCode);
@@ -219,9 +219,9 @@ public class SignInSettingsTests
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await CreateUserAsync(admin, "admin.two", "admin-two-password", isAdmin: true);
+        await CreateUserAsync(admin, "admin.two", "admin-two-likes-limes", isAdmin: true);
         var two = app.Client();
-        await Login(two, "admin.two", "admin-two-password");
+        await Login(two, "admin.two", "admin-two-likes-limes");
         var openedWith = (int)(await GetSettings(admin))["version"]!;
         Assert.Equal(HttpStatusCode.OK, (await two.PutAsJsonAsync("/api/auth/settings", new { version = openedWith, oidc = new { label = "Two's label" } })).StatusCode);
 

@@ -170,7 +170,7 @@ public sealed class BudgetsFeature : IFeature
         if (!string.Equals(body?.ConfirmName, budget.Name, StringComparison.Ordinal))
             return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the name",
                 "Type the budget's name exactly as it is shown to confirm deleting it.");
-        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body?.CurrentPassword, ct) is { } refused) return refused;
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body?.CurrentPassword, ct) is { } refused) return refused;
 
         if (!await removal.DeleteAsync(id, ct))
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Not deleted",
@@ -186,7 +186,7 @@ public sealed class BudgetsFeature : IFeature
     /// rows whatever the person's role, because an administrator's rows outlive a demotion.
     /// </summary>
     private static async Task<IResult> SetUserBudgetsAsync(Guid id, UserBudgetsRequest body, HttpContext http, AppDbContext db,
-        SignInSettingsService settings, FreshSignIn fresh, CancellationToken ct)
+        SignInSettingsService settings, FreshSignIn fresh, SecondFactorService factors, CancellationToken ct)
     {
         var user = await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
@@ -197,7 +197,7 @@ public sealed class BudgetsFeature : IFeature
         var adding = wanted.Where(w => current.All(a => a.BudgetId != w.BudgetId)).ToList();
         var changing = (from a in current join w in wanted on a.BudgetId equals w.BudgetId where a.CanEdit != w.CanEdit select (Row: a, w.CanEdit)).ToList();
         var removing = current.Where(a => wanted.All(w => w.BudgetId != a.BudgetId)).ToList();
-        if ((adding.Count > 0 || changing.Any(c => c.CanEdit)) && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused)
+        if ((adding.Count > 0 || changing.Any(c => c.CanEdit)) && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused)
             return refused;
 
         db.RemoveRange(removing);
@@ -218,7 +218,7 @@ public sealed class BudgetsFeature : IFeature
         foreach (var given in adding) AppEvents.BudgetGiven(logger, id, given.BudgetId, BudgetAccessLevels.Word(given.CanEdit), by);
         foreach (var (row, canEdit) in changing) AppEvents.BudgetAccessChanged(logger, id, row.BudgetId, BudgetAccessLevels.Word(canEdit), by);
         foreach (var removed in removing) AppEvents.BudgetTaken(logger, id, removed.BudgetId, by);
-        return Results.Ok(UserEndpoints.UserResponse.From(user, settings.Current, wanted));
+        return Results.Ok(UserEndpoints.UserResponse.From(user, settings.Current, wanted, await factors.IsOnAsync(id, ct)));
     }
 
     /// <summary>A 400 naming the first id that is not a budget, or null when every id is one.</summary>

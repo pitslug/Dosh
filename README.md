@@ -29,6 +29,7 @@ There are two ways to run it. The app is the same either way.
   - [Reports](#reports)
   - [Loans and the loan simulator](#loans-and-the-loan-simulator)
   - [More people and more budgets](#more-people-and-more-budgets)
+- [Check a download](#check-a-download)
 - [Help](#help) · [Privacy](#privacy) · [Licence](#licence)
 
 ---
@@ -93,6 +94,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    logging:                                           # about 100 MB of log at most
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
 
   db:
     image: postgres:17
@@ -108,6 +114,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+    logging:                                           # about 100 MB of log at most
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
 
 volumes:
   config:
@@ -116,10 +127,10 @@ volumes:
 
 </details>
 
-**2. Make a password for the database.** It goes in a file named `.env` beside the compose file. You won't need to type it again:
+**2. Make a password for the database.** It goes in a file named `.env` beside the compose file, which only you can read. You won't need to type it again:
 
 ```sh
-echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env
+(umask 077; echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env)
 ```
 
 **3. Start it:**
@@ -142,7 +153,7 @@ Add any of these to the `.env` file, then run `docker compose up -d` again.
 | `TZ` | Your time zone, which decides what "today" is | `Australia/Sydney` |
 | `DOSH_TRUSTED_PROXIES` | Your reverse proxy's own address, if you put one in front | `none` |
 
-This set-up is for your home network only. Before you open Dosh to the internet, put it behind a reverse proxy with HTTPS. [docs/DEPLOY.md](docs/DEPLOY.md) covers that, with an example for Traefik, single sign-on and every other setting.
+This set-up is for your home network only. It uses plain HTTP, so your password and your sign-in cross that network unencrypted. A browser also sends your Dosh sign-in to every other service at the same host name or address, whatever its port, so give Dosh a host name of its own and use HTTPS if that server runs anything else. Before you open Dosh to the internet, put it behind a reverse proxy with HTTPS. [docs/DEPLOY.md](docs/DEPLOY.md) covers that, with an example for Traefik, single sign-on and every other setting.
 
 ## Look after it
 
@@ -158,7 +169,7 @@ docker compose up -d
 **Back up**, on a schedule if you can, and keep the files somewhere else:
 
 ```sh
-docker compose exec -T db pg_dump -U dosh dosh > dosh-backup-$(date +%F).sql
+(umask 077; docker compose exec -T db pg_dump -U dosh dosh > dosh-backup-$(date +%F).sql)
 ```
 
 **Restore a backup.** First check that the file isn't empty, because this replaces the budget you have now. Put your file's name in the fourth line:
@@ -173,7 +184,7 @@ docker compose start dosh
 
 The fourth line restores all of the file or none of it: if it stops with an error, run all five lines again once the file is right.
 
-The backup holds your budget and sign-ins. On a new server, everyone signs in again, and single sign-on and the bank feed need setting up again.
+The backup holds your budget and sign-ins, so the command makes a file only you can read. On a new server, everyone signs in again, and single sign-on and the bank feed need setting up again. Anyone who uses two-step sign-in needs one of their backup codes there, so keep those somewhere safe.
 
 **Forgotten password:** see [If you are locked out](docs/DEPLOY.md#if-you-are-locked-out).
 
@@ -354,9 +365,37 @@ The **Loan simulator** shows what would happen if you did something different: p
 
 ---
 
+# Check a download
+
+You don't have to do this. It is for anyone who wants to be sure of a file before opening it.
+
+**The Windows setup file or the Android app.** With [GitHub's command line](https://cli.github.com) installed and signed in, run this in the folder the file is in, with your file's version:
+
+```sh
+gh release verify-asset v1.5.2 Dosh-1.5.2-Setup.exe --repo pitslug/Dosh
+```
+
+"Verification succeeded" means the file is exactly the one published in that release here. It doesn't say what is in the file. The check works for version 1.4.1 and later.
+
+**The Android app's signature.** `apksigner` comes with the Android SDK's build tools:
+
+```sh
+apksigner verify --print-certs Dosh-1.5.2.apk
+```
+
+The certificate's SHA-256 digest must be the one in [`src/phone/signing-cert.sha256`](src/phone/signing-cert.sha256):
+
+```
+e21cce96557b8da889a085373c9cf2d41b2f549da25cd9cba7d13b8ad8c77cc4
+```
+
+That means the app was signed with this project's key. It doesn't say which release it is from.
+
+---
+
 # Help
 
-Something wrong, or an idea? [Open an issue](https://github.com/pitslug/Dosh/issues). Issues are public, so leave out names, account numbers and real amounts.
+Something wrong, or an idea? [Tell us on GitHub](https://github.com/pitslug/Dosh/issues/new/choose), or use **Report a problem or idea** under the list of accounts. Reports are public, so leave out names, account numbers and real amounts. For a security hole, [report it privately](SECURITY.md) instead.
 
 # Privacy
 

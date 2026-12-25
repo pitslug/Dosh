@@ -27,7 +27,7 @@ public class UserManagementFreshSignInTests
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
 
-        var response = await PostJson(admin, "/api/users", new { username = "intruder", displayName = "Intruder", password = "intruder-password-1", isAdmin = true });
+        var response = await PostJson(admin, "/api/users", new { username = "intruder", displayName = "Intruder", password = "intruder-likes-limes-1", isAdmin = true });
 
         Assert.Equal("password", await FreshSignInNeeded(response));
         await host.WithDbAsync(async db => Assert.Equal(1, await db.Set<User>().CountAsync()));
@@ -39,7 +39,7 @@ public class UserManagementFreshSignInTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1");
         Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true })).StatusCode); // taking away needs none
 
         Assert.Equal("password", await FreshSignInNeeded(await PatchJson(admin, $"/api/users/{id}", new { password = "taken-over-pass-1" })));
@@ -65,8 +65,8 @@ public class UserManagementFreshSignInTests
 
         for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++)
             Assert.Equal("password", await FreshSignInNeeded(await PostJson(admin, "/api/users",
-                new { username = "guess.user", displayName = "Guess", password = "guess-password-1", currentPassword = wrong })));
-        var limited = await PostJson(admin, "/api/users", new { username = "guess.user", displayName = "Guess", password = "guess-password-1", currentPassword = AdminPassword });
+                new { username = "guess.user", displayName = "Guess", password = "guess-likes-limes-1", currentPassword = wrong })));
+        var limited = await PostJson(admin, "/api/users", new { username = "guess.user", displayName = "Guess", password = "guess-likes-limes-1", currentPassword = AdminPassword });
 
         // Five wrong proofs use up the attempts for this person at this address: even the right password now waits.
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
@@ -84,7 +84,7 @@ public class UserManagementFreshSignInTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.one", "member-password-1", isAdmin: true);
+        var id = await CreateUserAsync(admin, "member.one", "member-likes-limes-1", isAdmin: true);
 
         Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{id}", new { displayName = "Member One" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{id}", new { isAdmin = false })).StatusCode);
@@ -115,9 +115,9 @@ public class UserManagementFreshSignInTests
         await SetUpAdminAsync(admin);
 
         for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++)
-            Assert.Equal(HttpStatusCode.Forbidden, (await PostJson(admin, "/api/users", new { username = "new.one", displayName = "New", password = "new-password-11", isAdmin = false, currentPassword = "guess-" + i })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await PostJson(admin, "/api/users", new { username = "new.one", displayName = "New", password = "new-crates-of-limes", isAdmin = false, currentPassword = "guess-" + i })).StatusCode);
 
-        var blocked = await PostJson(admin, "/api/users", new { username = "new.one", displayName = "New", password = "new-password-11", isAdmin = false, currentPassword = AdminPassword });
+        var blocked = await PostJson(admin, "/api/users", new { username = "new.one", displayName = "New", password = "new-crates-of-limes", isAdmin = false, currentPassword = AdminPassword });
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
     }
 

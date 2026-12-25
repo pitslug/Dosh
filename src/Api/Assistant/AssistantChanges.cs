@@ -64,6 +64,8 @@ public static class AssistantChanges
     public const string TakesNoCategory = "A transaction on a loan takes no category.";
     public const string NeedsCategory = "It needs a category before it can be approved.";
     public const string CannotBeApproved = "It can't be approved as it stands, so it is left for the person.";
+    public const string UnconfirmedPayee =
+        "Its payee is new here: the bank named it and the person has not confirmed it yet. It is left for the person to approve.";
     public const string PossibleDouble =
         "Another transaction on the account has the same amount and a date close to it. Only the person can tell whether they are the same one, so it is left for them.";
     public const string PossiblePayment =
@@ -81,8 +83,8 @@ public static class AssistantChanges
     /// it may. Exactly docs/SPEC.md 4.42 "Which transactions": for both tools a top-level bank row waiting for approval on an open account,
     /// not a transfer (a lone leg included), a split or a starting balance, with no bank match, whose payee is not set to be a payment and
     /// which was not sent back (a mark that says approved on a row that waits). To give a category it has none and is not income, or has
-    /// what the assistant gave it while that mark shows, and is not on a loan. To approve it may be cleared, and is neither a possible
-    /// double nor a possible other side of a payment. The category sent is judged apart (<see cref="CategoryRefusal"/>).
+    /// what the assistant gave it while that mark shows, and is not on a loan. To approve, its payee is not provisional (a person has
+    /// confirmed it), it may be cleared, and it is neither a possible double nor a possible other side of a payment. The category sent is judged apart (<see cref="CategoryRefusal"/>).
     /// </summary>
     public static string? Refusal(Transaction row, AssistantChange change, AssistantChangeFacts facts)
     {
@@ -104,6 +106,9 @@ public static class AssistantChanges
             return null;
         }
 
+        // Text a stranger can write: a person looks at a payee the first time it turns up. Approving is what confirms one, so it
+        // is asked first, before a missing category sends the assistant off to give one.
+        if (row.PayeeId is Guid named && facts.Payees.TryGetValue(named, out var stranger) && stranger.IsProvisional) return UnconfirmedPayee;
         var cleared = new ShapeDraft(row.AccountId, null, row.AmountCents, row.CategoryId, row.IsIncome, TransactionState.Cleared, null) { OtherLeg = OtherLeg.None };
         if (TransactionShape.Check(cleared, ShapeMode.HandEdit, facts.ShapeAccounts, facts.ShapeCategories, ShapeExisting.From(row)) is { } refused)
             return refused.Rule is ShapeRule.CategoryRequired or ShapeRule.ClearedNeedsCategory ? NeedsCategory : CannotBeApproved;

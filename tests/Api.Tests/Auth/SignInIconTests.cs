@@ -219,9 +219,9 @@ public class SignInIconTests
     {
         var (app, admin) = await StartAsync();
         await using var _ = app;
-        await CreateUserAsync(admin, "icon.member", "member-password-1");
+        await CreateUserAsync(admin, "icon.member", "member-likes-limes-1");
         var member = app.Client();
-        await Login(member, "icon.member", "member-password-1");
+        await Login(member, "icon.member", "member-likes-limes-1");
         await Upload(admin, ImageKindsTests.Png);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await Upload(member, ImageKindsTests.Jpeg)).StatusCode);

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Auth;
@@ -43,9 +45,9 @@ public static class InviteEndpoints
 
         // POST, so a link-preview robot fetching an address can neither probe nor consume an invite.
         var anonymous = api.MapGroup("/auth/invites");
-        anonymous.MapPost("/lookup", LookupAsync).AllowAnonymous();
-        anonymous.MapPost("/accept", AcceptAsync).AllowAnonymous();
-        anonymous.MapPost("/oidc/start", JoinStartAsync).AllowAnonymous();
+        anonymous.MapPost("/lookup", LookupAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        anonymous.MapPost("/accept", AcceptAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
+        anonymous.MapPost("/oidc/start", JoinStartAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
     }
 
     private static InviteResponse ToResponse(Invite i, InviteService invites, IReadOnlyList<BudgetGrant> budgets, bool creatorLapsed = false) =>
@@ -77,7 +79,7 @@ public static class InviteEndpoints
             return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
         var (budgets, bad) = await BudgetGrants.JudgeAsync(db, body.Budgets, body.BudgetIds, required: false, ct);
         if (bad is not null) return bad;
-        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
         // Read from the row now, so an invite made in the instant of a demotion records the term that demotion ends.
         if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
@@ -119,7 +121,7 @@ public static class InviteEndpoints
     {
         var invite = await db.Set<Invite>().SingleOrDefaultAsync(i => i.Id == id, ct);
         if (invite is null) return NoSuchInvite();
-        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body?.CurrentPassword, ct) is { } refused) return refused;
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, FreshStrength.Fresh, body?.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
         if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
 
@@ -177,8 +179,9 @@ public static class InviteEndpoints
     /// Accepts with a password. Order: reserve; refuse a signed-in browser; check the invite; validate; refuse if
     /// password sign-in is off; refuse a username in use; hash (busy gate: 429, nothing consumed); then the one save.
     /// Neither an invalid token nor a taken username costs a hash. The reservation is given back only when the token
-    /// was never judged (a signed-in browser), no work was done (a busy gate), or the account was created; every other
-    /// answer, including a 400 or 409 after a valid token, counts against the limit, so a valid link cannot be used to
+    /// was never judged (a signed-in browser), no work was done (a busy gate, or after a valid token a password refused as it
+    /// stands: a few poor choices must not lock a household out), or the account was created; every other
+    /// answer, including any other 400 or a 409 after a valid token, counts against the limit, so a valid link cannot be used to
     /// keep the hasher busy.
     /// </summary>
     private static async Task<IResult> AcceptAsync(AcceptRequest body, HttpContext http, InviteService invites, InviteThrottle throttle,
@@ -196,8 +199,12 @@ public static class InviteEndpoints
         if (invite is null) return Invalid();
 
         var error = UsernameRules.ValidateUsername(body.Username)
-            ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
-            ?? UsernameRules.ValidatePassword(body.Password);
+            ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName));
+        if (error is null && UsernameRules.ValidateNewPassword(body.Password, body.Username, body.DisplayName ?? invite.DisplayName) is { } weak)
+        {
+            throttle.Release(address);
+            error = weak;
+        }
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
         if (!settings.Current.PasswordEnabled.Value)
@@ -221,6 +228,7 @@ public static class InviteEndpoints
             case InviteOutcome.Created:
                 throttle.Release(address);
                 await AuthEndpoints.SignInAsync(http, result.User!, result.SessionId!.Value);
+                AppEvents.SignInSucceeded(AppEvents.Logger(http, AppEvents.SignInCategory), result.User!.Id, address);
                 return Results.NoContent();
             case InviteOutcome.UsernameTaken:
                 return UsernameTaken();

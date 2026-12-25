@@ -6,8 +6,12 @@
 .nav nav .navlink:hover, .nav nav a:not([aria-current]):hover { color: #fff; }
 .nav .brand { color: #fff; }
 
-/* The sign-in card is a form. */
-.signin form.card { margin: 0 auto; }
+/* The sign-in card sits in the middle. The app's root takes the whole width, or the card would be as wide as its words and change size at each step. */
+.signin #app { width: 100%; }
+.signin .card { margin: 0 auto; }
+
+/* The two-step window's heading takes the focus when its step changes, so a screen reader says it: no ring, it is no control. */
+#sf-t:focus-visible { outline: 0; }
 
 /* The selection bar's category picker and confirm text sit on the dark bar. */
 /* A select inherits its text colour, and the bar's is white: without this the box and its list are white on white. */

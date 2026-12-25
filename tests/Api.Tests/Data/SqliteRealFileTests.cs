@@ -237,6 +237,38 @@ public sealed class SqliteRealFileTests : IDisposable
         Assert.Equal(Budgeting.Api.Scheduled.Clock.Today(app.Host.Services.GetRequiredService<TimeProvider>()), await app.DayAsync());
     }
 
+    private const string SecondFactorPath = "/api/auth/me/second-factor";
+
+    /// <summary>Two-step sign-in on, for the signed-in administrator: the code after the one used, and the backup codes.</summary>
+    private static async Task<(string Code, List<string> Backup)> TurnOnTwoStepAsync(HttpClient client)
+    {
+        var start = await client.PostAsJsonAsync(SecondFactorPath + "/start", new { currentPassword = Auth.AuthTestKit.AdminPassword });
+        var secret = Auth.SecondFactorKit.FromBase32((string)(await Auth.SecondFactorKit.JsonAsync(start))["secret"]!);
+        var step = Totp.StepAt(TimeProvider.System.GetUtcNow());
+        var confirmed = await client.PostAsJsonAsync(SecondFactorPath + "/confirm", new { code = Totp.CodeAt(secret, step) });
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        return (Totp.CodeAt(secret, step + 1), await Auth.SecondFactorKit.CodesAsync(confirmed)); // the next step's is accepted already
+    }
+
+    [Fact]
+    public async Task A_code_is_spent_on_a_connection_of_its_own_and_never_waits_for_the_request_that_sent_it()
+    {
+        await using var on = await SignedInAsync();
+        var (code, backup) = await TurnOnTwoStepAsync(on.Client);
+
+        // A serialisable write after the fresh sign-in, a sign-in, and turning it off: each spends a code first.
+        var renewed = await Auth.SecondFactorKit.SendAsync(on.Client, HttpMethod.Post, SecondFactorPath + "/backup-codes",
+            new { currentPassword = Auth.AuthTestKit.AdminPassword }, code);
+        Assert.True(renewed.IsSuccessStatusCode, await renewed.Content.ReadAsStringAsync());
+        var codes = await Auth.SecondFactorKit.CodesAsync(renewed);
+        Assert.Empty(codes.Intersect(backup));
+        Assert.Equal(HttpStatusCode.NoContent, (await on.Client.PostAsJsonAsync("/api/auth/login",
+            new { username = Auth.AuthTestKit.AdminUsername, password = Auth.AuthTestKit.AdminPassword, code = codes[0] })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Auth.SecondFactorKit.SendAsync(on.Client, HttpMethod.Post, SecondFactorPath + "/off",
+            new { currentPassword = Auth.AuthTestKit.AdminPassword }, codes[1])).StatusCode);
+        Assert.Equal((0, 0), await SignedIn.InDb(on.Host, async db => (await db.Set<SecondFactor>().CountAsync(), await db.Set<BackupCode>().CountAsync())));
+    }
+
     private async Task<SignedIn> SignedInAsync()
     {
         var timeouts = new CommandTimeouts();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Dialog } from './Dialog';
 
 /**
@@ -28,5 +28,32 @@ describe('the dialog\'s return of the focus', () => {
 
   it('is a quiet one, focusVisible false, when asked', () => {
     expect(closeWith({ returnFocusQuietly: true })).toEqual([[{ focusVisible: false }]]);
+  });
+});
+
+describe('Tab in the dialog', () => {
+  const tab = (shiftKey: boolean) => fireEvent.keyDown(document.activeElement as Element, { key: 'Tab', shiftKey });
+
+  it('wraps from a heading that holds the focus, which Tab itself never reaches', () => {
+    render(<Dialog label="Test" onClose={() => {}}><h2 tabIndex={-1}>Top</h2><button>First</button><button>Middle</button><button>Last</button></Dialog>);
+    const heading = screen.getByRole('heading');
+    heading.focus();
+    expect(tab(true)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByText('Last'));
+    // Forwards there is somewhere to go, so the browser moves it.
+    heading.focus();
+    expect(tab(false)).toBe(true);
+  });
+
+  it('leaves the browser to move from text part way down, and wraps at both ends', () => {
+    render(<Dialog label="Test" onClose={() => {}}><button>First</button><p tabIndex={-1}>Between</p><button>Last</button><p tabIndex={-1}>End</p></Dialog>);
+    screen.getByText('Between').focus();
+    expect([tab(true), tab(false)]).toEqual([true, true]);
+    screen.getByText('End').focus();
+    expect(tab(true)).toBe(true);
+    expect(tab(false)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByText('First'));
+    expect(tab(true)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByText('Last'));
   });
 });

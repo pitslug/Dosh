@@ -156,7 +156,7 @@ public sealed class RecoveryOutcomeFileTests : IDisposable
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.two", "member-password-2");
+        var id = await CreateUserAsync(admin, "member.two", "member-likes-limes-2");
         Assert.True((await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true })).IsSuccessStatusCode);
         await File.WriteAllTextAsync(Request, $"member.two\n{NewPassword}\n");
 
@@ -196,7 +196,7 @@ public sealed class RecoveryOutcomeFileTests : IDisposable
         await using var app = AuthApp.Start();
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        var id = await CreateUserAsync(admin, "member.three", "member-password-3");
+        var id = await CreateUserAsync(admin, "member.three", "member-likes-limes-3");
         Assert.True((await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true })).IsSuccessStatusCode);
         await File.WriteAllTextAsync(Request, $"member.three\n{NewPassword}\n");
 

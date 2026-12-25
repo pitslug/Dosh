@@ -52,6 +52,22 @@ public sealed class LoginThrottle(TimeProvider time)
     }
 
     /// <summary>
+    /// Reserves one attempt against the address alone, for a proof that names no password (a two-step sign-in code at a fresh
+    /// sign-in): it is bounded as every other attempt from there is, and uses up none of the person's tries for signing in.
+    /// </summary>
+    public bool TryBeginAddressAttempt(string address)
+    {
+        lock (_lock)
+        {
+            var now = time.GetUtcNow();
+            if (_counters.Count > SweepThreshold || now - _lastSweep >= SweepEvery) Sweep(now);
+            if (Count(AddressKey(address), now) >= MaxFailuresPerAddress) return false;
+            Increment(AddressKey(address), now);
+            return true;
+        }
+    }
+
+    /// <summary>
     /// The attempt succeeded: clear the pair's count. The address count keeps this attempt, so an account holder
     /// cannot alternate their own sign-ins with guesses at other usernames to stay under the address limit.
     /// </summary>

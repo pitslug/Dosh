@@ -1,5 +1,5 @@
 import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from './api';
-import type { ProblemDetails } from './types';
+import type { FreshSignIn, ProblemDetails, SignInProof } from './types';
 
 /** The sign-in route. The server sends refused single sign-on here as /login?error=<code> (SPEC 4.1). */
 export const SIGN_IN_PATH = '/login';
@@ -11,10 +11,22 @@ export function signInUrl(current: { pathname: string; search: string }): string
   return here === '/' ? SIGN_IN_PATH : `${SIGN_IN_PATH}?returnUrl=${encodeURIComponent(here)}`;
 }
 
-/** Where to go after signing in. The same rule the server applies (SPEC 4.1): one leading slash, never // or /\. */
+/**
+ * Where to go after signing in. The same rule the server applies (SPEC 4.1, ReturnUrl.cs): one leading slash, never // or /\,
+ * and no control character, because a browser drops tabs and line breaks from an address, which would make /<tab>/ into //.
+ */
 export function safeReturnUrl(value: string | null): string {
-  if (!value || value[0] !== '/' || value[1] === '/' || value[1] === '\\') return '/budget';
+  if (!value || value[0] !== '/' || value[1] === '/' || value[1] === '\\' || hasControl(value)) return '/budget';
   return value;
+}
+
+/** Any character C#'s char.IsControl names. Judged by number: the phone app's engine cannot read a \p{Cc} pattern. */
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
 }
 
 export interface HttpOptions {
@@ -65,6 +77,23 @@ export function fileImportForm(body: { file: Blob; columns?: unknown; planHash?:
   return form;
 }
 
+/** The words a refusal's `freshSignIn` may say (a 403, or a 429 for too many wrong codes: SPEC 4.1a and 4.45); any other is no request for proof. */
+const FRESH_WORDS: readonly (FreshSignIn | undefined)[] = ['password', 'oidc', 'code', 'password_and_code'];
+
+/**
+ * A body's `proof` (`SignInProof`) as the server takes it: the password as `currentPassword` in the body, the code on its own
+ * for the `X-Sign-In-Code` header. Done here for every request, so no call can forget it.
+ */
+function takeProof(body: unknown): { body: unknown; code: string } {
+  if (typeof body !== 'object' || body === null || !('proof' in body)) return { body, code: '' };
+  const { proof, ...rest } = body as { proof?: SignInProof };
+  return {
+    body: proof?.password ? { ...rest, currentPassword: proof.password } : rest,
+    // `fetch` throws on a header with any but plain characters. No code has one, and the server ignores spaces and dashes.
+    code: (proof?.code ?? '').replace(/[^\x21-\x7e]/g, ''),
+  };
+}
+
 export function createHttpApi(options: HttpOptions = {}): Api {
   const { baseUrl = '', credentials = 'same-origin' } = options;
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
@@ -74,8 +103,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
    * A body that is a Blob is sent as it is (an uploaded file); FormData as multipart, its boundary set by the browser;
    * anything else as JSON.
    */
-  async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true, budgetId?: string, signal?: AbortSignal): Promise<T> {
+  async function request<T>(method: Method, path: string, given?: unknown, redirectOn401 = true, budgetId?: string, signal?: AbortSignal): Promise<T> {
+    const { body, code: signInCode } = takeProof(given);
     const headers: Record<string, string> = { Accept: 'application/json' };
+    if (signInCode) headers['X-Sign-In-Code'] = signInCode;
     // Cross-site request guard: every non-GET request carries this header (SPEC 4).
     if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
     const raw = body instanceof Blob || body instanceof FormData;
@@ -98,7 +129,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       } catch {
         // not JSON; the message falls back to the status
       }
-      const fresh = res.status === 403 && (problem?.freshSignIn === 'password' || problem?.freshSignIn === 'oidc') ? problem.freshSignIn : null;
+      const fresh = (res.status === 403 || res.status === 429) && FRESH_WORDS.includes(problem?.freshSignIn) ? problem?.freshSignIn ?? null : null;
       const code = typeof problem?.code === 'string' ? problem.code : null;
       const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code, problem);
       if (budgetId !== undefined && res.status === 404 && code === BUDGET_NOT_FOUND) options.onBudgetNotFound?.(budgetId);
@@ -304,6 +335,12 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     unlinkOidc: (body) => post('/auth/oidc/unlink', body),
 
     updateMe: (body) => patch('/auth/me', body),
+    getSecondFactor: () => get('/auth/me/second-factor'),
+    startSecondFactor: (body) => post('/auth/me/second-factor/start', body),
+    confirmSecondFactor: (code) => post('/auth/me/second-factor/confirm', { code }),
+    newBackupCodes: (body) => post('/auth/me/second-factor/backup-codes', body),
+    turnOffSecondFactor: (body) => post('/auth/me/second-factor/off', body),
+    turnOffSecondFactorFor: (id, body) => post(`/users/${enc(id)}/second-factor/off`, body),
     listInvites: () => get('/users/invites'),
     createInvite: (body) => post('/users/invites', body),
     renewInvite: (id, body) => post(`/users/invites/${enc(id)}/renew`, body),

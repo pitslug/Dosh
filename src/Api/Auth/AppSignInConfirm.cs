@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
@@ -122,7 +123,7 @@ public static class AppSignInConfirm
         http.Response.Redirect(http.Request.PathBase + Path);
     }
 
-    public static void Map(IEndpointRouteBuilder root) => root.Map(Path, (Delegate)HandleAsync).AllowAnonymous();
+    public static void Map(IEndpointRouteBuilder root) => root.Map(Path, (Delegate)HandleAsync).AllowAnonymous().WithBodyLimit(BodyLimits.Anonymous);
 
     private static async Task<IResult> HandleAsync(HttpContext http)
     {
