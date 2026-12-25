@@ -6,6 +6,7 @@ import { createFixtureApi, FIXTURE_BACKUP_CODE, setSignInCase, type FixtureOptio
 // code but 000000, and each is right once.
 
 const WRONG = 'That code is not right. Codes change every 30 seconds and work once.';
+const TRIES_CODE_ALONE = 'Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone may be using your account: sign out everywhere and change your password.';
 const TRIES = 'Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.';
 const UNREADABLE = 'Codes from your authenticator app cannot be checked: this server has lost the key that protects them. Use a backup code, or ask an administrator to turn two-step sign-in off.';
 const SET_UP_TRIES = 'Too many wrong codes. Wait a few minutes and try again.';
@@ -39,7 +40,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('two-step sign-in in the fixtures', () => {
   it('copies every word and code from the server’s own source, as one whole string literal there', async () => {
     const source = await serverSource();
-    const words = [WRONG, TRIES, UNREADABLE, SET_UP_TRIES, OFF, ALREADY_ON, UNAVAILABLE, KEYS_NOT_KEPT, START_AGAIN, NEEDED, ASK_CODE, ASK_BOTH, NOT_YOURS];
+    const words = [WRONG, TRIES, TRIES_CODE_ALONE, UNREADABLE, SET_UP_TRIES, OFF, ALREADY_ON, UNAVAILABLE, KEYS_NOT_KEPT, START_AGAIN, NEEDED, ASK_CODE, ASK_BOTH, NOT_YOURS];
     for (const w of words) expect(source, w).toContain(`"${w}"`);
     for (const c of ['needed', 'wrong', 'tries', 'unreadable', 'on', 'off', 'unavailable', 'keys_not_kept', 'start_again']) expect(source, c).toContain(`"second_factor_${c}"`);
     // And the fixtures hold these and no others.
@@ -116,7 +117,7 @@ describe('two-step sign-in in the fixtures', () => {
   it('five wrong codes stop the app’s codes, not a backup code, which works once', async () => {
     const api = on({ backupCodes: ['abcd-efgh-jkmn-pqrs'], left: 1 });
     for (let i = 0; i < 5; i++) await expect(api.newBackupCodes({ proof: { code: '000000' } })).rejects.toMatchObject({ status: 403 });
-    await expect(api.newBackupCodes({ proof: { code: '123456' } })).rejects.toMatchObject({ status: 429, freshSignIn: null, code: 'second_factor_tries', message: TRIES });
+    await expect(api.newBackupCodes({ proof: { code: '123456' } })).rejects.toMatchObject({ status: 429, freshSignIn: 'code', code: 'second_factor_tries', message: TRIES_CODE_ALONE });
     // Read with case, spaces and hyphens ignored.
     expect((await api.newBackupCodes({ proof: { code: ' ABCD efgh-jkmnpqrs' } })).backupCodes).toHaveLength(10);
     await expect(api.newBackupCodes({ proof: { code: 'abcd-efgh-jkmn-pqrs' } })).rejects.toMatchObject({ code: 'second_factor_wrong' });

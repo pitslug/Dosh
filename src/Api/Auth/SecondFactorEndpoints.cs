@@ -34,7 +34,10 @@ internal static class SecondFactorProblem
 
     /// <summary><paramref name="freshSignIn"/>: at a fresh sign-in, what it asked for, as its 403s carry, so the client keeps those boxes open.</summary>
     public static IResult Tries(string? freshSignIn = null) => Of(StatusCodes.Status429TooManyRequests, "Too many attempts", TriesCode,
-        "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.", freshSignIn);
+        freshSignIn == FreshSignIn.NeedsCode // whoever sent them needed a signed-in browser, and no password
+            ? "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone may be using your account: sign out everywhere and change your password."
+            : "Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.",
+        freshSignIn);
 
     /// <summary>Too many wrong codes while setting it up: there is no backup code yet, and the person is signed in.</summary>
     public static IResult SetUpTries() => Of(StatusCodes.Status429TooManyRequests, "Too many attempts", TriesCode, "Too many wrong codes. Wait a few minutes and try again.");

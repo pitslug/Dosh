@@ -147,20 +147,18 @@ public static class AuthEndpoints
         // Only now, so a wrong password answers the same whether or not the person has two-step sign-in, and reads nothing of it.
         if (await factors.IsOnAsync(user.Id, ct))
         {
-            if (string.IsNullOrWhiteSpace(body.Code))
-            {
-                throttle.RecordSuccess(normalised, address); // the password was right
-                return SecondFactorProblem.Needed();
-            }
+            // The password was right, whatever becomes of the code: codes have a limit of their own, and wrong ones must not
+            // shut out the backup code their refusal says to use. The address keeps this attempt.
+            throttle.RecordSuccess(normalised, address);
+            if (string.IsNullOrWhiteSpace(body.Code)) return SecondFactorProblem.Needed();
             switch (await factors.SpendAsync(user.Id, body.Code, CodePurpose.SignIn, address, ct))
             {
                 case CodeOutcome.Right:
                     break;
                 case CodeOutcome.Unreadable:
-                    throttle.RecordSuccess(normalised, address); // the password was right and no code was judged
                     return SecondFactorProblem.Unreadable();
                 case CodeOutcome.TooMany:
-                    return SecondFactorProblem.Tries(); // the reservation stands, here and for a wrong code
+                    return SecondFactorProblem.Tries();
                 default:
                     return SecondFactorProblem.Wrong(StatusCodes.Status401Unauthorized);
             }

@@ -12,6 +12,7 @@ export const WORDS = {
   both: 'Enter your current password and the code from your authenticator app to make this change.',
   wrong: 'That code is not right. Codes change every 30 seconds and work once.',
   tries: 'Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.',
+  triesCodeAlone: 'Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone may be using your account: sign out everywhere and change your password.',
   unreadable: 'Codes from your authenticator app cannot be checked: this server has lost the key that protects them. Use a backup code, or ask an administrator to turn two-step sign-in off.',
   setUpTries: 'Too many wrong codes. Wait a few minutes and try again.',
   on: 'Two-step sign-in is already on.',
@@ -47,10 +48,10 @@ export function fixtureSecondFactors(seed: Record<string, FixtureTwoStep>) {
 
   /** Spends a right code; otherwise throws the refusal, with what a fresh sign-in would also ask for. */
   function spend(f: Factor, typed: string, purpose: Purpose, status: 400 | 401 | 403, need: 'code' | 'password_and_code' | null = null): void {
-    const refuse = (words: string, code: string, s: number = status) => { throw new ApiError(s, words, s === 403 ? need : null, code); };
+    const refuse = (words: string, code: string, s: number = status) => { throw new ApiError(s, words, need, code); };
     const kept = typed.replace(/[\s-]/g, ''), code = plain(typed);
     if (/^\d{6}$/.test(kept)) {
-      if (f.wrong[purpose] >= MAX_WRONG) refuse(purpose === 'confirm' ? WORDS.setUpTries : WORDS.tries, 'second_factor_tries', 429);
+      if (f.wrong[purpose] >= MAX_WRONG) refuse(purpose === 'confirm' ? WORDS.setUpTries : need === 'code' ? WORDS.triesCodeAlone : WORDS.tries, 'second_factor_tries', 429);
       if (f.unreadable) refuse(WORDS.unreadable, 'second_factor_unreadable');
       if (code === '000000' || f.used.has(code)) { f.wrong[purpose]++; refuse(WORDS.wrong, 'second_factor_wrong'); }
       f.used.add(code);
