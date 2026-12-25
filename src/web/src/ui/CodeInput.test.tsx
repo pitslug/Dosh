@@ -49,6 +49,36 @@ describe('the six-digit code box', () => {
     expect(onChange.mock.calls).toEqual([['123456']]);
   });
 
+  const paste = (text: string) => fireEvent.paste(box(), { clipboardData: { getData: () => text } });
+
+  it.each([['12'], ['123456']])('a whole code pasted over %s replaces it, whatever is selected', (start) => {
+    const onChange = vi.fn();
+    render(<One start={start} onChange={onChange} />);
+    box().setSelectionRange(1, 2);
+    expect(paste('987 654 3')).toBe(false); // nothing is left for the browser to put in as well
+    expect(box().value).toBe('987654');
+    expect(onChange.mock.calls).toEqual([['987654']]);
+    // The same code again is no change.
+    paste('987654');
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('part of a code is pasted as in any box, and nothing is while a code is on its way', () => {
+    const onChange = vi.fn();
+    render(<><label htmlFor="r">Sent</label><CodeInput id="r" value="123456" readOnly onChange={onChange} /><One /></>);
+    expect(paste('123')).toBe(true);
+    fireEvent.paste(screen.getByLabelText('Sent'), { clipboardData: { getData: () => '987654' } });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('a phone or a password manager that writes a whole code replaces the old one, whether it sets the box or types at its end', () => {
+    render(<One start="111111" />);
+    type('987654');
+    expect(box().value).toBe('987654');
+    type('987654123456');
+    expect(box().value).toBe('123456');
+  });
+
   it('keeps the caret at the end, and leaves a selection alone', () => {
     render(<One start="1234" />);
     box().focus();
@@ -73,5 +103,7 @@ describe('the six-digit code box', () => {
     const mock = block('../../mockups/assets/dosh.css');
     expect(mock).toBeTruthy();
     expect(block('src/styles/tokens-and-layout.css')).toBe(mock);
+    // The input is see-through by its colours: at opacity 0 a password manager may pass over it as hidden.
+    expect(mock).not.toMatch(/opacity: 0\b/);
   });
 });

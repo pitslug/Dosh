@@ -1,8 +1,14 @@
-import { useState, type SyntheticEvent } from 'react';
+import { useState, type ClipboardEvent, type SyntheticEvent } from 'react';
 import { useFocusTarget } from './useFocusTarget';
 
-/** The digits of what was typed, pasted or filled in, at most six. */
-const digitsOf = (text: string) => text.replace(/\D/g, '').slice(0, 6);
+const LENGTH = 6;
+const digitsOf = (text: string) => text.replace(/\D/g, '');
+/** The code after a change: at most six digits. A whole code written at the end of the old one takes its place. */
+function codeAfter(text: string, old: string): string {
+  const digits = digitsOf(text);
+  const added = digits.startsWith(old) ? digits.slice(old.length) : '';
+  return (added.length >= LENGTH ? added : digits).slice(0, LENGTH);
+}
 const PLACES = [0, 1, 2, 3, 4, 5];
 
 interface BoxProps {
@@ -20,7 +26,7 @@ interface BoxProps {
 /**
  * The six-digit code from an authenticator app (SPEC 4.45): six drawn boxes over ONE real input, never six inputs, so a
  * paste, a password manager, a phone's own filling in, Backspace and a screen reader work as in any box. Anything but a
- * digit is dropped, and a seventh. `onChange` runs only when the code changes, so a page that sends on the sixth digit
+ * digit is dropped, and a seventh. A whole code pasted or filled in replaces what was there, never joins it. `onChange` runs only when the code changes, so a page that sends on the sixth digit
  * sends once for each code typed. No `maxLength`: it would cut a pasted "123 456" short.
  */
 export function CodeInput({ id, value, onChange, invalid, describedBy, readOnly }: BoxProps) {
@@ -29,11 +35,18 @@ export function CodeInput({ id, value, onChange, invalid, describedBy, readOnly 
     const box = e.currentTarget, end = box.value.length;
     if (box.selectionStart === box.selectionEnd && box.selectionStart !== end) box.setSelectionRange(end, end);
   }
+  function change(code: string) { if (code !== value) onChange(code); }
+  function paste(e: ClipboardEvent<HTMLInputElement>) {
+    const digits = digitsOf(e.clipboardData.getData('text'));
+    if (readOnly || digits.length < LENGTH) return;
+    e.preventDefault();
+    change(digits.slice(0, LENGTH));
+  }
   return (
     <span className="code6">
       <input id={id} type="text" inputMode="numeric" autoComplete="one-time-code" value={value} readOnly={readOnly}
-        aria-invalid={invalid || undefined} aria-describedby={describedBy} onSelect={keepAtEnd}
-        onChange={(e) => { const typed = digitsOf(e.target.value); if (typed !== value) onChange(typed); }} />
+        aria-invalid={invalid || undefined} aria-describedby={describedBy} onSelect={keepAtEnd} onPaste={paste}
+        onChange={(e) => change(codeAfter(e.target.value, value))} />
       <span className="cells" aria-hidden="true">
         {PLACES.map((i) => <i key={i} className={i === Math.min(value.length, 5) ? 'on' : ''}>{value[i] ?? ''}</i>)}
       </span>
