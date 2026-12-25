@@ -8,17 +8,18 @@ import type { Api } from '../../api/api';
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
 vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).servedApi(importOriginal, server));
 
-const { createFixtureApi } = await import('../../api/fixtures');
+const { createFixtureApi, setSignInSetup } = await import('../../api/fixtures');
 const { ToastProvider } = await import('../../ui/Toast');
 const { UndoProvider } = await import('../../shell/UndoProvider');
 const { SettingsPage } = await import('./SettingsPage');
 const { ApiError } = await import('../../api');
+const { keys } = await import('../../queries');
 
 const WRONG = 'That code is not right. Codes change every 30 seconds and work once.';
 let qc: QueryClient;
 function SignInNote() { return <p>Sign-in page: {(useLocation().state as { notice?: string } | null)?.notice}</p>; }
-function open() {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function open(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+  qc = client;
   render(
     <QueryClientProvider client={qc}>
       <ToastProvider><UndoProvider>
@@ -284,7 +285,33 @@ describe('while two-step sign-in is on', () => {
     expect(patch.mock.calls).toEqual([[{ password: 'new-password-1', proof: { password: 'right', code: '123456' } }]]);
   });
 
-  it('is not shown to someone with no password, nor while password sign-in is off', async () => {
+  it('is not shown once password sign-in is off, whatever was read before', async () => {
+    on(); open();
+    await (await row()).findByText('On.');
+    const config = await server.api.getAuthConfig();
+    cleanup();
+    vi.spyOn(server.api, 'getAuthConfig').mockResolvedValue({ ...config, passwordEnabled: false });
+    qc.setQueryData(keys.authConfig, { ...config, passwordEnabled: false });
+    open(qc);
+    await screen.findByRole('heading', { name: /^Alex/ });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(qc.getQueryData(keys.secondFactor('u1'))).toBeTruthy(); // still held: the switched-off read would hand it back
+    expect(screen.queryByText('Two-step sign-in')).toBeNull();
+  });
+
+  it('a backup code used on the same panel, to connect single sign-on, takes one off the number left', async () => {
+    setSignInSetup('environment'); // with a provider set up
+    on(5, { backupCodes: ['aaaa-bbbb-cccc-dddd'] });
+    open();
+    await (await row()).findByText('5 backup codes left.', { exact: false });
+    fireEvent.click(await screen.findByRole('button', { name: /^Connect/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use a backup code' }));
+    type(screen.getByLabelText('Backup code'), 'aaaa-bbbb-cccc-dddd');
+    press('Confirm');
+    expect(await screen.findByText('4 backup codes left.', { exact: false })).toBeTruthy();
+  });
+
+  it('is not shown to someone with no password', async () => {
     server.api = createFixtureApi({ signedIn: true, viewer: 'member' });
     open();
     await screen.findByText('You have no password.');
@@ -294,6 +321,15 @@ describe('while two-step sign-in is on', () => {
 });
 
 describe('someone else’s two-step sign-in, for an administrator', () => {
+  it('is not shown once password sign-in is off', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Morgan' }));
+    await row();
+    act(() => { qc.setQueryData(keys.authConfig, (old: object | undefined) => ({ ...old, passwordEnabled: false })); });
+    await waitFor(() => expect(screen.queryByText('Two-step sign-in')).toBeNull());
+    expect(screen.getByRole('heading', { name: /^Morgan/ })).toBeTruthy();
+  });
+
   it('shows only for a person who has it on, and Turn off says what that leaves', async () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Morgan' }));

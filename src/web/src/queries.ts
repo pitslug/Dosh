@@ -16,6 +16,8 @@ export const keys = {
   version: ['version'] as const,
   me: ['me'] as const,
   /** Your two-step sign-in: whether it is on and how many backup codes are left. Never the key or a code (SPEC 4.45). */
+  /** Every person's two-step read, for a write that may have used a backup code. */
+  secondFactorAll: ['second-factor'] as const,
   secondFactor: (userId: string) => ['second-factor', userId] as const,
   users: ['users'] as const,
   invites: ['invites'] as const,
@@ -88,7 +90,9 @@ export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.getM
 /** Whether you have two-step sign-in on, and how many backup codes are left. Read afresh each time the panel opens: a code may have been used elsewhere. */
 export function useSecondFactor(me: Me) {
   const usable = !!useAuthConfig().data?.passwordEnabled && me.hasPassword;
-  return useQuery({ queryKey: keys.secondFactor(me.id), queryFn: () => api.getSecondFactor(), staleTime: 0, enabled: usable });
+  const { data, error, refetch } = useQuery({ queryKey: keys.secondFactor(me.id), queryFn: () => api.getSecondFactor(), staleTime: 0, enabled: usable });
+  // A switched-off query still hands back what it read before, so what is not usable is taken away here.
+  return { data: usable ? data : undefined, error: usable ? error : null, refetch };
 }
 /** The budgets the signed-in person may see, by name. */
 export const budgetsQuery = { queryKey: keys.budgets, queryFn: () => api.listBudgets() };

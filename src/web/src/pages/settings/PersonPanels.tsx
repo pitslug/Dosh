@@ -229,7 +229,7 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
   const lastAdmin = !!asUser && !!users && isLastAdmin(asUser, users);
   const label = ways.oidcLabel;
 
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.users })]);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.users }), qc.invalidateQueries({ queryKey: keys.secondFactor(me.id) })]);
 
   async function saveName(e?: FormEvent) {
     e?.preventDefault();
@@ -260,7 +260,7 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
       void qc.invalidateQueries({ queryKey: keys.secondFactor(me.id) }); // a first password makes it possible; a backup code may have been used
       setEditingPw(false);
       afterOwnPassword();
-    });
+    }, () => { if (typed.code) void qc.invalidateQueries({ queryKey: keys.secondFactor(me.id) }); });
   }
 
   /** Typing in the password form drops a request held for proof: Confirm only ever sends what the form shows. */
