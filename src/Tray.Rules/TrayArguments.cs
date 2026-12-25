@@ -2,18 +2,24 @@ namespace Budgeting.Tray.Rules;
 
 /// <summary>
 /// The tray's command line (docs/SPEC.md 4.34 and 4.35): <c>--at-sign-in</c> (the Run entry's start), <c>--no-browser</c>
-/// (the start after a Restart to update the web page asked for, <see cref="UpdateRules.NoBrowserArgument"/>), and for a hand
-/// run <c>--server &lt;exe&gt; --data &lt;folder&gt;</c>.
+/// (<see cref="WithoutBrowser"/>), and for a hand run <c>--server &lt;exe&gt; --data &lt;folder&gt;</c>.
 /// </summary>
 public sealed record TrayArguments(bool StartedAtSignIn, string? ServerExe, string? DataFolder, bool NoBrowser = false)
 {
     public const string AtSignIn = "--at-sign-in";
+
+    /// <summary>
+    /// Only from a tray of 1.6.0 or before that installed this version because the web page asked: that page loads itself
+    /// again, so this start opens no tab (docs/SPEC.md 4.35). No tray gives it now.
+    /// </summary>
+    public const string WithoutBrowser = "--no-browser";
+
     public const string Server = "--server";
     public const string Data = "--data";
 
     /// <summary>
     /// Whether this start opens the pages: once the server answers, and on a second start while a tray runs. Neither a start
-    /// at sign-in nor the start after the page's own Install opens them.
+    /// at sign-in nor one with <see cref="WithoutBrowser"/> opens them.
     /// </summary>
     public bool OpensBrowser => !StartedAtSignIn && !NoBrowser;
 
@@ -33,7 +39,7 @@ public sealed record TrayArguments(bool StartedAtSignIn, string? ServerExe, stri
                 case AtSignIn:
                     atSignIn = true;
                     break;
-                case UpdateRules.NoBrowserArgument:
+                case WithoutBrowser:
                     noBrowser = true;
                     break;
                 case Server or Data when i + 1 >= args.Count || args[i + 1].Length == 0:

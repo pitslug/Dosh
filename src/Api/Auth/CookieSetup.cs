@@ -1,5 +1,6 @@
 using Budgeting.Api.Data;
 using Budgeting.Api.Scheduled;
+using Budgeting.Api.WebClient;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
@@ -80,6 +81,9 @@ public static class CookieSetup
             await context.HttpContext.SignOutAsync(AuthNames.CookieScheme);
             return;
         }
+
+        // The address may have been another program's before (docs/SPEC.md 4.34 "Pages left behind").
+        context.HttpContext.RequestServices.GetRequiredService<CacheEmptied>().OnAnswer(context.HttpContext, sessionId!.Value);
 
         // Keep the session id and the server-set re-authentication time: they live only in this encrypted session.
         context.ReplacePrincipal(AuthPrincipal.Create(user, sessionId, AuthPrincipal.ReauthAt(principal!)));

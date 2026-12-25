@@ -63,12 +63,6 @@ public static class UpdateRules
     public const string RestartedVariable = "VELOPACK_RESTART";
 
     /// <summary>
-    /// The argument a Restart to update asked for by the web page gives the tray it starts again: that tray opens no
-    /// browser tab, because the page that asked reloads itself (docs/SPEC.md 4.35 and 4.36).
-    /// </summary>
-    public const string NoBrowserArgument = "--no-browser";
-
-    /// <summary>
     /// How old a web page's update request may be when it reaches the tray's thread (docs/SPEC.md 4.36): the server waits 2
     /// seconds for the answer, so a request older than this is ignored, never acted on after the server has said no.
     /// </summary>

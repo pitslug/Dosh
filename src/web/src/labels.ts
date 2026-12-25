@@ -42,13 +42,12 @@ export const L = {
   /** Under the budget's name while `GET /budgets` cannot be read (SPEC 4.39), beside Try again. */
   budgetsUnread: 'Your budgets could not be read, so nothing can be changed here.',
   didNotInstall: (v: string) => `${v} did not install`,
-  /** After the reload on the new version. */
+  /** In the tab that opens on the new version. */
   nowVersion: (app: string, v: string) => `${app} is now ${v}`,
-  /** The installing screen (SPEC 4.36): its heading, its three steps, the line under them and the note after three minutes. */
+  /** The installing screen (SPEC 4.36): its heading, what becomes of this tab, the line under it and the note after three minutes. */
   updatingTo: (v: string) => `Updating to ${v}`,
-  closingApp: (app: string) => `Closing ${app}`,
-  installingVersion: (v: string) => `Installing ${v}`,
-  openingBudget: 'Opening your budget',
+  opensInNewTab: (app: string) => `${app} will open in a new tab. You can close this one.`,
+  openedInNewTab: (app: string) => `${app} is open in a new tab. You can close this one.`,
   budgetCopied: 'Your budget is copied before the new version opens it.',
   /** Check for updates beside the version (SPEC 4.36, owner 19 December 2026): its name, and what it says beside it. */
   checkForUpdates: 'Check for updates',
@@ -58,7 +57,7 @@ export const L = {
   /** While the Windows tray downloads what a check found, and when that download fails (owner, 19 December 2026). */
   downloading: 'Update found. Downloading…',
   downloadFailed: 'Could not download the update. Try again later.',
-  updateSlow: (app: string) => `${app} has not come back yet. If it does not, start it from the Start menu; this page carries on when it answers.`,
+  updateSlow: (app: string) => `If ${app} has not opened, open it from the Start menu.`,
   settings: 'Settings',
   budgetSettings: 'Budget settings',
   gettingStarted: 'Getting started',

@@ -51,7 +51,7 @@ public static partial class InstallIds
 
     /// <summary>
     /// The event the server signals when an administrator presses Install on the web page (docs/SPEC.md 4.36): the tray
-    /// waits on it and answers it as Restart to update, opening no browser tab afterwards. The tray gives the server this
+    /// waits on it and answers it as Restart to update. The tray gives the server this
     /// name in its environment (<see cref="ServerEnvironment"/>); the server never works it out.
     /// </summary>
     public static string UpdateEventName(string sid) => "Local\\" + PackageId + "-update-" + Checked(sid);

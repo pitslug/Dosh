@@ -28,7 +28,7 @@ public class TrayCoreUpdateEventTests
     }
 
     [Fact]
-    public void A_request_is_taken_with_the_version_installed_and_restarts_to_update_with_no_browser()
+    public void A_request_is_taken_with_the_version_installed_and_restarts_to_update()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -41,23 +41,8 @@ public class TrayCoreUpdateEventTests
         Assert.Equal(Taken("1.0.1"), AnswerFile(rig));
         Assert.Equal([ServerStops.QuitWait], rig.Run.Stops);
         Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
-        Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
         Assert.True(rig.Desktop.Closed);
         Assert.Contains("The update event was signalled.", rig.Log.Lines);
-    }
-
-    [Fact]
-    public void Restart_to_update_from_the_menu_starts_the_tray_again_with_no_arguments_so_it_opens_the_browser()
-    {
-        using var rig = TrayRig.Settled();
-        rig.Releases.Newer = "1.0.1";
-        rig.BeginRunning();
-
-        rig.Core.RestartToUpdate();
-        rig.Pump();
-
-        Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
-        Assert.Empty(rig.Releases.ApplyArguments.Single());
     }
 
     [Fact]
@@ -165,7 +150,6 @@ public class TrayCoreUpdateEventTests
         rig.Pump();
 
         Assert.Equal([ServerStops.QuitWait], rig.Run.Stops);
-        Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
         Assert.Empty(rig.Desktop.Browser);
     }
 
@@ -203,12 +187,10 @@ public class TrayCoreUpdateEventTests
         rig.Run.ReleaseStops();
         rig.Pump();
         Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
-        Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
     }
 
-    // Once a page has asked, it reloads itself: the menu's restart then opens no browser tab either (review, 19 December 2026).
     [Fact]
-    public void A_request_while_a_restart_from_the_menu_is_under_way_is_answered_taken_and_the_tray_then_opens_no_browser()
+    public void A_request_while_a_restart_from_the_menu_is_under_way_is_answered_taken_and_starts_nothing_more()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -223,31 +205,7 @@ public class TrayCoreUpdateEventTests
         rig.Pump();
 
         Assert.Equal(Taken("1.0.1"), AnswerFile(rig));
-        Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
-    }
-
-    // A request whose answer is taken back (it turned late while written) was told nothing: the page never learnt of the
-    // restart, so the menu's restart still opens the browser.
-    [Fact]
-    public void A_request_whose_answer_is_taken_back_leaves_the_menus_restart_opening_the_browser()
-    {
-        using var rig = TrayRig.Settled();
-        rig.Releases.Newer = "1.0.1";
-        rig.BeginRunning();
-        rig.Run.HoldStops = true;
-        rig.Core.RestartToUpdate();
-        rig.Pump();
-
-        Ask(rig);
-        rig.Clock.StepsOnTimestamp.Enqueue(TimeSpan.Zero);
-        rig.Clock.StepsOnTimestamp.Enqueue(UpdateRules.RequestFreshFor + TimeSpan.FromMilliseconds(1));
-        rig.Pump();
-        Assert.Null(AnswerFile(rig));
-        rig.Run.ReleaseStops();
-        rig.Pump();
-
-        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
-        Assert.Empty(rig.Releases.ApplyArguments.Single());
+        Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
     }
 
     [Fact]
@@ -337,10 +295,16 @@ public class TrayCoreUpdateEventTests
         Assert.False(rig.Desktop.Closed);
         Assert.Equal(2, rig.Server.Runs.Count);
         Assert.Equal(rig.Words(TrayWords.UpdateFailed), rig.Desktop.Notices[^1]);
+
+        // The page that asked has stopped and says a new tab opens: one does, on the version before.
+        var opened = rig.Desktop.Opened.Count;
+        rig.Run.Answer();
+        rig.Pump();
+        Assert.Equal(opened + 1, rig.Desktop.Opened.Count);
     }
 
     [Fact]
-    public void A_tray_started_for_the_pages_restart_opens_no_browser_when_the_server_answers()
+    public void A_tray_an_earlier_version_started_for_its_page_opens_no_browser_when_the_server_answers()
     {
         using var rig = TrayRig.Settled(noBrowser: true);
 

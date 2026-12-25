@@ -11,9 +11,11 @@ import './styles/app.css';
 import { App } from './App';
 import { ApiError } from './api';
 import { tidyOpenedAddress } from './openedAddress';
+import { UntilInstalling } from './shell/InstallingScreen';
 import { PhoneMove } from './shell/PhoneMove';
+import { openedByTray } from './shell/updateInstall';
 
-tidyOpenedAddress(); // before anything reads the address
+if (tidyOpenedAddress()) openedByTray(); // before anything reads the address
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,13 +32,15 @@ if (!root) throw new Error('Missing #app element');
 
 createRoot(root).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      {/* A phone at the bare address moves to the phone version, before the router sees the address (SPEC 4.44). */}
-      <PhoneMove>
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
-      </PhoneMove>
-    </QueryClientProvider>
+    <UntilInstalling>
+      <QueryClientProvider client={queryClient}>
+        {/* A phone at the bare address moves to the phone version, before the router sees the address (SPEC 4.44). */}
+        <PhoneMove>
+          <BrowserRouter>
+            <App />
+          </BrowserRouter>
+        </PhoneMove>
+      </QueryClientProvider>
+    </UntilInstalling>
   </StrictMode>,
 );

@@ -297,15 +297,6 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     getVersion: (signal) => request('GET', '/version', undefined, true, undefined, signal),
     installUpdate: () => post('/update/install'),
     checkForUpdates: () => post('/update/check'),
-    serverAnswers: async () => {
-      try {
-        const res = await doFetch(baseUrl + '/api/health', { method: 'GET', headers: { Accept: 'application/json' }, credentials, cache: 'no-store' });
-        return res.ok;
-      } catch {
-        return false;
-      }
-    },
-    pollVersion: () => request('GET', '/version', undefined, false),
     listBudgets: () => get('/budgets'),
     createBudget: (name, from) => post('/budgets', from ? { name, from } : { name }),
     renameBudget: (id, name) => patch(`/budgets/${enc(id)}`, { name }),

@@ -374,33 +374,19 @@ const FIXTURE_RELEASES = 'https://github.com/fixture-owner/fixture-app/releases/
  * as a newer release of 10.0.0. Read only when the options name no `latestVersion`.
  */
 const UPDATE_PREVIEW_KEY = 'fixtures-update';
-/**
- * After an Install played in the preview, the version it brought in (`installed:<version>` under the same key), so the page's
- * reload comes back on it as the real server would.
- */
-const INSTALLED_PREFIX = 'installed:';
-function previewInstalled(options: FixtureOptions): string | null {
-  if (options.latestVersion !== undefined) return null;
-  const v = store()?.getItem(UPDATE_PREVIEW_KEY);
-  return v?.startsWith(INSTALLED_PREFIX) ? v.slice(INSTALLED_PREFIX.length) : null;
-}
 function getUpdatePreview(): Pick<FixtureOptions, 'latestVersion' | 'installKind'> {
-  const installed = store()?.getItem(UPDATE_PREVIEW_KEY)?.startsWith(INSTALLED_PREFIX);
-  if (installed) return { installKind: 'windows' };
   const v = store()?.getItem(UPDATE_PREVIEW_KEY);
   return v === 'server' || v === 'windows' ? { latestVersion: '10.0.0', installKind: v } : {};
 }
 /**
  * As the server's version read: a release page for a server's release, and for a Windows release only (never a test build);
- * `canInstall` for an administrator on Windows with an update ready (the invented tray is always there). `installed`: the
- * version an Install here has brought in, which then runs with nothing newer.
+ * `canInstall` for an administrator on Windows with an update ready (the invented tray is always there).
  */
-function fixtureVersionView(options: FixtureOptions, isAdmin: boolean, installed: string | null, lastCheck: LastCheck | null = null): VersionView {
+function fixtureVersionView(options: FixtureOptions, isAdmin: boolean, lastCheck: LastCheck | null = null): VersionView {
   const chosen = options.latestVersion !== undefined ? options : { ...options, ...getUpdatePreview() };
   const installKind = chosen.installKind ?? 'server';
   const canCheck = isAdmin && options.updateCheck !== 'off';
   const checked = isAdmin ? lastCheck : null;
-  if (installed !== null) return { version: installed, latest: null, releaseUrl: null, installKind, canInstall: false, canCheck, lastCheck: checked };
   const found = lastCheck?.outcome === 'found' ? chosen.latestVersion ?? '10.0.0' : null;
   const latest = chosen.latestVersion ?? found;
   const isRelease = latest !== null && /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(latest);
@@ -412,8 +398,6 @@ const UPDATE_CHECK_OFF = ' is set not to check for updates.';
 // Install's refusals, as the server's (src/Api/About/UpdateInstall.cs).
 const UPDATE_NOT_WINDOWS = 'Only the Windows app installs updates from here.';
 const UPDATE_NOT_READY = 'No update is ready to install.';
-/** How many health reads an invented restart after Install answers no to, before the new version answers. */
-const FIXTURE_RESTART_READS = 2;
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 export const FIXTURE_BUDGET_ID = 'b-home';
 
@@ -544,9 +528,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   // The settings version, moved on by every save that changes something, as on the server.
   let signInVersion = 0;
   let reauthed = false;
-  // Install (SPEC 4.36): a restart under way, and the version it brought in.
-  let restarting: { target: string; downReads: number } | null = null;
-  let installedVersion: string | null = previewInstalled(options);
   // Check for updates (SPEC 4.36): the invented check's records, each shown a read after the one before (the first a read
   // after the press, as a check takes a moment).
   let lastCheck: LastCheck | null = null;
@@ -555,7 +536,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const versionRead = () => {
     if (checkWait > 0) checkWait--;
     else if (checkRecords.length > 0) lastCheck = checkRecords.shift() ?? null;
-    return fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck);
+    return fixtureVersionView(options, me().isAdmin, lastCheck);
   };
   const me = (): UserSummary => {
     const u = users.find((x) => x.id === currentUserId);
@@ -4484,16 +4465,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     forBudget,
     // ---------- 4.16 ----------
     getVersion: () => signedInOnly(versionRead),
-    // SPEC 4.36: Install asks the invented tray, which always takes it; the server then goes away for a few health reads and
-    // comes back on the new version. With no `latestVersion` option (the preview), the version brought in is also kept in
-    // session storage (`installed:<version>` under `fixtures-update`), so the page's reload comes back on it; with the option
-    // (tests), only in memory.
+    // SPEC 4.36: Install asks the invented tray, which always takes it and does nothing more: no new tab opens.
     installUpdate: () => signedInOnly(() => {
       requireAdmin();
-      const view = fixtureVersionView(options, true, installedVersion);
+      const view = fixtureVersionView(options, true);
       if (view.installKind !== 'windows') throw new ApiError(409, UPDATE_NOT_WINDOWS, null, 'update_not_windows');
       if (view.latest === null) throw new ApiError(409, UPDATE_NOT_READY, null, 'update_not_ready');
-      restarting = { target: view.latest, downReads: FIXTURE_RESTART_READS };
       return { from: view.version, version: view.latest };
     }),
     // SPEC 4.36: Check for updates asks the invented check, which ends at the press's own moment and shows from the second
@@ -4510,16 +4487,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       checkWait = 1;
       return { since: at(now) };
     }),
-    serverAnswers: () => {
-      if (restarting && restarting.downReads > 0) { restarting.downReads--; return wait(false); }
-      if (restarting) {
-        installedVersion = restarting.target;
-        if (options.latestVersion === undefined) store()?.setItem(UPDATE_PREVIEW_KEY, INSTALLED_PREFIX + restarting.target);
-        restarting = null;
-      }
-      return wait(true);
-    },
-    pollVersion: () => signedIn ? wait(fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck)) : fail(401, 'Sign in first.'),
     // ---------- 4.10 ----------
     listBudgets: () => signedInOnly(visibleBudgets),
     createBudget: (name, from) => signedInOnly(() => {

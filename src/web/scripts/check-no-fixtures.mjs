@@ -61,8 +61,6 @@ const MARKERS = [
   'Only the Windows app installs updates from here.', 'No update is ready to install.',
   // Check for updates' refusal the fixtures answer as the server does (SPEC 4.36, owner 19 December 2026).
   ' is set not to check for updates.',
-  // The preview's record of an Install played through (`installed:<version>` under `fixtures-update`).
-  'installed:',
   // Matching bank rows with typed ones (SPEC 4.19): the trial budget's bank words, and the merge refusals the client only shows
   // from the server's answer.
   'KINGFISHER CRAFT 042', 'PAPERBARK BAKERY 7', 'did not come from a bank feed.', 'it came from an import or a bank feed.',

@@ -144,7 +144,7 @@ public class TrayUpdatesTests
 
         Assert.True(rig.Updates.IsReady);
         Assert.Empty(rig.Releases.DownloadTokens);
-        Assert.True(rig.Updates.ApplyAndRestart(openBrowser: true));
+        Assert.True(rig.Updates.ApplyAndRestart());
         Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
     }
 
@@ -178,9 +178,8 @@ public class TrayUpdatesTests
         rig.Releases.FailApplies = new IOException();
 
         Assert.False(rig.Updates.ApplyAndExit());
-        Assert.False(rig.Updates.ApplyAndRestart(openBrowser: false));
+        Assert.False(rig.Updates.ApplyAndRestart());
         Assert.Equal([("1.0.1", false), ("1.0.1", true)], rig.Releases.Applies);
-        Assert.Equal([[], [UpdateRules.NoBrowserArgument]], rig.Releases.ApplyArguments);
         Assert.Contains("The update could not be applied: IOException.", rig.Log.Lines);
     }
 
@@ -210,7 +209,7 @@ public class TrayUpdatesTests
         Assert.True(updates.IsReady);
         Assert.Equal(0, releases.Checks);
         Assert.Contains("\"1.0.1\"", File.ReadAllText(UpdateFile(rig)));
-        Assert.True(updates.ApplyAndRestart(openBrowser: false));
+        Assert.True(updates.ApplyAndRestart());
         Assert.Equal([("1.0.1", true)], releases.Applies);
     }
 
@@ -261,7 +260,7 @@ public class TrayUpdatesTests
         Assert.False(none.IsChecking);
         Assert.Equal(UpdateCheckOutcome.UpToDate, Done(none.CheckAsync()));
         Assert.False(none.ApplyAndExit());
-        Assert.False(none.ApplyAndRestart(openBrowser: true));
+        Assert.False(none.ApplyAndRestart());
     }
 
     private static string? CheckFile(TrayRig rig)

@@ -38,6 +38,12 @@ public static class TrayWords
     /// <summary>The menu's line until a copy succeeds.</summary>
     public const string LastBackupFailed = "Last backup failed";
 
+    /// <summary>
+    /// The pages were not opened: another program still holds a connection a browser made at the server's port
+    /// (<see cref="PortConnections"/>). {0}: the display name.
+    /// </summary>
+    public const string PortHeldElsewhere = "Another program was answering in {0}'s place. Close your browser, then choose Open.";
+
     /// <summary>{0}: the display name.</summary>
     public const string UpdateReady = "Update ready. It installs when you quit {0}, or choose Restart to update.";
 
