@@ -12,6 +12,8 @@ export const OBVIOUS = {
 
 const SHORTEST_NAME = 3;
 const LETTERS_BESIDE_A_NAME = 4;
+const LETTERS_BESIDE_A_WORD = 1;
+const MOST_ADDED = 8;
 const SHORTEST_RUN = 3;
 const CHARACTERS_BESIDE_RUNS = 2;
 const MOST_KNOWN_WORDS = 2;
@@ -20,6 +22,7 @@ const MOST_KNOWN_WORDS = 2;
 const runs = () => [
   'abcdefghijklmnopqrstuvwxyz', '01234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm',
   '1qaz', '2wsx', '3edc', '4rfv', '5tgb', '6yhn', '7ujm', '1q2w3e4r5t6y7u8i9o0p',
+  'q1w2e3r4t5y6u7i8o9p0', '147', '258', '369', '11223344556677889900',
 ].flatMap((r) => [r, [...r].reverse().join('')]);
 
 const byLength = (a: string, b: string) => b.length - a.length;
@@ -65,13 +68,18 @@ function longestRunAt(text: string, at: number): number {
 
 function isAllRuns(text: string): boolean {
   const plain = text.replace(/[^\p{L}\p{Nd}]/gu, '');
-  let beside = 0;
-  for (let at = 0; at < plain.length;) {
-    const n = longestRunAt(plain, at);
-    if (n < SHORTEST_RUN && ++beside > CHARACTERS_BESIDE_RUNS) return false;
-    at += n < SHORTEST_RUN ? 1 : n;
+  const beside = runsIn(plain).filter((inRun) => !inRun).length;
+  return beside <= CHARACTERS_BESIDE_RUNS && plain.length > beside;
+}
+
+function runsIn(text: string): boolean[] {
+  const marked = text.split('').map(() => false);
+  for (let at = 0; at < text.length;) {
+    const n = longestRunAt(text, at);
+    if (n >= SHORTEST_RUN) marked.fill(true, at, at + n);
+    at += n >= SHORTEST_RUN ? n : 1;
   }
-  return plain.length > beside;
+  return marked;
 }
 
 /** What the server says to a password being set, or null when it takes it: the length, then whether it is obvious. */
@@ -81,14 +89,17 @@ export function refusePassword(password: string, username?: string, displayName?
   if (new Set(text.split('')).size <= 2) return OBVIOUS.repeat;
   if (isAllRuns(text)) return OBVIOUS.run;
   const names = [...new Set([...namesIn(username), ...namesIn(displayName)])].sort(byLength);
+  const expected = runsIn(text);
+  for (const year of text.matchAll(/(?:19|20)[0-9]{2}/g)) expected.fill(true, year.index, year.index + 4);
   for (const one of 'il') {
     const folded = fold(text, one);
     const taken = text.split('').map(() => false);
     const named = names.filter((n) => take(folded, fold(n, one), taken)).length > 0;
     const known = words().filter((w) => take(folded, w, taken)).length;
+    if (text.split('').filter((c, i) => !taken[i] && !expected[i] && !/\s/.test(c) && text[i - 1] !== c).length > MOST_ADDED) continue;
     const left = text.split('').filter((c, i) => !taken[i] && /\p{L}/u.test(c)).length;
     if (named && left < LETTERS_BESIDE_A_NAME) return OBVIOUS.name;
-    if (known > 0 && known <= MOST_KNOWN_WORDS && left === 0) return OBVIOUS.word;
+    if (known > 0 && known <= MOST_KNOWN_WORDS && left <= LETTERS_BESIDE_A_WORD) return OBVIOUS.word;
   }
   return null;
 }

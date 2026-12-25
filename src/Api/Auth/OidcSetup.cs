@@ -103,6 +103,9 @@ public static class OidcSetup
         // client secret) to any provider that offers it.
         options.PushedAuthorizationBehavior = PushedAuthorizationBehavior.Disable;
         options.CallbackPath = AuthNames.OidcCallbackPath;
+        // Left at its default the handler would answer /signout-oidc by ending the session of whoever's browser a page anywhere
+        // sends there. Nothing here uses it, so it is an unknown address like any other.
+        options.RemoteSignOutPath = PathString.Empty;
         options.SignInScheme = AuthNames.CookieScheme;
         options.SaveTokens = false;                       // tokens are not kept in the session
         options.MapInboundClaims = false;                 // keep the standard claim names ("sub", "name", ...)
@@ -149,9 +152,9 @@ public static class OidcSetup
     }
 
     /// <summary>
-    /// The ID token's signature, issuer, audience and lifetime have been checked. Its nonce has not: the framework checks
-    /// that after this event, so a success here never calls <c>HandleResponse</c>, which would skip the check. What is
-    /// saved here would be saved before it, so the first step below refuses a nonce that is not this browser's. Hand the
+    /// The ID token's signature, issuer, audience and lifetime have been checked. The rest (its nonce, who it was issued to, the
+    /// access token it goes with) the framework checks after this event, when everything below has been saved, so the first
+    /// step here is that same check. It runs again afterwards: a success here never calls <c>HandleResponse</c>. Hand the
     /// identity to the service for this kind of round trip, and replace the provider's claims with this app's own session principal.
     /// </summary>
     private static async Task OnTokenValidatedAsync(TokenValidatedContext context)
@@ -162,10 +165,7 @@ public static class OidcSetup
         var returnUrl = context.Properties?.RedirectUri;
         var ct = context.HttpContext.RequestAborted;
 
-        // The framework has looked the token's nonce up among this browser's own nonce cookies and hands over what it found:
-        // nothing for a nonce that is missing or that this browser was never given. Its own refusal comes too late, after
-        // everything below has been saved.
-        if (string.IsNullOrEmpty(context.Nonce))
+        if (!PassesTheFrameworksLateCheck(context))
         {
             Refuse(context, mode, returnUrl, OidcRefusal.Failed);
             return;
@@ -229,6 +229,29 @@ public static class OidcSetup
         context.Principal = principal;
         context.Properties ??= new AuthenticationProperties();
         context.Properties.IsPersistent = true;
+    }
+
+    /// <summary>
+    /// The handler's own call after this event, with what it passes: the check keeps no state, so running it twice changes nothing.
+    /// <see cref="TokenValidatedContext.Nonce"/> is empty unless the token's nonce is one of this browser's own nonce cookies.
+    /// </summary>
+    private static bool PassesTheFrameworksLateCheck(TokenValidatedContext context)
+    {
+        try
+        {
+            context.Options.ProtocolValidator.ValidateTokenResponse(new OpenIdConnectProtocolValidationContext
+            {
+                ClientId = context.Options.ClientId,
+                ProtocolMessage = context.TokenEndpointResponse,
+                ValidatedIdToken = context.SecurityToken,
+                Nonce = context.Nonce,
+            });
+            return true;
+        }
+        catch (OpenIdConnectProtocolException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

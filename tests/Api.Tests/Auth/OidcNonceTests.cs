@@ -10,8 +10,8 @@ using static Budgeting.Api.Tests.Auth.AuthTestKit;
 namespace Budgeting.Api.Tests.Auth;
 
 /// <summary>
-/// The framework checks an ID token's nonce only after the event this app does its work in, so the app looks first
-/// (docs/SPEC.md 4.1): with a wrong nonce or none, nothing is saved, whatever kind of round trip it was.
+/// The framework judges an ID token's nonce, <c>azp</c> and <c>at_hash</c> only after the event this app does its work in, so the app
+/// runs the same check first (docs/SPEC.md 4.1d): a token that fails it saves nothing, whatever kind of round trip it was.
 /// </summary>
 public class OidcNonceTests
 {
@@ -119,6 +119,80 @@ public class OidcNonceTests
         app.Stub.ClaimChanges.Remove("nonce");
         await app.JoinAsync(joiner, token, "new.person", Subject);
         Assert.Equal(HttpStatusCode.OK, (await joiner.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    /// <summary>A token issued to another client, and one that goes with another access token.</summary>
+    public static TheoryData<string, string> OtherLateFaults => new() { { "azp", "another-client" }, { "at_hash", "AAAAAAAAAAAAAAAAAAAAAA" } };
+
+    [Theory]
+    [MemberData(nameof(OtherLateFaults))]
+    public async Task A_sign_in_with_a_token_meant_for_something_else_starts_no_session(string claim, string value)
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("OIDC_AUTO_CREATE", "true")));
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await SessionKit.AddUserAsync(app, "linked.person", Subject);
+        app.Stub.ClaimChanges[claim] = value;
+        var before = await StoredAsync(app);
+        var browser = app.Client();
+
+        foreach (var subject in new[] { Subject, "nobody-yet" })
+            Assert.Equal("/login?error=oidc_failed", (await app.RoundTripAsync(browser, "/api/auth/oidc/start", subject)).Headers.Location!.OriginalString);
+
+        Assert.Equal(before, await StoredAsync(app));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherLateFaults))]
+    public async Task Linking_with_a_token_meant_for_something_else_links_nothing_and_ends_no_session(string claim, string value)
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var elsewhere = app.Client();
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(elsewhere, AdminUsername, AdminPassword)).StatusCode);
+        app.Stub.ClaimChanges[claim] = value;
+        var before = await StoredAsync(app);
+
+        var callback = await app.LinkAsync(admin, AdminPassword, Subject, "/settings");
+
+        Assert.Equal("/settings?error=oidc_failed", callback.Headers.Location!.OriginalString);
+        Assert.Equal(before, await StoredAsync(app));
+        Assert.Equal(HttpStatusCode.OK, (await elsewhere.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherLateFaults))]
+    public async Task Joining_with_a_token_meant_for_something_else_uses_no_invite_and_makes_no_account(string claim, string value)
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var (_, token) = await InviteKit.CreateInviteAsync(admin);
+        app.Stub.ClaimChanges[claim] = value;
+        var before = await StoredAsync(app);
+
+        var callback = await app.JoinAsync(app.Client(), token, "new.person", Subject);
+
+        Assert.EndsWith("error=oidc_failed", callback.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(before, await StoredAsync(app));
+    }
+
+    /// <summary>The framework runs the same check again after the app's work: a token that names this client, or says nothing of the access token, passes both.</summary>
+    [Theory]
+    [InlineData("azp", StubProvider.ClientId)]
+    [InlineData("at_hash", null)]
+    public async Task A_good_token_passes_both_the_apps_check_and_the_frameworks(string claim, string? value)
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await SessionKit.AddUserAsync(app, "linked.person", Subject);
+        app.Stub.ClaimChanges[claim] = value;
+        var browser = app.Client();
+
+        await app.RoundTripAsync(browser, "/api/auth/oidc/start", Subject);
+
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/api/auth/me")).StatusCode);
     }
 
     [Theory]

@@ -67,6 +67,27 @@ public class InviteRaceAndLimitTests
     }
 
     [Fact]
+    public async Task Passwords_refused_before_any_hashing_never_limit_a_valid_invite_and_an_invalid_one_is_limited_all_the_same()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var (_, token) = await CreateInviteAsync(admin);
+        var browser = app.Client();
+
+        for (var i = 0; i < InviteThrottle.MaxInvalidPerAddress; i++)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await Accept(browser, token, "new.person", "Password2026!")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Accept(browser, token, "new.person", "short")).StatusCode);
+        }
+
+        // The token is judged first: with one that is not valid a refusable password says nothing and gives nothing back.
+        for (var i = 0; i < InviteThrottle.MaxInvalidPerAddress; i++)
+            Assert.Equal(HttpStatusCode.NotFound, (await Accept(browser, "not-an-invite", "new.person", "short")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Accept(browser, "not-an-invite", "new.person", "short")).StatusCode);
+    }
+
+    [Fact]
     public async Task Repeated_join_starts_with_a_valid_token_and_a_taken_username_are_limited_after_five()
     {
         await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
