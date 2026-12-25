@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
@@ -82,6 +82,14 @@ export default function App() {
     return Object.assign(end, { still });
   }, []);
 
+  /**
+   * Leaves for another page, unless something is on its way: a new turn drops the answer, never the session it may have started,
+   * so a page left in the middle would say nobody is signed in while somebody is (docs/SPEC.md 4.45).
+   */
+  const go = (next: Screen) => { if (!working.current) step(false, next); };
+  /** The password sign-in last sent, done once it is answered. */
+  const sending = useRef<Promise<void> | null>(null);
+
   /** Where an address stands: signed in, the sign-in page, or no answer. */
   const look = useCallback(async (at: string): Promise<Screen> => {
     try {
@@ -107,6 +115,7 @@ export default function App() {
     if (back.kind === 'other') return false;
     const trip = await takeTrip();
     if (!trip) return false;
+    if (sending.current) await sending.current; // its session would otherwise start behind the page this ends at
     const end = step(true);
     let why = NOT_FINISHED;
     try {
@@ -167,6 +176,12 @@ export default function App() {
     }
   }
 
+  function send(name: string, secret: string, code?: string) {
+    const going = signInWith(api, name, secret, code);
+    sending.current = going.then(() => undefined, () => undefined);
+    return going;
+  }
+
   async function signIn(config: AuthConfig) {
     if (working.current) return;
     const typed = password;
@@ -174,7 +189,7 @@ export default function App() {
     setSent((n) => n + 1);
     const end = step(true);
     try {
-      const me = await signInWith(api, username.trim(), typed);
+      const me = await send(username.trim(), typed);
       if (me) end({ at: 'in', server, me }); else end(null, NOT_FINISHED);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'second_factor_needed') end({ at: 'code', server, config, username: username.trim(), password: typed, backup: false, code: '', refused: false });
@@ -189,7 +204,7 @@ export default function App() {
     const end = step(true);
     const first: Screen = { at: 'signIn', server: second.server, config: second.config };
     try {
-      const me = await signInWith(api, second.username, second.password, second.code);
+      const me = await send(second.username, second.password, second.code);
       // The answer was lost and nobody is signed in: the code may be spent all the same.
       end(me ? { at: 'in', server: second.server, me } : first, me ? '' : NOT_FINISHED);
     } catch (e) {
@@ -208,7 +223,7 @@ export default function App() {
     if (!second.backup && code.length === 6) void sendCode(now);
   }
 
-  const leaveCode = () => { if (screen.at !== 'code') return; setUsername(''); step(false, { at: 'signIn', server, config: screen.config }); };
+  const leaveCode = () => { if (screen.at !== 'code' || working.current) return; setUsername(''); go({ at: 'signIn', server, config: screen.config }); };
   useBack(leaveCode, screen.at === 'code');
 
   async function singleSignOn(config: AuthConfig) {
@@ -268,13 +283,13 @@ export default function App() {
           {screen.at === 'starting' && <ActivityIndicator color={C.nowBg} size="large" accessibilityLabel="Connecting" />}
           {screen.at === 'unreachable' && <>
             <Title>{CANT_REACH}</Title>
-            <Button dark label="Try again" onPress={() => { const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => arrive(end, now)); }} />
-            {!web && <Button dark ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />}
+            <Button dark label="Try again" onPress={() => { if (working.current) return; const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => arrive(end, now)); }} />
+            {!web && <Button dark ghost label="Use another address" onPress={() => go({ at: 'address' })} />}
           </>}
           {screen.at === 'stillIn' && <>
             <Title>{stillIn(screen.refused)}</Title>
             <Button dark label="Try again" onPress={() => void leave(() => undefined)} />
-            {screen.me && <Button dark ghost label="Back to the budget" onPress={() => { if (screen.me && !working.current) step(false, { at: 'in', server, me: screen.me }); }} />}
+            {screen.me && <Button dark ghost label="Back to the budget" onPress={() => { if (screen.me) go({ at: 'in', server, me: screen.me }); }} />}
           </>}
           {screen.at === 'address' && <>
             <Title>Connect to your Dosh</Title>
@@ -284,7 +299,7 @@ export default function App() {
           </>}
           {screen.at === 'signIn' && <>
             <Title>Sign in</Title>
-            {!web && <Pressable accessibilityRole="button" onPress={() => step(false, { at: 'address' })}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>}
+            {!web && <Link label={server.replace(/^https:\/\//, '')} off={busy} onPress={() => go({ at: 'address' })} style={null} />}
             {screen.config.passwordEnabled && <>
               <Box label="Username" value={username} onChangeText={setUsername} autoComplete="username" />
               <Box label="Password" value={password} onChangeText={setPassword} secret sent={sent} autoComplete="current-password" onSubmitEditing={() => void signIn(screen.config)} />
@@ -294,21 +309,21 @@ export default function App() {
             {screen.config.oidcEnabled && (web || screen.config.appSignIn
               ? <Button dark ghost label={screen.config.oidcLabel} busy={busy} onPress={() => void singleSignOn(screen.config)} />
               : <Text style={styles.note}>Update your server to use single sign-on here.</Text>)}
-            {web && <Pressable accessibilityRole="button" onPress={openFullSite} style={styles.full}><Text style={styles.link}>Full site</Text></Pressable>}
+            {web && <Link label="Full site" off={busy} onPress={() => { if (!working.current) openFullSite(); }} style={styles.full} />}
           </>}
           {screen.at === 'code' && <>
             <Title>Sign in</Title>
             <SecondStep key={screen.backup ? 'backup' : 'app'} second={screen} said={wrong} asked={asked} onType={(code) => typeCode(screen, code)} onSend={() => void sendCode(screen)} />
             {said}
             <Button dark label="Sign in" busy={busy} onPress={() => void sendCode(screen)} />
-            <Link label={screen.backup ? 'Use your authenticator app' : 'Use a backup code'} off={busy} onPress={() => step(false, { ...screen, backup: !screen.backup, code: '', refused: false })} />
-            <Link label="Back" onPress={leaveCode} />
+            <Link label={screen.backup ? 'Use your authenticator app' : 'Use a backup code'} off={busy} onPress={() => go({ ...screen, backup: !screen.backup, code: '', refused: false })} />
+            <Link label="Back" off={busy} onPress={leaveCode} />
           </>}
           {screen.at === 'waiting' && <>
             <Title>Sign-in isn't finished</Title>
             {said}
-            <Button dark label="Try again" onPress={() => void singleSignOn(screen.config)} />
-            <Button dark ghost label="Cancel" onPress={() => { void dropTrip(); step(false, { at: 'signIn', server, config: screen.config }); }} />
+            <Button dark label="Try again" busy={busy} onPress={() => void singleSignOn(screen.config)} />
+            <Button dark ghost label="Cancel" busy={busy} onPress={() => { if (working.current) return; void dropTrip(); go( { at: 'signIn', server, config: screen.config }); }} />
           </>}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -318,11 +333,16 @@ export default function App() {
 
 const Title = ({ children }: { children: ReactNode }) => <Text style={styles.title} accessibilityRole="header">{children}</Text>;
 
-const Link = ({ label, onPress, off = false }: { label: string; onPress: () => void; off?: boolean }) => (
-  <Pressable accessibilityRole="button" disabled={off} onPress={onPress} style={[styles.press, off && { opacity: 0.6 }]}><Text style={styles.link}>{label}</Text></Pressable>);
+const Link = ({ label, onPress, off = false, style = styles.press }: { label: string; onPress: () => void; off?: boolean; style?: StyleProp<ViewStyle> }) => (
+  <Pressable accessibilityRole="button" disabled={off} onPress={onPress} style={[style, off && { opacity: 0.6 }]}><Text style={styles.link}>{label}</Text></Pressable>);
 
 /** Names the refusal's words, so that the browser reads them with the code box they are about. */
 const SAID = 'said';
+/**
+ * On Android a keyboard may still suggest words, and learn them, with `autoCorrect` off. This is the type it does neither for,
+ * with the text still seen. `secureTextEntry` is left out, not false: false takes off the same bits of Android's input type.
+ */
+const NOT_WORDS: TextInputProps = web ? {} : { keyboardType: 'visible-password', secureTextEntry: undefined };
 /**
  * The one box of the second step: the app's six digits, or a backup code, which has letters, in a plain box. It has the focus as
  * it opens and again when `asked` rises, and says what is wrong with it: on the web by the words' own place, and on Android,
@@ -334,7 +354,7 @@ function SecondStep({ second, said, asked, onType, onSend }: { second: Second; s
   // `blurOnSubmit`: Enter leaves the focus where it is, for the next code.
   const box: TextInputProps = { ...judged, autoFocus: true, blurOnSubmit: false, onSubmitEditing: onSend };
   return second.backup
-    ? <Box {...box} label={label} value={second.code} onChangeText={onType} wrong={second.refused} asked={asked} autoComplete="off" spellCheck={false} maxLength={24} />
+    ? <Box {...box} label={label} value={second.code} onChangeText={onType} wrong={second.refused} asked={asked} autoComplete="off" spellCheck={false} maxLength={24} {...NOT_WORDS} />
     : <Labelled label={label}><CodeBox {...box} accessibilityLabel={label} value={second.code} onChange={onType} wrong={second.refused} asked={asked} /></Labelled>;
 }
 

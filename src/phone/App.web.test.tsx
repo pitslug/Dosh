@@ -116,6 +116,17 @@ describe('signing in on the web', () => {
     expect(screen.queryByText('Update your server to use single sign-on here.')).toBeNull();
     expect(screen.queryByText("Sign-in isn't finished")).toBeNull();
   });
+  it('does not leave for the full site while a password is being checked', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = done; });
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'pw' } });
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })); fireEvent.click(screen.getByRole('button', { name: 'Full site' })); });
+    expect(page.open).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Full site' }).getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { answer(new Response('{}', { status: 401 })); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Full site' }).getAttribute('aria-disabled')).not.toBe('true'));
+  });
   it('does not leave while a password is being checked', async () => {
     const real = global.fetch;
     let answer: () => void = () => undefined;
@@ -225,6 +236,13 @@ describe('two-step sign-in on the web', () => {
   const box = (name = APP) => screen.getByLabelText(name) as HTMLInputElement;
   const type = (value: string, name = APP) => fireEvent.change(box(name), { target: { value } });
   const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+  beforeEach(settle); // the last test's page gives its history entry back as it goes, which is not this one's Back
+  /** The browser's own Back or Forward, done once the page has heard of it. */
+  const move = (way: 'back' | 'forward') => act(async () => {
+    const heard = new Promise((done) => { window.addEventListener('popstate', done, { once: true }); });
+    window.history[way]();
+    await heard;
+  });
   async function atCode(right = '481516') {
     server.login = ({ code }) => {
       if (code === undefined) return refuse('second_factor_needed', 'Enter the code from your authenticator app. If this app has no box for it, update the app.');
@@ -247,6 +265,7 @@ describe('two-step sign-in on the web', () => {
     expect([box().type, box().inputMode || box().getAttribute('inputmode'), box().getAttribute('autocomplete'), box().readOnly]).toEqual(['text', 'numeric', 'one-time-code', false]);
     expect(box().hasAttribute('maxlength')).toBe(false);
     expect(box().style.opacity).toBe('');
+    expect(box().getAttribute('style')).toContain('caret-color: transparent'); // the drawn boxes say where the next digit goes
     expect(box().getAttribute('aria-invalid')).toBeNull();
     const drawn = screen.getAllByTestId('code-cell');
     expect(drawn).toHaveLength(6);
@@ -310,12 +329,43 @@ describe('two-step sign-in on the web', () => {
     await settle();
     expect(document.activeElement).toBe(box('Backup code'));
   });
+  it('has the focus back after a press with no code to send', async () => {
+    await atCode();
+    const button = screen.getByRole('button', { name: 'Sign in' });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText('Enter the code.')).toBeTruthy();
+    expect(document.activeElement).toBe(box());
+  });
+  it('stays through the browser\'s Back while a code is on its way, and Back works once it is answered', async () => {
+    await atCode();
+    let answer: (r: Response) => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = done; });
+    type('111111');
+    await move('back'); await move('back'); // each takes the entry, and the step takes another
+    expect(box().value).toBe('111111');
+    await act(async () => { answer(refuse('second_factor_wrong', WRONG)); });
+    await screen.findByText(WRONG);
+    await move('back');
+    expect(box('Password')).toBeTruthy();
+    expect(server.signedIn).toBe(false);
+    expect(window.location.pathname).toBe('/phone/');
+  });
+  it('signs in after a Back that was refused', async () => {
+    await atCode();
+    let answer: () => void = () => undefined;
+    server.login = () => new Promise((done) => { answer = () => { server.signedIn = true; done(new Response(null, { status: 204 })); }; });
+    type('481516');
+    await move('back');
+    await act(async () => { answer(); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
   it('is left by the browser\'s Back, and Forward does not bring it back', async () => {
     await atCode();
-    await act(async () => { window.history.back(); await new Promise((done) => setTimeout(done, 50)); });
+    await move('back');
     expect(box('Password').value).toBe('');
     expect(box('Username').value).toBe('');
-    await act(async () => { window.history.forward(); await new Promise((done) => setTimeout(done, 50)); });
+    await move('forward');
     expect(screen.queryByLabelText(APP)).toBeNull();
     expect(box('Password')).toBeTruthy();
     expect(server.sent).toHaveLength(1);

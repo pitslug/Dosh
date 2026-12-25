@@ -77,6 +77,14 @@ const arrive = (query: string) => act(async () => { for (const f of [...mockHear
 async function atSignIn() { mockStore.set('server', SERVER); await render(<App />); await screen.findByText('Single sign-on'); }
 async function onATrip() { await atSignIn(); await fireEvent.press(screen.getByText('Single sign-on')); await waitFor(() => expect(WebBrowser.openBrowserAsync).toHaveBeenCalledTimes(1)); }
 
+/** The page and the server never disagree on who is signed in: one that shows a sign-in page over a session goes straight in next time. */
+const agree = () => expect(screen.queryByText('Signed in as Alex') !== null).toBe(server.signedIn);
+/** An answer the test holds back. */
+const late = () => {
+  let answer: (r: Response) => void = () => undefined;
+  return { judge: () => new Promise<Response>((done) => { answer = done; }), land: (r: () => Response) => act(async () => { answer(r()); await new Promise((done) => setTimeout(done, 20)); }) };
+};
+
 describe('opening the app', () => {
   it('goes straight in while the session works', async () => {
     mockStore.set('server', SERVER); server.signedIn = true;
@@ -139,6 +147,18 @@ describe('single sign-on', () => {
     await onATrip();
     await arrive(`code=${CODE}`);
     expect(await screen.findByText('That sign-in did not finish. Start again.')).toBeTruthy();
+  });
+  it('is not left while its code is being swapped', async () => {
+    const slow = late();
+    await onATrip();
+    server.swap = slow.judge as never;
+    await arrive(`code=${CODE}`);
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    for (const name of ['Try again', 'Cancel']) expect(screen.getByRole('button', { name })).toBeDisabled();
+    await fireEvent.press(screen.getByText('Cancel'));
+    await slow.land(() => { server.signedIn = true; return new Response(null, { status: 204 }); });
+    agree();
+    expect(server.signedIn).toBe(true);
   });
   it('ignores an address it started nothing for, and one that comes after Cancel', async () => {
     await atSignIn();
@@ -286,14 +306,37 @@ describe('a password', () => {
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
     expect(server.calls.filter((c) => c === 'POST /auth/login')).toHaveLength(1);
   });
-  it('answered after the person moved to another address changes nothing', async () => {
-    let late: (r: Response) => void = () => undefined;
-    server.login = () => new Promise<Response>((done) => { late = done; }) as never;
-    await fill(); await press();
+  it.each([['taken', true], ['refused', false]])('on its way holds the page, busy, until it is %s, so page and session agree', async (_, right) => {
+    const slow = late();
+    server.login = slow.judge as never;
+    await fill();
+    // In one moment, before the page is drawn busy: the guard itself, not only the button's state.
+    await act(async () => { screen.getByLabelText('Password').props.onSubmitEditing(); void fireEvent.press(screen.getByText('a.example')); });
+    expect(screen.queryByText('Connect to your Dosh')).toBeNull();
+    for (const name of ['Sign in', 'Single sign-on', 'a.example']) expect(screen.getByRole('button', { name })).toBeDisabled();
     await fireEvent.press(screen.getByText('a.example'));
-    expect(await screen.findByText('Connect to your Dosh')).toBeTruthy();
-    await act(async () => { server.signedIn = true; late(new Response(null, { status: 204 })); await new Promise((done) => setTimeout(done, 20)); });
+    await fireEvent.press(screen.getByText('Single sign-on'));
+    expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+    await slow.land(() => { server.signedIn = right; return right ? new Response(null, { status: 204 }) : json({ status: 401, detail: 'No match.' }, 401); });
+    expect(screen.queryByText('Connect to your Dosh')).toBeNull();
+    agree();
+    if (right) return;
+    await fireEvent.press(screen.getByText('a.example'));
     expect(screen.getByText('Connect to your Dosh')).toBeTruthy();
+  });
+  it('on its way is answered before a browser that comes back is heard', async () => {
+    await onATrip(); // Android then closes the app: the trip is kept, and the sign-in page shows
+    await screen.unmount();
+    await atSignIn();
+    const slow = late();
+    server.login = slow.judge as never;
+    server.swap = () => json({ status: 400, detail: 'No.' }, 400);
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'secret'); await press();
+    await arrive(`code=${CODE}`);
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    await slow.land(() => { server.signedIn = true; return new Response(null, { status: 204 }); });
+    expect(server.calls).toContain('POST /auth/app/session');
+    agree();
   });
 });
 
@@ -323,10 +366,6 @@ describe('two-step sign-in', () => {
     await press('Sign in');
     await screen.findByLabelText(APP);
   }
-  const late = () => {
-    let answer: (r: Response) => void = () => undefined;
-    return { judge: () => new Promise<Response>((done) => { answer = done; }), land: (r: () => Response) => act(async () => { answer(r()); await new Promise((done) => setTimeout(done, 20)); }) };
-  };
 
   it('asks for the code in place of both boxes, with nothing refused, and signs in with its sixth digit', async () => {
     await atCode();
@@ -412,7 +451,8 @@ describe('two-step sign-in', () => {
     await press('Use a backup code');
     expect(screen.queryByText(WRONG)).toBeNull();
     expect(screen.queryByLabelText(APP)).toBeNull();
-    expect(box(BACKUP).props).toMatchObject({ value: '', autoComplete: 'off', autoCapitalize: 'none', autoCorrect: false, spellCheck: false, autoFocus: true });
+    expect(box(BACKUP).props).toMatchObject({ value: '', autoComplete: 'off', autoCapitalize: 'none', autoCorrect: false, spellCheck: false, autoFocus: true, keyboardType: 'visible-password' });
+    expect(box(BACKUP).props.secureTextEntry).toBeUndefined(); // false would take the keyboard type's own bits off again
     await type('123456', BACKUP);
     await act(async () => { box(BACKUP).props.onSubmitEditing(); });
     expect((await screen.findByRole('alert')).props.children).toBe(WRONG);
@@ -421,6 +461,15 @@ describe('two-step sign-in', () => {
     await press('Use your authenticator app');
     expect(box().props.value).toBe('');
     expect(screen.queryByText(WRONG)).toBeNull();
+  });
+  it('draws its six boxes so that every press goes through to the real one', async () => {
+    await atCode();
+    type Drawn = { props: { pointerEvents?: string }; parent: Drawn | null };
+    for (const c of cells()) {
+      let over: Drawn | null = c as unknown as Drawn;
+      while (over && over.props.pointerEvents !== 'none') over = over.parent;
+      expect(over).not.toBeNull();
+    }
   });
   it('asks for a code when there is none to send', async () => {
     await atCode();
@@ -478,25 +527,38 @@ describe('two-step sign-in', () => {
     expect(box('Password').props.value).toBe('');
     expect(back).toHaveLength(0);
   });
-  it.each([['is right', inNow], ['is wrong', () => refuse(401, 'second_factor_wrong', WRONG)]])('an answer after Back that the code %s changes nothing', async (_, answer) => {
+  it.each([['is right', inNow], ['is wrong', () => refuse(401, 'second_factor_wrong', WRONG)]])('nothing leaves the step while a code is on its way, which %s', async (_, answer) => {
+    const back: Parameters<typeof BackHandler.addEventListener>[1][] = [];
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, f) => { back.push(f); return { remove: () => { back.splice(back.indexOf(f), 1); } }; });
     const slow = late();
     await atCode(slow.judge);
-    await type('481516');
+    // In one moment, before the page is drawn busy.
+    await act(async () => { box().props.onChangeText('481516'); void fireEvent.press(screen.getByText('Use a backup code')); });
+    for (const name of ['Sign in', 'Use a backup code', 'Back']) expect(screen.getByRole('button', { name })).toBeDisabled();
     await press('Back');
+    await press('Use a backup code');
+    await act(async () => { expect(back.at(-1)!({} as never)).toBe(true); }); // taken, or Android would close the app
+    expect(box().props.value).toBe('481516');
     await slow.land(answer);
+    expect(screen.queryByText(WRONG) !== null).toBe(!server.signedIn);
+    agree();
+    if (server.signedIn) return;
+    await act(async () => { back.at(-1)!({} as never); });
     expect(box('Password')).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+    agree();
   });
-  it('an answer after another server was chosen changes nothing, whichever step asked', async () => {
+  it('a Back pressed while a code is on its way forgets nothing', async () => {
+    const back: Parameters<typeof BackHandler.addEventListener>[1][] = [];
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, f) => { back.push(f); return { remove: () => { back.splice(back.indexOf(f), 1); } }; });
     const slow = late();
     await atCode(slow.judge);
     await type('481516');
-    await press('Back');
-    await fireEvent.press(screen.getByText('a.example'));
-    await slow.land(inNow);
-    expect(screen.getByText('Connect to your Dosh')).toBeTruthy();
+    await act(async () => { back.at(-1)!({} as never); });
+    await slow.land(() => refuse(429, undefined, 'Too many sign-in attempts. Wait a few minutes and try again.'));
+    expect(box('Username').props.value).toBe('alex');
+    agree();
   });
-  it('the question itself, landing after another server was chosen, asks nothing', async () => {
+  it('the question itself, landing late, is asked where the person still is', async () => {
     const slow = late();
     server.login = slow.judge;
     await atSignIn();
@@ -504,8 +566,8 @@ describe('two-step sign-in', () => {
     await press('Sign in');
     await fireEvent.press(screen.getByText('a.example'));
     await slow.land(() => refuse(401, 'second_factor_needed', NEEDED));
-    expect(screen.getByText('Connect to your Dosh')).toBeTruthy();
-    expect(screen.queryByLabelText(APP)).toBeNull();
+    expect(box()).toBeTruthy();
+    agree();
   });
   it('keeps the name and the password nowhere but in memory, and logs nothing', async () => {
     const said = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => jest.spyOn(console, k));
