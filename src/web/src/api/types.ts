@@ -26,7 +26,15 @@ export interface ProblemDetails {
   report?: ImportReport;
 }
 
-export type FreshSignIn = 'password' | 'oidc';
+/** The four words of a 403's `freshSignIn`; only `http.ts` reads them from an answer. The two with a code are SPEC 4.45's. */
+export type FreshSignIn = 'password' | 'oidc' | 'code' | 'password_and_code';
+
+/**
+ * What a person typed to confirm it is them (SPEC 4.45): the password, a code from their authenticator app or a backup code,
+ * or both. It travels as one value from `FreshProof` to the call, in the body's `proof`; `http.ts` alone turns it into
+ * `currentPassword` and the `X-Sign-In-Code` header.
+ */
+export interface SignInProof { password?: string; code?: string }
 
 // ---------- 4.1 Sign-in ----------
 
@@ -67,7 +75,8 @@ export interface AuthConfig {
 }
 
 export interface SetupRequest { username: string; displayName: string; password: string }
-export interface LoginRequest { username: string; password: string }
+/** `code` only in a request made after `second_factor_needed` (SPEC 4.45). */
+export interface LoginRequest { username: string; password: string; code?: string }
 /**
  * The signed-in user. `hasOidc` is a link under the current issuer. `lastSignedInAt` is the start of their
  * latest session (UTC), not when they last used the app; null if never.
@@ -82,6 +91,8 @@ export interface UserSummary {
   isDisabled: boolean;
   hasPassword: boolean;
   hasOidc: boolean;
+  /** Two-step sign-in is on (SPEC 4.45). */
+  hasSecondFactor: boolean;
   /** UTC; null if they have never signed in. */
   lastSignedInAt: string | null;
   /** The day they last used the app (`yyyy-MM-dd`, the server's day); null if not since the day was first kept. */
@@ -117,12 +128,21 @@ export type CreatedBudget = Budget & { copied?: CopiedCounts };
 // ---------- 4.1b People, invites and your own account ----------
 
 /** PATCH /auth/me. A password needs a fresh sign-in; nothing sent here can clear one. */
-export interface UpdateMeRequest { displayName?: string; password?: string; currentPassword?: string }
+export interface UpdateMeRequest { displayName?: string; password?: string; proof?: SignInProof }
+
+// ---------- 4.45 Two-step sign-in ----------
+
+/** GET /auth/me/second-factor. `unavailable`: password sign-in is off, or the person has no password. */
+export interface SecondFactorView { state: 'on' | 'off' | 'unavailable'; backupCodesLeft: number }
+/** The answer to Start: the one time the secret leaves the server. Held in the dialog's state and nowhere else. */
+export interface SecondFactorStart { secret: string; uri: string }
+/** Ten backup codes, given once. Held in the dialog's state and nowhere else. */
+export interface BackupCodes { backupCodes: string[] }
 
 /** An invite is not a user: it has no username until it is accepted. Dates are UTC. */
 /** `creatorLapsed`: whoever made (or last renewed) the link can no longer invite, or made it in an earlier term as administrator, so it cannot be used; making a new link revives it. */
 export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; creatorLapsed: boolean; budgets: BudgetGrant[] }
-export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string; budgets?: BudgetGrant[] }
+export interface CreateInviteRequest { displayName: string; isAdmin: boolean; proof?: SignInProof; budgets?: BudgetGrant[] }
 /** The token is given once, straight after creating or renewing, and never again. */
 export interface InviteWithToken { invite: Invite; token: string }
 export interface InviteLookup { displayName: string; suggestedUsername: string; passwordEnabled: boolean; oidcEnabled: boolean; oidcLabel: string; oidcIconUrl: string | null }
@@ -222,7 +242,7 @@ export interface BankLinkRequest { connectionId: Id; bankAccountId: string; star
 export interface BankLinkMoved { link: BankFeedLinkView; added: number; startingBalance: 'moved' | 'removed' | 'written' | 'unchanged' }
 
 /** POST /bank-feed/keys: `replace` must be true when readable keys exist. Needs a fresh sign-in. */
-export interface BankFeedKeysRequest { replace: boolean; currentPassword?: string }
+export interface BankFeedKeysRequest { replace: boolean; proof?: SignInProof }
 
 // ---------- 4.40 AI assistant ----------
 /**
@@ -245,16 +265,16 @@ export interface AssistantView {
  * POST /assistant/key: `replaces` is the key on screen, or null for the first one. `includePayees`, and `mayChange` with it
  * (SPEC 4.42), are sent only with null: a new key keeps the stored settings. Needs a fresh sign-in.
  */
-export interface AssistantKeyRequest { replaces: Id | null; includePayees?: boolean; mayChange?: boolean; currentPassword?: string }
+export interface AssistantKeyRequest { replaces: Id | null; includePayees?: boolean; mayChange?: boolean; proof?: SignInProof }
 /** The only answer that ever holds the key. */
 export interface AssistantKeyMade { key: string; assistant: AssistantView }
 /** PUT /assistant/payees: turning them on needs a fresh sign-in. */
-export interface AssistantPayeesRequest { keyId: Id; includePayees: boolean; currentPassword?: string }
+export interface AssistantPayeesRequest { keyId: Id; includePayees: boolean; proof?: SignInProof }
 /**
  * PUT /assistant/changes (SPEC 4.42): let it categorise and approve. Turning it on needs a fresh sign-in, and payees: 409
  * `assistant_needs_payees` while they are off. Turning payees off turns it off too.
  */
-export interface AssistantChangesRequest { keyId: Id; mayChange: boolean; currentPassword?: string }
+export interface AssistantChangesRequest { keyId: Id; mayChange: boolean; proof?: SignInProof }
 /**
  * What the AI assistant changed on a row and nobody has checked (SPEC 4.42), while it still shows: it set the category
  * (`categorised`), approved it (`approved`) or both, on the day `on`.
@@ -301,7 +321,7 @@ export interface SignInSettings {
  */
 export interface SignInSettingsUpdate {
   version: number;
-  currentPassword?: string;
+  proof?: SignInProof;
   passwordEnabled?: boolean;
   oidc?: {
     issuer?: string | null;
@@ -315,10 +335,10 @@ export interface SignInSettingsUpdate {
 
 export interface ProviderTest { ok: boolean; detail: string }
 
-/** Creating a person needs the acting administrator's fresh sign-in (`currentPassword`, or a recent single-sign-on confirmation). */
-export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean; currentPassword?: string }
+/** Creating a person needs the acting administrator's fresh sign-in (`proof`, or a recent single-sign-on confirmation). */
+export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean; proof?: SignInProof }
 /** Setting a password, making an administrator or turning someone back on needs the same proof; renaming, demoting and turning off do not. */
-export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string; currentPassword?: string }
+export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string; proof?: SignInProof }
 
 // ---------- 4.2 Accounts ----------
 

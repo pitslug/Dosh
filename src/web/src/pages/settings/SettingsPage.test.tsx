@@ -155,8 +155,8 @@ describe('settings page', () => {
     fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls).toEqual([
-      [{ password: 'new-password-1', currentPassword: 'wrong' }],
-      [{ password: 'new-password-1', currentPassword: 'right' }],
+      [{ password: 'new-password-1', proof: { password: 'wrong' } }],
+      [{ password: 'new-password-1', proof: { password: 'right' } }],
     ]);
   });
 
@@ -378,7 +378,7 @@ describe('budgets in Settings (SPEC 4.10)', () => {
     type(await within(second).findByLabelText('Your current password'), 'right');
     fireEvent.click(within(second).getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(screen.queryByRole('article', { name: 'Trying things out' })).toBeNull());
-    expect(remove).toHaveBeenLastCalledWith('b-trial', { confirmName: 'Trying things out', currentPassword: 'right' });
+    expect(remove).toHaveBeenLastCalledWith('b-trial', { confirmName: 'Trying things out', proof: { password: 'right' } });
     expect(await card('Household')).toBeTruthy();
   });
 
@@ -443,7 +443,7 @@ describe('the access to each budget (SPEC 4.10 and 4.39)', () => {
     type(password, 'right');
     fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(set).toHaveBeenLastCalledWith('u2', {
-      budgets: [{ budgetId: 'b-home', access: 'view' }, { budgetId: 'b-trial', access: 'edit' }], currentPassword: 'right',
+      budgets: [{ budgetId: 'b-home', access: 'view' }, { budgetId: 'b-trial', access: 'edit' }], proof: { password: 'right' },
     }));
     await waitFor(() => expect((panel().getByRole('button', { name: 'Save budgets' }) as HTMLButtonElement).disabled).toBe(true));
     // The proof box went with the focus in it: it goes to the first choice, once that can take it.
@@ -518,7 +518,7 @@ describe('the access to each budget (SPEC 4.10 and 4.39)', () => {
   });
 
   it('says another administrator sees every budget, with no tick list', async () => {
-    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    await server.api.updateUser('u2', { isAdmin: true, proof: { password: 'right' } });
     open('/settings?section=people');
     fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
     expect(await panel().findByText('Every budget, as an administrator.')).toBeTruthy();
@@ -528,7 +528,7 @@ describe('the access to each budget (SPEC 4.10 and 4.39)', () => {
   });
 
   it('after you stop being an administrator, reads your budgets again and drops every budget’s cached data', async () => {
-    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    await server.api.updateUser('u2', { isAdmin: true, proof: { password: 'right' } });
     const qc = open('/settings?section=people');
     qc.setQueryData(['b', 'b-trial', 'accounts'], []);
     qc.setQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'], {});
@@ -555,7 +555,7 @@ describe('the access to each budget (SPEC 4.10 and 4.39)', () => {
     type(await screen.findByLabelText('Your current password'), 'right');
     expect(screen.getByRole('alert').textContent).toContain('Robin will be able to see everything in Trying things out.');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: false, budgets: [{ budgetId: 'b-trial', access: 'view' }], currentPassword: 'right' }));
+    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: false, budgets: [{ budgetId: 'b-trial', access: 'view' }], proof: { password: 'right' } }));
     expect(await panel().findByText('Trying things out (view only).')).toBeTruthy();
   });
 });
@@ -627,7 +627,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
     type(await panel().findByLabelText('Your current password'), 'right');
     fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
     expect(await screen.findByText('Jordan is now an administrator')).toBeTruthy();
-    expect(update.mock.calls).toEqual([['u2', { isAdmin: true }], ['u2', { isAdmin: true, currentPassword: 'right' }]]);
+    expect(update.mock.calls).toEqual([['u2', { isAdmin: true }], ['u2', { isAdmin: true, proof: { password: 'right' } }]]);
     await waitFor(() => expect(panel().getByText('Every budget, as an administrator.')).toBeTruthy());
     const box = await role();
     expect(box.value).toBe('admin');
@@ -636,7 +636,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
   });
 
   it('Change role makes an administrator a member, saying first that it cancels their invite links', async () => {
-    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    await server.api.updateUser('u2', { isAdmin: true, proof: { password: 'right' } });
     const update = vi.spyOn(server.api, 'updateUser');
     open('/settings?section=people');
     fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
@@ -692,7 +692,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
     type(await screen.findByLabelText('Your current password'), 'right');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: true, budgets: [], currentPassword: 'right' }));
+    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: true, budgets: [], proof: { password: 'right' } }));
   });
 
   /** A promise the test releases, for an answer held in flight. */
@@ -751,7 +751,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
     expect(panel().getByLabelText('Your current password')).toBeTruthy();
     type(panel().getByLabelText('Your current password'), 'right');
     fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(update).toHaveBeenLastCalledWith('u2', { password: 'new-password-1', currentPassword: 'right' }));
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith('u2', { password: 'new-password-1', proof: { password: 'right' } }));
   });
 
   it('forgets a choice once the stored role changes underneath it', async () => {
@@ -801,7 +801,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
   });
 
   it('stepping down yourself sends isAdmin false, and a refusal shows the server’s words on the Role row', async () => {
-    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    await server.api.updateUser('u2', { isAdmin: true, proof: { password: 'right' } });
     const update = vi.spyOn(server.api, 'updateUser');
     open('/settings?section=people');
     await screen.findByRole('button', { name: 'Jordan' });
@@ -831,7 +831,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
   }
 
   it('after Change role the focus ends on the Role box, once it is enabled again (first send)', async () => {
-    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    await server.api.updateUser('u2', { isAdmin: true, proof: { password: 'right' } });
     const h = hold();
     const real = server.api.updateUser.bind(server.api);
     vi.spyOn(server.api, 'updateUser').mockImplementationOnce(async (id, body) => { await h.gate; return real(id, body); });
@@ -852,7 +852,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
     const h = hold();
     const real = server.api.updateUser.bind(server.api);
     const update = vi.spyOn(server.api, 'updateUser').mockImplementation(async (id, body) => {
-      if (body.currentPassword) await h.gate;
+      if (body.proof) await h.gate;
       return real(id, body);
     });
     open('/settings?section=people');

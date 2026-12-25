@@ -4,7 +4,7 @@ import { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID, type Fix
 const admin = (assistant?: FixtureOptions['assistant']) => createFixtureApi({ signedIn: true, viewer: 'admin', assistant });
 const home = (assistant?: FixtureOptions['assistant']) => admin(assistant).forBudget(FIXTURE_BUDGET_ID);
 const CHANGED = 'This was changed while you were looking at it. Nothing was saved.';
-const pw = { currentPassword: 'right' };
+const pw = { proof: { password: 'right' } };
 
 /** A file of the repository, from disk (Node's types are not in the client's build, hence the casts). */
 async function file(path: string): Promise<string> {

@@ -102,7 +102,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
    */
   async function send(change: SignInSettingsChange, done: (s: SignInSettings) => void) {
     const body = settingsRequest(f, change);
-    await save.act((pw) => api.updateSignInSettings(pw ? { ...body, currentPassword: pw } : body), (saved) => {
+    await save.act((proof) => api.updateSignInSettings({ ...body, proof }), (saved) => {
       setUnderstood(false);
       setF(formFromSettings(saved));
       qc.setQueryData(keys.signInSettings, saved);
@@ -116,7 +116,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
   }
 
   async function connect() {
-    await link.act((pw) => api.startOidcLink({ ...(pw ? { currentPassword: pw } : {}), returnUrl: settingsReturnUrl('sso', { step: '4' }) }),
+    await link.act((proof) => api.startOidcLink({ proof, returnUrl: settingsReturnUrl('sso', { step: '4' }) }),
       ({ url }) => window.location.assign(url));
   }
 
@@ -475,7 +475,7 @@ function OffPanel({ where, settings, users, meLinked, onFinish, onTurnedOff, onS
   async function turnOff() {
     // The version of the settings on screen, which the person judged the checks above from.
     const body = { version: settings.version, passwordEnabled: false };
-    await g.act((pw) => api.updateSignInSettings(pw ? { ...body, currentPassword: pw } : body), (saved) => {
+    await g.act((proof) => api.updateSignInSettings({ ...body, proof }), (saved) => {
       qc.setQueryData(keys.signInSettings, saved);
       void qc.invalidateQueries({ queryKey: keys.authConfig });
       toast(`Password sign-in is off. Everyone signs in with ${label}.`);

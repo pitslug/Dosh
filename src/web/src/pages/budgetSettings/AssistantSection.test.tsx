@@ -97,7 +97,7 @@ describe('AI assistant in budget settings', () => {
     expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false });
     await confirm();
     await focused('ai-key');
-    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false, currentPassword: 'right' });
+    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false, proof: { password: 'right' } });
     expect(make).toHaveBeenCalledTimes(2);
     const { key } = (await make.mock.results[1]?.value) as AssistantKeyMade;
     const s = await section();
@@ -179,7 +179,7 @@ describe('AI assistant in budget settings', () => {
     fireEvent.click(await button('Make a new key'));
     await confirm();
     await focused('ai-key');
-    expect(make).toHaveBeenLastCalledWith({ replaces: before, currentPassword: 'right' });
+    expect(make).toHaveBeenLastCalledWith({ replaces: before, proof: { password: 'right' } });
     expect(screen.queryByRole('button', { name: 'Keep it' })).toBeNull();
     const first = keyBox().value;
 
@@ -207,7 +207,7 @@ describe('AI assistant in budget settings', () => {
     await confirm();
     expect(await screen.findByText('It can read payees and notes')).toBeTruthy();
     await focused('ai-payees');
-    expect(put).toHaveBeenLastCalledWith({ keyId, includePayees: true, currentPassword: 'right' });
+    expect(put).toHaveBeenLastCalledWith({ keyId, includePayees: true, proof: { password: 'right' } });
     expect((await tick()).checked).toBe(true);
 
     fireEvent.click(await tick());
@@ -249,7 +249,7 @@ describe('AI assistant in budget settings', () => {
     fireEvent.click(await button('Turn on'));
     await confirm();
     await focused('ai-key');
-    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false, currentPassword: 'right' });
+    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false, proof: { password: 'right' } });
   });
 
   it('a change of the tick drops a request held for a fresh sign-in, with a key', async () => {
@@ -317,7 +317,7 @@ describe('AI assistant in budget settings', () => {
     const old = (await real().getAssistant()).keyId;
     open();
     fireEvent.click(await button('New key'));
-    await real().makeAssistantKey({ replaces: old, currentPassword: 'right' });
+    await real().makeAssistantKey({ replaces: old, proof: { password: 'right' } });
     await real().turnOffAssistant();
     fireEvent.click(await button('Make a new key'));
     const s = await section();
@@ -336,7 +336,7 @@ describe('AI assistant in budget settings', () => {
     fireEvent.click(await button('Make a new key'));
     await screen.findByLabelText('Your current password');
     const { keyId } = await real().getAssistant();
-    await real().makeAssistantKey({ replaces: keyId, currentPassword: 'right' });
+    await real().makeAssistantKey({ replaces: keyId, proof: { password: 'right' } });
     await act(async () => { await qc.invalidateQueries({ queryKey: keys.assistant(B) }); });
     await waitFor(() => expect(screen.queryByLabelText('Key')).toBeNull());
     expect(screen.queryByLabelText('Your current password')).toBeNull();
@@ -350,7 +350,7 @@ describe('AI assistant in budget settings', () => {
     fireEvent.click(await tick());
     await screen.findByLabelText('Your current password');
     const { keyId } = await real().getAssistant();
-    await real().makeAssistantKey({ replaces: keyId, currentPassword: 'right' });
+    await real().makeAssistantKey({ replaces: keyId, proof: { password: 'right' } });
     await act(async () => { await qc.invalidateQueries({ queryKey: keys.assistant(B) }); });
     await waitFor(() => expect(screen.queryByLabelText('Your current password')).toBeNull());
     expect((await tick()).checked).toBe(false);
@@ -391,7 +391,7 @@ describe('AI assistant in budget settings', () => {
       const qc = open();
       await button('New key');
       await settled(qc);
-      const asked = { currentPassword: 'right' };
+      const asked = { proof: { password: 'right' } };
       server.budget.setAssistantPayees = async (b: Parameters<BudgetApi['setAssistantPayees']>[0]) => { await real().setAssistantPayees({ ...b, ...asked }); server.budget.getAssistant = failed; return failed(); };
       server.budget.makeAssistantKey = async (b: Parameters<BudgetApi['makeAssistantKey']>[0]) => { await real().makeAssistantKey({ ...b, ...asked }); server.budget.getAssistant = failed; return failed(); };
       server.budget.turnOffAssistant = async () => { await real().turnOffAssistant(); server.budget.getAssistant = failed; return failed(); };
@@ -415,7 +415,7 @@ describe('AI assistant in budget settings', () => {
     const held = new Promise<void>((r) => { release = r; });
     let reading = false;
     const make = vi.fn(async (b: Parameters<BudgetApi['makeAssistantKey']>[0]) => {
-      await real().makeAssistantKey({ ...b, currentPassword: 'right' });
+      await real().makeAssistantKey({ ...b, proof: { password: 'right' } });
       server.budget.getAssistant = async () => { const v = await real().getAssistant(); reading = true; await held; return v; };
       throw new TypeError('Failed to fetch');
     });
@@ -473,7 +473,7 @@ describe('AI assistant in budget settings', () => {
     try {
       void qc.invalidateQueries({ queryKey: keys.assistant(B) });
       await waitFor(() => expect(reads).toBe(1));
-      server.budget.makeAssistantKey = (body: Parameters<BudgetApi['makeAssistantKey']>[0]) => real().makeAssistantKey({ ...body, currentPassword: 'right' });
+      server.budget.makeAssistantKey = (body: Parameters<BudgetApi['makeAssistantKey']>[0]) => real().makeAssistantKey({ ...body, proof: { password: 'right' } });
       fireEvent.click(await button('Turn on'));
       await focused('ai-key');
       await waitFor(() => expect(reads).toBe(2));
@@ -517,7 +517,7 @@ describe('AI assistant in budget settings', () => {
     fireEvent.click(await button('Turn on'));
     await confirm();
     await focused('ai-key');
-    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: true, currentPassword: 'right' });
+    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: true, proof: { password: 'right' } });
     expect((await changeTick()).checked).toBe(true);
   });
 
@@ -538,7 +538,7 @@ describe('AI assistant in budget settings', () => {
       await focused('ai-change-current');
       const keyId = (await real().getAssistant()).keyId ?? '';
       if (elsewhere === 'payees off') await real().setAssistantPayees({ keyId, includePayees: false });
-      else await real().setAssistantChanges({ keyId, mayChange: true, currentPassword: 'right' });
+      else await real().setAssistantChanges({ keyId, mayChange: true, proof: { password: 'right' } });
       await act(async () => { await qc.invalidateQueries({ queryKey: keys.assistant(B) }); });
       await waitFor(() => expect(screen.queryByLabelText('Your current password'), elsewhere).toBeNull());
       expect((await changeTick()).checked).toBe(elsewhere === 'turned on');
@@ -564,7 +564,7 @@ describe('AI assistant in budget settings', () => {
     await confirm();
     expect(await screen.findByText(RECONNECT)).toBeTruthy();
     await focused('ai-change');
-    expect(put).toHaveBeenLastCalledWith({ keyId, mayChange: true, currentPassword: 'right' });
+    expect(put).toHaveBeenLastCalledWith({ keyId, mayChange: true, proof: { password: 'right' } });
     expect((await changeTick()).checked).toBe(true);
     const s = await section();
     expect(s.getByText("Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports, and can give a category to bank transactions that are waiting, and approve them. It can't change anything else. What it reads goes to the company that runs the assistant.")).toBeTruthy();

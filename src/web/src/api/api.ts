@@ -15,7 +15,7 @@ import type {
   BankFeed, BankFeedKeysRequest, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
   LoanScenario, LoanScenarioListItem, SimulationInputs, SimulationResult, SimulationStart, ReportAnswers, ReportFilters, ReportTab,
   FileImportPreview, FileImportPreviewRequest, FileImportRequest, FileImportResult,
-  FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
+  FreshSignIn, SignInProof, SecondFactorView, SecondFactorStart, BackupCodes, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
 export interface Api {
@@ -46,9 +46,9 @@ export interface Api {
   createBudget(name: string, from?: CopyFrom): Promise<CreatedBudget>;
   renameBudget(id: Id, name: string): Promise<Budget>;
   /** Needs the name typed exactly and a fresh sign-in. */
-  deleteBudget(id: Id, body: { confirmName: string; currentPassword?: string }): Promise<void>;
+  deleteBudget(id: Id, body: { confirmName: string; proof?: SignInProof }): Promise<void>;
   /** Replaces the budgets a person has been given, each with its access; giving more than they have needs a fresh sign-in (SPEC 4.39). Returns the user as GET /users does. */
-  setUserBudgets(userId: Id, body: { budgets: BudgetGrant[]; currentPassword?: string }): Promise<UserSummary>;
+  setUserBudgets(userId: Id, body: { budgets: BudgetGrant[]; proof?: SignInProof }): Promise<UserSummary>;
 
   // 4.1 Sign-in
   getAuthConfig(): Promise<AuthConfig>;
@@ -77,15 +77,27 @@ export interface Api {
   /** GET /auth/oidc/reauth/start is a browser redirect: the single-sign-on proof of a fresh sign-in. */
   oidcReauthUrl(returnUrl: string): string;
   /** "Connect single sign-on": returns the address to send the browser to. Needs a fresh sign-in, like a settings change. */
-  startOidcLink(body: { currentPassword?: string; returnUrl: string }): Promise<{ url: string }>;
-  unlinkOidc(body: { currentPassword?: string }): Promise<void>;
+  startOidcLink(body: { proof?: SignInProof; returnUrl: string }): Promise<{ url: string }>;
+  unlinkOidc(body: { proof?: SignInProof }): Promise<void>;
 
   // 4.1b People, invites and your own account
   /** Your own name, or your own password (which needs a fresh sign-in). Returns the GET /auth/me shape. */
   updateMe(body: UpdateMeRequest): Promise<Me>;
+  // 4.45 Two-step sign-in
+  getSecondFactor(): Promise<SecondFactorView>;
+  /** Needs a fresh sign-in; a new secret each time, replacing one not yet confirmed. */
+  startSecondFactor(body: { proof?: SignInProof }): Promise<SecondFactorStart>;
+  /** Turns it on, ends every other session and answers the ten backup codes, once. */
+  confirmSecondFactor(code: string): Promise<BackupCodes>;
+  /** Ten new ones, every old one gone. Needs a fresh sign-in. */
+  newBackupCodes(body: { proof?: SignInProof }): Promise<BackupCodes>;
+  /** Needs the password and a code. */
+  turnOffSecondFactor(body: { proof?: SignInProof }): Promise<void>;
+  /** For someone else, by an administrator. Returns the user as GET /users does. */
+  turnOffSecondFactorFor(userId: Id, body: { proof?: SignInProof }): Promise<UserSummary>;
   listInvites(): Promise<Invite[]>;
   createInvite(body: CreateInviteRequest): Promise<InviteWithToken>;
-  renewInvite(id: Id, body: { currentPassword?: string }): Promise<InviteWithToken>;
+  renewInvite(id: Id, body: { proof?: SignInProof }): Promise<InviteWithToken>;
   cancelInvite(id: Id): Promise<void>;
   /** Anonymous. The token travels only in the body, never in a URL. */
   lookupInvite(token: string): Promise<InviteLookup>;
@@ -322,6 +334,14 @@ export const BUDGET_VIEW_ONLY = 'budget_view_only';
  */
 export const UNDO_DROP_CODES: readonly string[] = ['undo_step_gone', 'undo_stale', 'undo_refused'];
 export const isUndoStepDead = (e: unknown): boolean => e instanceof ApiError && e.code !== null && UNDO_DROP_CODES.includes(e.code);
+
+const TOO_MANY_CODES = 'second_factor_tries';
+const CODE_REFUSALS: readonly (string | null)[] = ['second_factor_wrong', TOO_MANY_CODES, 'second_factor_unreadable'];
+
+/** Whether an error refuses the code just sent (SPEC 4.45), so another may be typed, a backup code included. */
+export const isCodeRefused = (e: unknown) => e instanceof ApiError && CODE_REFUSALS.includes(e.code);
+/** Whether an error asks for a fresh sign-in, or refuses the code of one: the request stays held and the question open. */
+export const asksForProof = (e: unknown): e is ApiError => e instanceof ApiError && ((e.status === 403 && e.freshSignIn !== null) || e.code === TOO_MANY_CODES);
 
 /** Whether an error says the budget itself is gone or out of sight, as opposed to an ordinary missing row. */
 export function isBudgetNotFound(e: unknown): boolean {
