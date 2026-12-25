@@ -359,7 +359,7 @@ describe('Rate history', () => {
     press(button('Remove 6.00% from 1 Mar 2025'));
     await waitFor(() => expect(toast()).toBe('There is no such rate on this loan.'));
     await waitFor(() => expect(rows()).toHaveLength(3));
-    expect(document.activeElement).toBe(box('Add a rate'));
+    await waitFor(() => expect(document.activeElement).toBe(box('Add a rate'))); // it moves just after the list is drawn
     type('Add a rate', '101');
     type('From', '2026-12-01');
     press(button('Add'));
