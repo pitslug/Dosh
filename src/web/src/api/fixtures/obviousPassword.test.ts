@@ -18,7 +18,8 @@ describe('the fixtures refuse the passwords the server does', () => {
     await api.login({ username: 'someone', password: 'right' });
     const refusal = { status: 400, message: OBVIOUS.word };
     // Before the fresh sign-in and the username, as the server judges it.
-    await expect(api.createUser({ username: 'someone', displayName: 'Robin Wattle', password: OBVIOUS_ONE, isAdmin: false })).rejects.toMatchObject(refusal);
+    await expect(api.createUser({ username: 'alex', displayName: 'Robin Wattle', password: OBVIOUS_ONE, isAdmin: false })).rejects.toMatchObject(refusal);
+    await expect(api.createUser({ username: 'alex', displayName: 'Robin Wattle', password: 'seven-crates-of-limes', isAdmin: false })).rejects.toMatchObject({ status: 403 });
     await expect(api.createUser({ username: 'robin.wattle', displayName: 'Robin Wattle', password: OBVIOUS_ONE, isAdmin: false, proof: { password: 'right' } })).rejects.toMatchObject(refusal);
     await expect(api.createUser({ username: 'robin.wattle', displayName: 'Robin Wattle', password: 'wattle20261', isAdmin: false, proof: { password: 'right' } }))
       .rejects.toMatchObject({ status: 400, message: OBVIOUS.name });

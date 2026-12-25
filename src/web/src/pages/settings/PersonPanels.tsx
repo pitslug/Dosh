@@ -229,7 +229,7 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
   const lastAdmin = !!asUser && !!users && isLastAdmin(asUser, users);
   const label = ways.oidcLabel;
 
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.users }), qc.invalidateQueries({ queryKey: keys.secondFactor(me.id) })]);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.users })]);
 
   async function saveName(e?: FormEvent) {
     e?.preventDefault();
