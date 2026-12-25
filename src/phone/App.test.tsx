@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Networking } from 'react-native';
+import { BackHandler, Networking, StyleSheet, TextInput } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
 import App from './App';
 import { SIGNED_IN_ADDRESS } from './src/appId';
+import { missing, noteSignIn } from './src/contractWatch';
 
 jest.mock('./src/SignedIn', () => {
   const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -40,8 +41,9 @@ const CODE = 'c'.repeat(43);
 const ME = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, hasPassword: true, hasOidc: true, lastSignedInAt: null };
 const CONFIG = { appName: 'Dosh', passwordEnabled: true, oidcEnabled: true, oidcLabel: 'Single sign-on', needsSetup: false, oidcIconUrl: null, appSignIn: true };
 
+type SignIn = { username: string; password: string; code?: string };
 /** A server that knows whether the cookie it gave works. `swap` stands in for what the swap answers. */
-const server = { signedIn: false, config: CONFIG as Partial<typeof CONFIG>, calls: [] as string[], sent: [] as unknown[], swap: (): Response => { server.signedIn = true; phone.jar = true; return new Response(null, { status: 204 }); }, logout: (): Response => { server.signedIn = false; return new Response(null, { status: 204 }); }, login: (): Response => server.swap(), me: null as null | (() => Promise<Response>) };
+const server = { signedIn: false, config: CONFIG as Partial<typeof CONFIG>, calls: [] as string[], sent: [] as unknown[], swap: (): Response => { server.signedIn = true; phone.jar = true; return new Response(null, { status: 204 }); }, logout: (): Response => { server.signedIn = false; return new Response(null, { status: 204 }); }, login: (_: SignIn): Response | Promise<Response> => server.swap(), me: null as null | (() => Promise<Response>) };
 /** The phone's cookies: cleared in memory at once, and back from disk when the app is closed before Android writes that down. */
 const phone = { jar: true };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -66,7 +68,7 @@ beforeEach(() => {
     if (path === '/auth/config') return json(server.config);
     if (path === '/auth/app/session') return server.swap();
     if (path === '/auth/logout') return server.logout();
-    if (path === '/auth/login') return server.login();
+    if (path === '/auth/login') return noteSignIn(init?.body, async (sent) => server.login(sent as SignIn));
     throw new Error(`no answer for ${path}`);
   }) as typeof fetch;
 });
@@ -295,6 +297,241 @@ describe('a password', () => {
   });
 });
 
+// docs/SPEC.md 4.45. The code box is one text box; the words are the server's own.
+describe('two-step sign-in', () => {
+  const NEEDED = 'Enter the code from your authenticator app. If this app has no box for it, update the app.';
+  const WRONG = 'That code is not right. Codes change every 30 seconds and work once.';
+  const TRIES = 'Too many wrong codes. Use a backup code, or try again later. If you did not enter them, someone knows your password: change it.';
+  const UNREADABLE = 'Codes from your authenticator app cannot be checked: this server has lost the key that protects them. Use a backup code, or ask an administrator to turn two-step sign-in off.';
+  const APP = 'Code from your authenticator app', BACKUP = 'Backup code';
+  const refuse = (status: number, code: string | undefined, detail: string) => json({ status, code, detail }, status);
+  const inNow = () => { server.signedIn = true; return new Response(null, { status: 204 }); };
+  /** A person with two-step sign-in on: the password alone is answered with the question, and the code by `judge`. */
+  const asks = (judge: (code: string) => Response | Promise<Response> = inNow) => { server.login = ({ code }) => (code === undefined ? refuse(401, 'second_factor_needed', NEEDED) : judge(code)); };
+  const box = (name = APP) => screen.getByLabelText(name);
+  const type = (text: string, name = APP) => fireEvent.changeText(box(name), text);
+  const press = (label: string) => fireEvent.press(screen.getByRole('button', { name: label }));
+  const logins = () => server.sent as SignIn[];
+  const wordsIn = (x: unknown): string => (typeof x === 'string' ? x : (x as { children: unknown[] }).children.map(wordsIn).join(''));
+  const cells = () => screen.getAllByTestId('code-cell', { includeHiddenElements: true });
+  const borders = () => cells().map((c) => StyleSheet.flatten(c.props.style).borderColor as string);
+  async function atCode(judge?: Parameters<typeof asks>[0]) {
+    asks(judge);
+    await atSignIn();
+    await fireEvent.changeText(box('Username'), 'alex');
+    await fireEvent.changeText(box('Password'), 'secret');
+    await press('Sign in');
+    await screen.findByLabelText(APP);
+  }
+  const late = () => {
+    let answer: (r: Response) => void = () => undefined;
+    return { judge: () => new Promise<Response>((done) => { answer = done; }), land: (r: () => Response) => act(async () => { answer(r()); await new Promise((done) => setTimeout(done, 20)); }) };
+  };
+
+  it('asks for the code in place of both boxes, with nothing refused, and signs in with its sixth digit', async () => {
+    await atCode();
+    expect(screen.queryByLabelText('Username')).toBeNull();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(screen.queryByText('Single sign-on')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    for (const text of ['4', '48', '481', '4815', '48151']) await type(text);
+    expect(logins()).toEqual([{ username: 'alex', password: 'secret' }]); // no code with a first attempt
+    await type('481516');
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(logins()).toEqual([{ username: 'alex', password: 'secret' }, { username: 'alex', password: 'secret', code: '481516' }]);
+  });
+  it('never sends a code with a first attempt, even after an earlier one was typed', async () => {
+    await atCode(() => refuse(401, undefined, 'That username and password did not match an account.'));
+    await type('481516');
+    await screen.findByLabelText('Password');
+    await fireEvent.changeText(box('Password'), 'secret');
+    await press('Sign in');
+    await screen.findByLabelText(APP);
+    expect(logins().map((s) => 'code' in s)).toEqual([false, true, false]);
+  });
+  it('is one box a phone can fill in and paste into, over six drawn ones that are not read out', async () => {
+    await atCode();
+    const { props } = box(), style = StyleSheet.flatten(props.style);
+    expect(props).toMatchObject({ autoComplete: 'one-time-code', textContentType: 'oneTimeCode', inputMode: 'numeric', autoFocus: true });
+    expect(style.color).toBe('transparent');
+    expect(style.opacity).toBeUndefined(); // at 0 a phone may pass over it as hidden, and offer no Paste
+    expect(props.caretHidden).toBeFalsy(); // Android offers no Paste on a box whose caret is hidden
+    expect(props.maxLength).toBeUndefined(); // it would cut a pasted "123 456" short
+    expect(screen.queryAllByTestId('code-cell')).toHaveLength(0);
+    expect(cells()).toHaveLength(6);
+    await type('481');
+    expect(cells().map(wordsIn)).toEqual(['4', '8', '1', '', '', '']);
+    const plain = borders();
+    expect(new Set(plain).size).toBe(1);
+    await fireEvent(box(), 'focus');
+    expect(borders().map((b, i) => b !== plain[i])).toEqual([false, false, false, true, false, false]);
+    await type('48151'); await fireEvent(box(), 'blur');
+    expect(new Set(borders()).size).toBe(1);
+  });
+  it('sends a pasted code once, and one typed while it is on its way not at all', async () => {
+    const slow = late();
+    await atCode(slow.judge);
+    await act(async () => { const { onChangeText } = box().props; onChangeText('481 516'); onChangeText('481516'); onChangeText('999999'); });
+    expect(box().props.value).toBe('481516');
+    await type('123456');
+    await fireEvent(box(), 'submitEditing'); // the keyboard's own Enter, which no button's state stops
+    expect(box().props.value).toBe('481516');
+    await slow.land(inNow);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(logins().map((s) => s.code)).toEqual([undefined, '481516']);
+  });
+  it.each([[401, 'second_factor_wrong', WRONG], [429, 'second_factor_tries', TRIES], [401, 'second_factor_unreadable', UNREADABLE]])('refused with %s %s, empties the code and stays, saying why', async (status, code, words) => {
+    await atCode((typed) => (typed === '481516' ? refuse(status, code, words) : inNow()));
+    const plain = borders()[0];
+    await type('481516');
+    expect((await screen.findByRole('alert')).props.children).toBe(words);
+    expect(box().props.value).toBe('');
+    expect(box().props.accessibilityHint).toBe(words);
+    expect(screen.getByRole('alert').props.accessibilityLiveRegion).toBe('assertive'); // the focus is in the box, so TalkBack is told
+    expect(new Set(borders()).size).toBe(1);
+    expect(borders()[0]).not.toBe(plain);
+    await type('9');
+    expect(borders()[0]).toBe(plain);
+    await press('Use a backup code'); // the way on is in reach, with nothing typed again
+    await type('7kqm-x2dp-94tr-b6hn', BACKUP);
+    expect(logins()).toHaveLength(2); // a backup code waits for the button
+    await press('Sign in');
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(logins().at(-1)).toEqual({ username: 'alex', password: 'secret', code: '7kqm-x2dp-94tr-b6hn' });
+  });
+  it('sends the same digits again when they are typed again after a refusal', async () => {
+    await atCode(() => refuse(401, 'second_factor_wrong', WRONG));
+    await type('481516'); await screen.findByText(WRONG);
+    await type('481516');
+    await waitFor(() => expect(logins()).toHaveLength(3));
+  });
+  it('takes a backup code in one plain box, and swapping empties what was typed and what was said', async () => {
+    await atCode(() => refuse(401, 'second_factor_wrong', WRONG));
+    await type('481516'); await screen.findByText(WRONG);
+    await type('12');
+    await press('Use a backup code');
+    expect(screen.queryByText(WRONG)).toBeNull();
+    expect(screen.queryByLabelText(APP)).toBeNull();
+    expect(box(BACKUP).props).toMatchObject({ value: '', autoComplete: 'off', autoCapitalize: 'none', autoCorrect: false, spellCheck: false, autoFocus: true });
+    await type('123456', BACKUP);
+    await act(async () => { box(BACKUP).props.onSubmitEditing(); });
+    expect((await screen.findByRole('alert')).props.children).toBe(WRONG);
+    expect(box(BACKUP).props.value).toBe('');
+    await type('7kqm', BACKUP);
+    await press('Use your authenticator app');
+    expect(box().props.value).toBe('');
+    expect(screen.queryByText(WRONG)).toBeNull();
+  });
+  it('asks for a code when there is none to send', async () => {
+    await atCode();
+    await press('Sign in');
+    expect(await screen.findByText('Enter the code.')).toBeTruthy();
+    expect(logins()).toHaveLength(1);
+  });
+  it.each([[401, 'That username and password did not match an account.'], [429, 'Too many sign-in attempts. Wait a few minutes and try again.']])('any other refusal (%s) goes back to the first step, its password emptied', async (status, words) => {
+    await atCode(() => refuse(status, undefined, words));
+    await type('481516');
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(box('Password').props.value).toBe('');
+    expect(box('Username').props.value).toBe('alex');
+    expect(screen.queryByLabelText(APP)).toBeNull();
+  });
+  it('goes in when the code did its work and only the answer was lost', async () => {
+    await atCode(() => { server.signedIn = true; return lost(); });
+    await type('481516');
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('starts again when the answer was lost and nobody is signed in, since the code may be spent', async () => {
+    await atCode(lost);
+    await type('481516');
+    expect(await screen.findByText('That sign-in did not finish. Start again.')).toBeTruthy();
+    expect(box('Password').props.value).toBe('');
+  });
+  it('stays, the code still in its box, while the server gives no answer at all', async () => {
+    let down = true;
+    await atCode(() => (down ? lost() : inNow()));
+    server.me = () => (down ? Promise.reject(new TypeError('Network request failed')) : Promise.resolve(json(ME)));
+    await type('481516');
+    expect(await screen.findByText('Could not reach the server. Try again.')).toBeTruthy();
+    expect(box().props.value).toBe('481516');
+    await type('4815169'); // a seventh digit is no new code, so it sends nothing
+    expect(logins().filter((l) => l.code !== undefined)).toHaveLength(1);
+    down = false;
+    await press('Sign in');
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('Back forgets what was typed on both steps', async () => {
+    await atCode();
+    await type('48');
+    await press('Back');
+    expect(box('Username').props.value).toBe('');
+    expect(box('Password').props.value).toBe('');
+    expect(screen.getByText('Single sign-on')).toBeTruthy();
+    expect(logins()).toHaveLength(1);
+  });
+  it('is left by Android\'s Back as by its own, and Back is Android\'s again after', async () => {
+    const back: Parameters<typeof BackHandler.addEventListener>[1][] = [];
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, f) => { back.push(f); return { remove: () => { back.splice(back.indexOf(f), 1); } }; });
+    await atCode();
+    expect(back).toHaveLength(1);
+    await act(async () => { back.at(-1)!({} as never); });
+    expect(box('Password').props.value).toBe('');
+    expect(back).toHaveLength(0);
+  });
+  it.each([['is right', inNow], ['is wrong', () => refuse(401, 'second_factor_wrong', WRONG)]])('an answer after Back that the code %s changes nothing', async (_, answer) => {
+    const slow = late();
+    await atCode(slow.judge);
+    await type('481516');
+    await press('Back');
+    await slow.land(answer);
+    expect(box('Password')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('an answer after another server was chosen changes nothing, whichever step asked', async () => {
+    const slow = late();
+    await atCode(slow.judge);
+    await type('481516');
+    await press('Back');
+    await fireEvent.press(screen.getByText('a.example'));
+    await slow.land(inNow);
+    expect(screen.getByText('Connect to your Dosh')).toBeTruthy();
+  });
+  it('the question itself, landing after another server was chosen, asks nothing', async () => {
+    const slow = late();
+    server.login = slow.judge;
+    await atSignIn();
+    await fireEvent.changeText(box('Password'), 'secret');
+    await press('Sign in');
+    await fireEvent.press(screen.getByText('a.example'));
+    await slow.land(() => refuse(401, 'second_factor_needed', NEEDED));
+    expect(screen.getByText('Connect to your Dosh')).toBeTruthy();
+    expect(screen.queryByLabelText(APP)).toBeNull();
+  });
+  it('keeps the name and the password nowhere but in memory, and logs nothing', async () => {
+    const said = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => jest.spyOn(console, k));
+    await atCode((typed) => (typed === '481516' ? refuse(401, 'second_factor_wrong', WRONG) : inNow()));
+    await type('481516'); await screen.findByText(WRONG);
+    const kept = () => JSON.stringify([...mockStore]);
+    expect(kept()).toBe(JSON.stringify([['server', SERVER]]));
+    await type('111111'); await screen.findByText('Signed in as Alex');
+    expect(kept()).toBe(JSON.stringify([['server', SERVER]]));
+    expect(said.flatMap((s) => s.mock.calls).join()).not.toMatch(/alex|secret|481516/);
+    expect(server.calls.join()).not.toMatch(/alex|secret|481516/);
+  });
+  it('keeps its caret at the end, where a paste is told from what was there, and leaves a selection alone', async () => {
+    await atCode();
+    await type('4815');
+    const caret = jest.fn();
+    Object.assign((TextInput as unknown as { prototype: object }).prototype, { setSelection: caret }); // the test's own TextInput has none
+    await fireEvent(box(), 'selectionChange', { nativeEvent: { selection: { start: 1, end: 1 } } });
+    expect(caret).toHaveBeenCalledWith(4, 4);
+    caret.mockClear();
+    await fireEvent(box(), 'selectionChange', { nativeEvent: { selection: { start: 0, end: 4 } } });
+    await fireEvent(box(), 'selectionChange', { nativeEvent: { selection: { start: 4, end: 4 } } });
+    expect(caret).not.toHaveBeenCalled();
+  });
+});
+
 describe('an address', () => {
   const connect = async (text = 'a.example') => { await render(<App />); await fireEvent.changeText(await screen.findByLabelText('Server address'), text); await fireEvent.press(screen.getByText('Continue')); };
   it.each([['nothing at all', () => new Response(null, { status: 204 })], ['an empty page', () => new Response('', { status: 200 })], ['null', () => json(null)], ['a list', () => json([])],
@@ -383,3 +620,5 @@ describe('a phone that lets the app down', () => {
     expect(screen.getByText('Signed in as Alex')).toBeTruthy();
   });
 });
+
+it('asks its server to sign in as contract.json lists, the code included', () => expect(missing()).toEqual([]));

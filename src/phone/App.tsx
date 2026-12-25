@@ -3,14 +3,16 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
-import { errorText } from '../web/src/api/api';
+import { ApiError, errorText, isCodeRefused } from '../web/src/api/api';
 import type { AuthConfig, Me } from '../web/src/api/types';
 import { signInErrorText } from '../web/src/labels';
+import { useBack } from './src/back';
 import { openFullSite } from './src/fullSite';
 import { readReturn } from './src/handover';
-import { CANT_REACH } from './src/refused';
+import { CANT_REACH, wasRefused } from './src/refused';
 import { readServerAddress } from './src/server';
 import { SignedIn } from './src/SignedIn';
+import { CodeBox, useAskedFocus } from './src/ui/CodeBox';
 import { Mark } from './src/ui/Mark';
 import { Button, Icon } from './src/ui/parts';
 import { C, F } from './src/ui/theme';
@@ -27,8 +29,15 @@ type Screen =
   | { at: 'stillIn'; server: string; refused: string; me: Me | null }
   | { at: 'address' }
   | { at: 'signIn'; server: string; config: AuthConfig }
+  | Second
   | { at: 'waiting'; server: string; config: AuthConfig }
   | { at: 'in'; server: string; me: Me };
+
+/**
+ * The second step of a password sign-in (docs/SPEC.md 4.45). The name and the password live here and nowhere else, so whatever
+ * leaves the page forgets them. `code` is what is typed, a backup code when `backup`; `refused`, that the last one sent was.
+ */
+type Second = { at: 'code'; server: string; config: AuthConfig; username: string; password: string; backup: boolean; code: string; refused: boolean };
 
 const NOT_FINISHED = 'That sign-in did not finish. Start again.';
 /** A sign-out that may not have worked: with no answer, or with the server's own words when it refused (docs/SPEC.md 4.44). */
@@ -45,6 +54,8 @@ export default function App() {
   const [password, setPassword] = useState('');
   // Raised by each sign-in sent: the password's eye goes back to hidden, and the box keeps the focus (docs/SPEC.md 4.44).
   const [sent, setSent] = useState(0);
+  // Raised when a code box is to have the focus again: after a refusal, or a press with nothing to send.
+  const [asked, setAsked] = useState(0);
   // Raised by a sign-out or an ended session: should the server still know the person, what they see starts afresh all the same.
   const [visit, setVisit] = useState(0);
   const server = 'server' in screen ? screen.server : '';
@@ -156,7 +167,7 @@ export default function App() {
     }
   }
 
-  async function signIn() {
+  async function signIn(config: AuthConfig) {
     if (working.current) return;
     const typed = password;
     setPassword('');
@@ -166,9 +177,39 @@ export default function App() {
       const me = await signInWith(api, username.trim(), typed);
       if (me) end({ at: 'in', server, me }); else end(null, NOT_FINISHED);
     } catch (e) {
-      end(null, errorText(e));
+      if (e instanceof ApiError && e.code === 'second_factor_needed') end({ at: 'code', server, config, username: username.trim(), password: typed, backup: false, code: '', refused: false });
+      else end(null, errorText(e));
     }
   }
+
+  /** Sends the code with what the first step was answered for. */
+  async function sendCode(second: Second) {
+    if (working.current) return;
+    if (!second.code.trim()) { step(false)(null, 'Enter the code.'); setAsked((n) => n + 1); return; }
+    const end = step(true);
+    const first: Screen = { at: 'signIn', server: second.server, config: second.config };
+    try {
+      const me = await signInWith(api, second.username, second.password, second.code);
+      // The answer was lost and nobody is signed in: the code may be spent all the same.
+      end(me ? { at: 'in', server: second.server, me } : first, me ? '' : NOT_FINISHED);
+    } catch (e) {
+      // Wrong, too many, or a server that has lost its keys: a backup code still signs in, so the step stays.
+      if (isCodeRefused(e)) end({ ...second, code: '', refused: true }, errorText(e));
+      else end(wasRefused(e) ? first : null, errorText(e));
+      if (end.still()) setAsked((n) => n + 1);
+    }
+  }
+
+  /** The app's code sends itself with its sixth digit, from here and nowhere else, so once for each code typed. */
+  function typeCode(second: Second, code: string) {
+    if (working.current) return; // the box keeps the focus while a code is on its way, and takes nothing
+    const now = { ...second, code, refused: false };
+    setScreen(now);
+    if (!second.backup && code.length === 6) void sendCode(now);
+  }
+
+  const leaveCode = () => { if (screen.at !== 'code') return; setUsername(''); step(false, { at: 'signIn', server, config: screen.config }); };
+  useBack(leaveCode, screen.at === 'code');
 
   async function singleSignOn(config: AuthConfig) {
     if (working.current) return;
@@ -217,7 +258,7 @@ export default function App() {
 
   if (screen.at === 'in') return <><StatusBar style="light" /><SignedIn key={`${screen.server} ${screen.me.id} ${visit}`} server={screen.server} me={screen.me} onSignOut={(going) => void leave(going)} onEnded={() => void ended()} /></>;
 
-  const said = wrong ? <Text style={styles.wrong} accessibilityRole="alert">{wrong}</Text> : null;
+  const said = wrong ? <Text nativeID={SAID} style={styles.wrong} accessibilityRole="alert" accessibilityLiveRegion={screen.at === 'code' ? 'assertive' : undefined}>{wrong}</Text> : null;
   return (
     <View style={styles.page}>
       <StatusBar style="light" />
@@ -246,14 +287,22 @@ export default function App() {
             {!web && <Pressable accessibilityRole="button" onPress={() => step(false, { at: 'address' })}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>}
             {screen.config.passwordEnabled && <>
               <Box label="Username" value={username} onChangeText={setUsername} autoComplete="username" />
-              <Box label="Password" value={password} onChangeText={setPassword} secret sent={sent} autoComplete="current-password" onSubmitEditing={() => void signIn()} />
+              <Box label="Password" value={password} onChangeText={setPassword} secret sent={sent} autoComplete="current-password" onSubmitEditing={() => void signIn(screen.config)} />
             </>}
             {said}
-            {screen.config.passwordEnabled && <Button dark label="Sign in" busy={busy} onPress={() => void signIn()} />}
+            {screen.config.passwordEnabled && <Button dark label="Sign in" busy={busy} onPress={() => void signIn(screen.config)} />}
             {screen.config.oidcEnabled && (web || screen.config.appSignIn
               ? <Button dark ghost label={screen.config.oidcLabel} busy={busy} onPress={() => void singleSignOn(screen.config)} />
               : <Text style={styles.note}>Update your server to use single sign-on here.</Text>)}
             {web && <Pressable accessibilityRole="button" onPress={openFullSite} style={styles.full}><Text style={styles.link}>Full site</Text></Pressable>}
+          </>}
+          {screen.at === 'code' && <>
+            <Title>Sign in</Title>
+            <SecondStep key={screen.backup ? 'backup' : 'app'} second={screen} said={wrong} asked={asked} onType={(code) => typeCode(screen, code)} onSend={() => void sendCode(screen)} />
+            {said}
+            <Button dark label="Sign in" busy={busy} onPress={() => void sendCode(screen)} />
+            <Link label={screen.backup ? 'Use your authenticator app' : 'Use a backup code'} off={busy} onPress={() => step(false, { ...screen, backup: !screen.backup, code: '', refused: false })} />
+            <Link label="Back" onPress={leaveCode} />
           </>}
           {screen.at === 'waiting' && <>
             <Title>Sign-in isn't finished</Title>
@@ -269,6 +318,26 @@ export default function App() {
 
 const Title = ({ children }: { children: ReactNode }) => <Text style={styles.title} accessibilityRole="header">{children}</Text>;
 
+const Link = ({ label, onPress, off = false }: { label: string; onPress: () => void; off?: boolean }) => (
+  <Pressable accessibilityRole="button" disabled={off} onPress={onPress} style={[styles.press, off && { opacity: 0.6 }]}><Text style={styles.link}>{label}</Text></Pressable>);
+
+/** Names the refusal's words, so that the browser reads them with the code box they are about. */
+const SAID = 'said';
+/**
+ * The one box of the second step: the app's six digits, or a backup code, which has letters, in a plain box. It has the focus as
+ * it opens and again when `asked` rises, and says what is wrong with it: on the web by the words' own place, and on Android,
+ * which has no such mark, as its hint.
+ */
+function SecondStep({ second, said, asked, onType, onSend }: { second: Second; said: string; asked: number; onType: (code: string) => void; onSend: () => void }) {
+  const label = second.backup ? 'Backup code' : 'Code from your authenticator app';
+  const judged = (web ? { 'aria-invalid': second.refused || undefined, 'aria-describedby': said ? SAID : undefined } : { accessibilityHint: said || undefined }) as object;
+  // `blurOnSubmit`: Enter leaves the focus where it is, for the next code.
+  const box: TextInputProps = { ...judged, autoFocus: true, blurOnSubmit: false, onSubmitEditing: onSend };
+  return second.backup
+    ? <Box {...box} label={label} value={second.code} onChangeText={onType} wrong={second.refused} asked={asked} autoComplete="off" spellCheck={false} maxLength={24} />
+    : <Labelled label={label}><CodeBox {...box} accessibilityLabel={label} value={second.code} onChange={onType} wrong={second.refused} asked={asked} /></Labelled>;
+}
+
 /**
  * On the web a press would take the focus from the box first: the eye's press leaves it where it is (Android moves none). React
  * Native for Web drops `accessibilityState`, so there the eye says it is pressed as the website's does, with `aria-pressed`.
@@ -277,16 +346,17 @@ const KEEP_FOCUS = (web ? { onMouseDown: (e: { preventDefault: () => void }) => 
 
 /**
  * A box to type in. `secret`: a password, with an eye at its right edge that shows it while pressed (docs/SPEC.md 4.44). It
- * starts hidden whenever it is drawn afresh, hides again when `sent` changes, and the eye takes no focus from the box.
+ * starts hidden whenever it is drawn afresh, hides again when `sent` changes, and the eye takes no focus from the box. `wrong`:
+ * what was last sent in it was refused. It has the focus again whenever `asked` rises.
  */
-function Box({ label, secret = false, sent = 0, ...rest }: { label: string; secret?: boolean; sent?: number } & TextInputProps) {
+function Box({ label, secret = false, sent = 0, wrong = false, asked = 0, ...rest }: { label: string; secret?: boolean; sent?: number; wrong?: boolean; asked?: number } & TextInputProps) {
   const [shownAt, setShownAt] = useState<number | null>(null);
   const shown = shownAt === sent;
+  const box = useAskedFocus(asked);
   return (
-    <View style={styles.box}>
-      <Text style={styles.label}>{label}</Text>
+    <Labelled label={label}>
       <View>
-        <TextInput style={[styles.input, secret && styles.secret]} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectionColor={C.nowBg} secureTextEntry={secret && !shown} {...rest} />
+        <TextInput ref={box} style={[styles.input, secret && styles.secret, wrong && styles.refused]} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectionColor={C.nowBg} secureTextEntry={secret && !shown} {...rest} />
         {secret && (
           <Pressable accessibilityRole="button" accessibilityLabel={shown ? 'Hide password' : 'Show password'} accessibilityState={{ checked: shown }} {...KEEP_FOCUS} {...(web ? { 'aria-pressed': shown } : {}) as object}
             onPress={() => setShownAt(shown ? null : sent)} style={({ pressed }) => [styles.eye, pressed && { opacity: 0.6 }]}>
@@ -294,9 +364,10 @@ function Box({ label, secret = false, sent = 0, ...rest }: { label: string; secr
           </Pressable>
         )}
       </View>
-    </View>
+    </Labelled>
   );
 }
+const Labelled = ({ label, children }: { label: string; children: ReactNode }) => <View style={styles.box}><Text style={styles.label}>{label}</Text>{children}</View>;
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.ink },
@@ -306,6 +377,9 @@ const styles = StyleSheet.create({
   box: { gap: 6 },
   label: { color: C.onInk, fontFamily: F.body, fontSize: 16 },
   input: { minHeight: 54, borderWidth: 1, borderColor: C.fieldEdge, borderRadius: 12, backgroundColor: C.field, color: '#fff', paddingHorizontal: 14, fontFamily: F.body, fontSize: 17 },
+  // On the web the browser's own ring would cover the red edge while the box has the focus.
+  refused: { borderWidth: 2, borderColor: C.overOnInk, ...(web ? { outlineStyle: 'none' } : {}) as object },
+  press: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   link: { color: C.linkOnInk, fontFamily: F.bold, fontSize: 16, paddingVertical: 10 },
   secret: { paddingRight: 56 },
   eye: { position: 'absolute', right: 4, top: 0, bottom: 0, width: 48, alignItems: 'center', justifyContent: 'center' },

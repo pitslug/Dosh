@@ -148,7 +148,8 @@ async function thenWho(api: Api, send: () => Promise<void>): Promise<Me | null> 
   if (me) await signedIn();
   return me;
 }
-export const signInWith = (api: Api, username: string, password: string) => thenWho(api, () => api.login({ username, password }));
+/** `code` only after the server has answered `second_factor_needed` to the same name and password (docs/SPEC.md 4.45). */
+export const signInWith = (api: Api, username: string, password: string, code?: string) => thenWho(api, () => api.login({ username, password, ...(code !== undefined && { code }) }));
 export const swap = (api: Api, code: string, verifier: string) => thenWho(api, () => api.appSession({ code, verifier }));
 
 /** Starts a single sign-on trip: keeps its secret and answers the address to open in the phone's browser. */
