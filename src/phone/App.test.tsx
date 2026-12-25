@@ -135,6 +135,30 @@ describe('single sign-on', () => {
     expect(await screen.findByText('Your single sign-on identity has no account here. Ask the administrator to add you.')).toBeTruthy();
     expect(server.calls).not.toContain('POST /auth/app/session');
   });
+  it('still says the reason when the server cannot be reached in between, once, and not for another address', async () => {
+    const why = 'Your single sign-on identity has no account here. Ask the administrator to add you.';
+    const noAnswer = () => Promise.reject(new TypeError('Network request failed'));
+    await onATrip();
+    server.me = noAnswer;
+    await arrive('error=oidc_no_account');
+    await screen.findByText("Can't reach your server.");
+    server.me = null;
+    await fireEvent.press(screen.getByText('Try again'));
+    expect(await screen.findByText(why)).toBeTruthy();
+    await fireEvent.press(screen.getByText('Single sign-on'));
+    await screen.findByText("Sign-in isn't finished");
+    server.me = noAnswer;
+    await arrive('error=oidc_no_account');
+    await screen.findByText("Can't reach your server.");
+    await fireEvent.press(screen.getByText('Use another address'));
+    await fireEvent.changeText(screen.getByLabelText('Server address'), SERVER);
+    await fireEvent.press(screen.getByText('Continue'));
+    await screen.findByText("Can't reach your server.");
+    server.me = null;
+    await fireEvent.press(screen.getByText('Try again'));
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(screen.queryByText(why)).toBeNull();
+  });
   it('is signed in when the swap\'s answer was lost but the server has the session', async () => {
     server.swap = () => { server.signedIn = true; throw new TypeError('Network request failed'); };
     await onATrip();
@@ -701,6 +725,15 @@ describe('while nobody knows who is signed in', () => {
     await act(async () => { me(); });
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
     expect(phone.jar).toBe(true);
+    agree();
+  });
+  it('a sign-in that ended with nobody signed in leaves the last sign-out\'s mark', async () => {
+    mockStore.set('signedOut', '1');
+    await atSignIn();
+    server.login = () => lost();
+    await password();
+    await screen.findByText('That sign-in did not finish. Start again.');
+    expect(mockStore.get('signedOut')).toBe('1');
     agree();
   });
   it('a password taken takes the last sign-out\'s mark away, whoever answers after', async () => {

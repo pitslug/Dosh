@@ -102,7 +102,7 @@ export default function App() {
     }
   }, []);
 
-  // The web version's refused single sign-on (docs/SPEC.md 4.44), kept until a page can say it: with no answer, Try again comes first.
+  // A refused single sign-on (docs/SPEC.md 4.41, 4.44), kept until a page can say it: with no answer, Try again comes first.
   const refusal = useRef('');
   /** Ends a turn at where the server stands, saying the refusal on the sign-in page and dropping it once signed in. */
   const arrive = useCallback((end: (last: Screen, why?: string) => void, now: Screen) => {
@@ -127,9 +127,11 @@ export default function App() {
       why = errorText(e);
     }
     const now = await look(trip.server);
-    end(now, now.at === 'signIn' ? why : '');
+    if (!end.still()) return true;
+    refusal.current = why;
+    arrive(end, now);
     return true;
-  }, [look, step]);
+  }, [arrive, look, step]);
 
   // Android may have closed the app while the browser was open. It then opens the app again and hands it the address before
   // this code listens; plugins/keepNewIntent.js keeps it for `getInitialURL`.
@@ -138,7 +140,14 @@ export default function App() {
       const end = step(true);
       refusal.current = takeRefusal();
       void look(window.location.origin).then((now) => arrive(end, now));
-      return;
+      // Brought back as it was (Back from the full site or the provider): somebody may have signed in or out there meanwhile.
+      const shown = (e: PageTransitionEvent) => {
+        if (!e.persisted) return;
+        const again = step(true, { at: 'starting' });
+        void look(window.location.origin).then((now) => arrive(again, now));
+      };
+      window.addEventListener('pageshow', shown);
+      return () => window.removeEventListener('pageshow', shown);
     }
     void (async () => {
       await beforeAnyRequest();
@@ -161,6 +170,7 @@ export default function App() {
     const to = readServerAddress(address, __DEV__);
     if (!to.ok) { step(false)(null, to.why); return; }
     const end = step(true);
+    refusal.current = ''; // it was about the address before
     let config: AuthConfig;
     try {
       config = await configOf(apiFor(to.url));

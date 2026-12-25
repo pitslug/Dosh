@@ -116,6 +116,21 @@ describe('signing in on the web', () => {
     expect(screen.queryByText('Update your server to use single sign-on here.')).toBeNull();
     expect(screen.queryByText("Sign-in isn't finished")).toBeNull();
   });
+  it('asks again who is signed in when the browser brings the page back as it was, and only then', async () => {
+    const back = (persisted: boolean) => act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted })); });
+    render(<App />);
+    await screen.findByLabelText('Username');
+    server.signedIn = true; // signed in on the full site, or at the provider, then Back
+    const asked = server.calls.length;
+    await back(false);
+    expect(server.calls.length).toBe(asked);
+    await back(true);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    server.signedIn = false; // and signed out there
+    await back(true);
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(screen.queryByText('Signed in as Alex')).toBeNull();
+  });
   it('does not leave for the full site while a password is being checked', async () => {
     let answer: (r: Response) => void = () => undefined;
     server.login = () => new Promise((done) => { answer = done; });
