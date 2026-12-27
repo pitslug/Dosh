@@ -164,8 +164,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
 
     private sealed record Applied(ScheduledItem? Bill, bool Rebuilt, bool DropsWeekendRule, bool DropsDaysAfter);
 
-    /// <summary>The body as read and bounded; the rules about the category come after it.</summary>
-    private sealed record Wanted(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority? Priority, NeedByDateInput? ByDate,
+    /// <summary>The body as read and bounded; the rules about the category come after it. A null mode is one left out, which the category's priority decides.</summary>
+    private sealed record Wanted(NeedChoice Kind, long AmountCents, NeedMode? Mode, CategoryPriority? Priority, NeedByDateInput? ByDate,
         NeedRepeat Repeat = NeedRepeat.Keep, DateOnly NextDue = default, int EveryMonths = 0, int? DayOfMonth = null, bool IsActive = true,
         YearMonth? SaveFrom = null);
 
@@ -184,6 +184,11 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         if (input?.Revision is { } read && read != NeedStamp.Of(ShownRow(row, bill), bill, category.Priority))
             throw Stale($"{category.Name}'s need was changed after this window read it.", OneNeed.ChangedCode);
         if (wanted.Kind != NeedChoice.None) await OneNeed.RequireCanTakeAsync(db, category, wanted.Kind == NeedChoice.ByDate);
+        // Judged on what this write leaves: the priority sent, or the stored one, with the need as wanted (docs/SPEC.md 4.46).
+        var priorityAfter = wanted.Priority ?? category.Priority;
+        var mode = wanted.Mode ?? (wanted.Kind == NeedChoice.ByDate ? NeedMode.TopUp : SavingsRule.DefaultMode(priorityAfter));
+        if (SavingsRule.Refusal(priorityAfter, category.Kind, wanted.Kind == NeedChoice.ByDate, wanted.Kind == NeedChoice.None ? null : mode) is { } notSavings)
+            throw Invalid(notSavings);
         // Setting the need again replaces anything stored for the category that holds a word the app does not know.
         foreach (var odd in (await db.Set<ScheduledItem>().Where(s => s.CategoryId == id).ToListAsync()).Where(s => !StoredShapes.IsReadable(s) && !ReferenceEquals(s, bill)))
             db.Remove(odd);
@@ -196,7 +201,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
                 if (bill is not null) db.Remove(bill);
                 break;
             case NeedChoice.ByDate:
-                applied = SetByDate(category, bill, wanted);
+                applied = SetByDate(category, bill, wanted, mode);
                 if (row is not null) db.Remove(row);
                 // The one shape rule of a one-off, shared with the scheduled-items door (never on a loan's repayment).
                 if (await ScheduledRules.OneOffRefusalAsync(db, applied.Bill!) is { } oneOff) throw Invalid(oneOff);
@@ -215,10 +220,10 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
                     _ => NeedKind.Monthly,
                 };
                 row.AmountCents = wanted.AmountCents;
-                row.Mode = wanted.Mode;
+                row.Mode = mode;
                 break;
         }
-        if (wanted.Priority is { } priority) category.Priority = priority;
+        category.Priority = priorityAfter;
         return applied;
     }
 
@@ -228,7 +233,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     /// one of its dates on or after its start (the echo rule); otherwise the schedule is rebuilt from the date: monthly on the
     /// day, every N months from the date's month, starting on the date, with no weekend rule and no offset.
     /// </summary>
-    private Applied SetByDate(Category category, ScheduledItem? bill, Wanted wanted)
+    private Applied SetByDate(Category category, ScheduledItem? bill, Wanted wanted, NeedMode mode)
     {
         var sent = wanted.ByDate!.ScheduledItemId;
         if (sent is Guid named && named != bill?.Id) throw Stale($"There is no need by a date with id {named} on {category.Name}.");
@@ -244,7 +249,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
             db.Add(bill);
         }
         bill.AmountCents = wanted.AmountCents;
-        bill.Mode = wanted.Mode;
+        bill.Mode = mode;
         bill.SetActiveByOwner(wanted.IsActive);
         if (wanted.Repeat == NeedRepeat.Once) return SetOnce(bill, wanted);
         if (wanted.Repeat == NeedRepeat.Keep || IsEcho(bill, wanted, clock.Today())) return new Applied(bill, false, false, false);
@@ -333,13 +338,13 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     {
         if (input is null) return new Wanted(NeedChoice.None, 0, NeedMode.TopUp, null, null);
         // Words are read by the JSON options (EnumWordsConverter); these checks guard a caller that is not an HTTP body.
-        if (input.Priority is { } priority && !Enum.IsDefined(priority)) throw Invalid("Choose a priority: critical, important or flexible.");
+        if (input.Priority is { } priority && !Enum.IsDefined(priority)) throw Invalid("Choose a priority: critical, important, flexible or savings.");
         var kind = input.Kind ?? throw Invalid(ChooseKind);
         if (!Enum.IsDefined(kind)) throw Invalid(ChooseKind);
         if (kind == NeedChoice.None) return new Wanted(kind, 0, NeedMode.TopUp, input.Priority, null);
 
-        var mode = input.Mode ?? NeedMode.TopUp;
-        if (mode is not (NeedMode.TopUp or NeedMode.SetAside)) throw Invalid("Choose whether to top up to the amount or set it aside every time.");
+        var mode = input.Mode;
+        if (mode is not (null or NeedMode.TopUp or NeedMode.SetAside)) throw Invalid("Choose whether to top up to the amount or set it aside every time.");
         var amount = input.AmountCents ?? throw Invalid("Enter an amount.");
         if (amount < 0) throw Invalid("The amount cannot be negative.");
         // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.

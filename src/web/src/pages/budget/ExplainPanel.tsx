@@ -1,12 +1,13 @@
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { bufferInEffect } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { monthName, shortDate } from '../../dates';
-import { BUFFER_TEXT, L, PRIORITY_ABOUT_LABEL, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
+import { BUFFER_TEXT, L, PRIORITY_ABOUT_LABEL, PRIORITY_LINE, STATUS_TEXT, WHOLE_BUDGET_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
+import { holdRepeat } from '../../ui/heldKeys';
 import { InfoTip } from '../../ui/InfoTip';
 import { accountPath } from '../../budgets/paths';
 import { useMayEdit } from '../../budgets/access';
@@ -46,14 +47,17 @@ function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categ
  */
 export function ExplainPanel(props: {
   category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: (e: MouseEvent<HTMLButtonElement>) => void;
+  /** Whole budget, at the top: clears the choice (SPEC 4.46). */
+  onWhole: () => void;
 }) {
+  const back = <button type="button" className="linkbtn backall" onKeyDown={holdRepeat} onClick={props.onWhole}>{WHOLE_BUDGET_TEXT.back}</button>;
   const buffer = bufferInEffect(props.data, props.category);
-  if (buffer) return <BufferPanel category={props.category} buffer={buffer} data={props.data} allocate={props.allocate} mover={props.mover} />;
-  return <CategoryPanel {...props} />;
+  if (buffer) return <BufferPanel category={props.category} buffer={buffer} data={props.data} allocate={props.allocate} mover={props.mover} back={back} />;
+  return <CategoryPanel {...props} back={back} />;
 }
 
-function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: {
-  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: (e: MouseEvent<HTMLButtonElement>) => void;
+function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed, back }: {
+  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: (e: MouseEvent<HTMLButtonElement>) => void; back: ReactNode;
 }) {
   const fund = useFundPeriod(allocate.target);
   const mayEdit = useMayEdit();
@@ -74,6 +78,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
 
   return (
     <aside className="pane pad detail" id="category-panel" aria-live="polite" aria-label={`About ${c.name}`}>
+      {back}
       <h2>{c.name}</h2>
       <p className="sub">{cadenceText(c, ctx)}{due ? '. ' + due : ''}</p>
       <span className={'pill ' + PILL[f.status]} style={{ textAlign: 'left' }}>{STATUS_TEXT[f.status]}</span>

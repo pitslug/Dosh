@@ -254,7 +254,8 @@ describe('the move box', () => {
 
   it('opens from the Available figure in the category panel too, and parents that only total their line items offer none', async () => {
     open();
-    const panel = await screen.findByRole('complementary', { name: /^About / });
+    fireEvent.click(await screen.findByRole('row', { name: /^Groceries/ }));
+    const panel = await screen.findByRole('complementary', { name: 'About Groceries' });
     const inPanel = (await within(panel).findAllByRole('button', { name: /^(Move money out of|Cover) / }))[0] as HTMLElement;
     fireEvent.click(inPanel);
     await dialog();

@@ -54,6 +54,43 @@ describe('the need window’s body', () => {
       .toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null, revision: 'stamp-1' });
   });
 
+  const amount = (over: Partial<CategoryNeed>): CategoryNeed => ({ ...readOf({}), kind: 'monthly', amountCents: 20000, mode: 'setAside', byDate: null, ...over });
+
+  it('an unedited savings category sends back what it read: its amount set aside, or no set amount (SPEC 4.46)', () => {
+    const saves = amount({ priority: 'savings' });
+    expect(initialValues(saves, today)).toMatchObject({ side: 'save', saveAmount: '200.00', saveKind: 'monthly' });
+    expect(needBody(saves, initialValues(saves, today), today))
+      .toEqual({ kind: 'monthly', amountCents: 20000, mode: 'setAside', priority: 'savings', byDate: null, revision: 'stamp-1' });
+    const none = amount({ kind: 'none', amountCents: 0, mode: 'topUp', priority: 'savings' });
+    expect(needBody(none, initialValues(none, today), today)).toEqual({ kind: 'none', amountCents: 0, mode: 'setAside', priority: 'savings', byDate: null, revision: 'stamp-1' });
+  });
+
+  it('each side keeps its own values: savings always sets aside, and going across and back puts the body back', () => {
+    const read = amount({ kind: 'weekly', mode: 'topUp', priority: 'critical' });
+    const start = initialValues(read, today), unedited = needBody(read, start, today);
+    const across = { ...start, side: 'save' as const };
+    expect(needBody(read, across, today)).toMatchObject({ kind: 'weekly', amountCents: 20000, mode: 'setAside', priority: 'savings', byDate: null });
+    const typed = { ...across, saveAmount: '35', saveKind: 'fortnightly' as const };
+    expect(needBody(read, typed, today)).toMatchObject({ kind: 'fortnightly', amountCents: 3500 });
+    expect(needBody(read, { ...typed, side: 'spend' }, today)).toEqual(unedited);
+    expect(needBody(read, { ...across, saveAmount: 'x' }, today)).toHaveProperty('error');
+    // A need by a date starts savings on a month with no amount, which is asked for.
+    expect(needBody(readOf({}), { ...initialValues(readOf({}), today), side: 'save' }, today)).toHaveProperty('error');
+  });
+
+  it('a sum typed in the empty Savings box works from nothing, never from the amount by a date the window does not show', () => {
+    const read = readOf({});
+    const saving = { ...initialValues(read, today), side: 'save' as const, saveAmount: '+50' };
+    expect(needBody(read, saving, today)).toMatchObject({ kind: 'monthly', amountCents: 5000, priority: 'savings' });
+  });
+
+  it('savings moved to spending starts as Important, and says so even with Nothing', () => {
+    const read = amount({ priority: 'savings' });
+    const spend = { ...initialValues(read, today), side: 'spend' as const };
+    expect(needBody(read, spend, today)).toMatchObject({ kind: 'monthly', amountCents: 20000, mode: 'setAside', priority: 'important' });
+    expect(needBody(read, { ...spend, kind: 'none' }, today)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', priority: 'important', byDate: null, revision: 'stamp-1' });
+  });
+
   it('opens a one-off on Does not repeat with its save-from month, and an unedited one keeps the stored schedule', () => {
     const read = readOf({ repeat: 'once', nextDue: '2027-06-15', baseDue: '2027-06-15', everyMonths: null, dayOfMonth: null, saveFrom: '2027-01' });
     const start = initialValues(read, today);

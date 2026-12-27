@@ -30,12 +30,21 @@ public class NameWhatIsThereTests
 
     /// <summary>
     /// Everything a month read says outside the category tree (the header's figures, Needed and Underfunded included, the
-    /// buffer, coming up), and one group's whole totals (status and funded weeks included).
+    /// buffer, coming up, the whole budget's panel with its categories by id and no names), and one group's whole totals (status and
+    /// funded weeks included).
     /// </summary>
     private static string MonthText(JsonElement month, Guid group)
     {
         var top = JsonNode.Parse(month.GetRawText())!.AsObject();
         top.Remove("groups");
+        // The history takes a new name, which orders the panel's lines when their figures are equal: its lines are compared by id.
+        var whole = top["wholeBudget"]!.AsObject();
+        foreach (var level in whole["levels"]!.AsArray().Append(whole["save"]).OfType<JsonObject>())
+        {
+            var items = level["items"]!.AsArray().Select(i => i!.DeepClone().AsObject()).OrderBy(i => (string?)i["categoryId"], StringComparer.Ordinal).ToList();
+            foreach (var item in items) item.Remove("name");
+            level["items"] = new JsonArray([.. items]);
+        }
         return top.ToJsonString() + "#" + GroupIn(month, group).GetProperty("totals").GetRawText();
     }
 

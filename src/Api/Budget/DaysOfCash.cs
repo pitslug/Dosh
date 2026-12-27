@@ -19,7 +19,9 @@ public static class DaysOfCash
     /// <summary>The fewest days the average needs; with fewer there is no figure.</summary>
     public const int FewestDays = 14;
 
-    public static DaysOfCashView? For(BudgetSnapshot s)
+    /// <param name="s">The read's snapshot.</param>
+    /// <param name="lines">Every report line of the budget (<see cref="ReportLedger.EveryLine"/>).</param>
+    public static DaysOfCashView? For(BudgetSnapshot s, IReadOnlyList<ReportLine> lines)
     {
         var to = s.Today;
         if (s.Transactions.Count == 0) return null;
@@ -28,14 +30,12 @@ public static class DaysOfCash
         var days = to.DayNumber - from.DayNumber + 1;
         if (days < FewestDays) return null;
 
-        // Payees name report lines; the total reads none.
-        var (inputs, _) = ReportLedger.Inputs(s.Accounts, s.Categories, s.Transactions, withPayees: false);
         var held = s.Accounts.Where(a => !a.IsClosed && a.Group is AccountGroup.Cash or AccountGroup.Credit).ToList();
         // The engine's refusal of a stored row and stored amounts that cannot be added up answer the budget read's 409; the read
         // has no other filter for an overflow, so every checked sum of the figure is inside this.
         try
         {
-            var spending = ReportLedger.SpendingCents(ReportLines.Build(inputs, from, to, s.Accounts.Select(a => a.Id)));
+            var spending = ReportLedger.SpendingCents(lines.Where(l => l.Date >= from && l.Date <= to));
             if (spending <= 0) return null;
             var daily = Rounding.HalfAwayFromZero(spending, days);
             if (daily == 0) return null;

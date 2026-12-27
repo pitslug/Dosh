@@ -18,7 +18,8 @@ public static class ScheduledRules
     /// <summary>
     /// A bill's category is a normal leaf category or a loan's payment category, with no other need: no weekly or
     /// monthly Needed amount and no other bill (SPEC 3: at most one need per category, counting both). Which categories
-    /// take a need is the need window's rule (<see cref="OneNeed.RequireCanTakeAsync"/>), with its statuses and codes.
+    /// take a need is the need window's rule (<see cref="OneNeed.RequireCanTakeAsync"/>), with its statuses and codes. A savings
+    /// category takes no need by a date (<see cref="SavingsRule"/>).
     /// This door refuses a second need where the window's write replaces it.
     /// </summary>
     public static async Task RequireBillCategoryAsync(AppDbContext db, Guid categoryId, Guid billId)
@@ -26,6 +27,7 @@ public static class ScheduledRules
         var category = await db.Set<Category>().FindAsync(categoryId)
             ?? throw ApiProblem.BadInput($"There is no category with id {categoryId}.");
         await OneNeed.RequireCanTakeAsync(db, category, byDate: true);
+        if (SavingsRule.Refusal(category.Priority, category.Kind, byDate: true, mode: null) is { } notSavings) throw ApiProblem.Conflict(notSavings, SavingsRule.Code);
         if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId))
             throw ApiProblem.Conflict($"{category.Name} already has a Needed amount. Remove it before adding a need by a date; a category has one need.");
         if (await db.Set<ScheduledItem>().AnyAsync(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId && s.Id != billId))

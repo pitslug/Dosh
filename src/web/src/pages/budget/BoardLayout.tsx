@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type KeyboardEvent, type MouseEvent } from 'react';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { comingEvents, meterPercent } from '../../budget/layouts';
 import type { EmptyReason } from '../../budget/logic';
@@ -10,6 +10,8 @@ import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from '../../budget/logic';
+import { holdRepeat } from '../../ui/heldKeys';
+import type { OnPress } from './rowPress';
 
 /** The strip of pays and needs falling due in the next three weeks, above the Board's tiles: the server's list as sent. */
 export function ComingUp({ data }: { data: BudgetMonth }) {
@@ -27,12 +29,18 @@ export function ComingUp({ data }: { data: BudgetMonth }) {
   );
 }
 
-function Tile({ c, ctx, selected, onSelect, rowMenu }: {
-  c: BudgetCategory; ctx: TextContext; selected: boolean; onSelect: (id: string) => void; rowMenu: RowMenuHooks;
+function Tile({ c, ctx, selected, onPress, rowMenu }: {
+  c: BudgetCategory; ctx: TextContext; selected: boolean; onPress: OnPress; rowMenu: RowMenuHooks;
 }) {
   const menu = rowMenu.props(c);
   // While Rename's box is in it, the tile is not a button: a box cannot sit inside one.
   const Tag = rowMenu.renaming(c) ? 'div' : 'button';
+  // A button's own Enter and Space are its click; a held one would choose and clear the tile over and over.
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target === e.currentTarget && e.key === 'Escape' && selected) { e.preventDefault(); if (!e.repeat) onPress(c.id); return; }
+    if (Tag === 'button') holdRepeat(e);
+    if (!e.defaultPrevented) menu.onKeyDown(e);
+  };
   const f = c.figures;
   const due = dueText(c);
   // The meter and the line are month figures, so the two always agree. The Board always shows Now: Plan belongs to the
@@ -40,7 +48,7 @@ function Tile({ c, ctx, selected, onSelect, rowMenu }: {
   const line = `${formatMoney(f.allocatedCents, true)} of ${formatMoney(f.monthNeededCents, true)} ${L.needed.toLowerCase()}`;
   return (
     <Tag type={Tag === 'button' ? 'button' : undefined} className={'tile ' + PILL[f.status] + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
-      aria-current={selected ? 'true' : undefined} onClick={() => onSelect(c.id)} {...menu}>
+      aria-current={selected ? 'true' : undefined} {...menu} onClick={(e: MouseEvent<HTMLElement>) => onPress(c.id, e.detail > 1)} onKeyDown={onKeyDown}>
       <span>{rowMenu.name(c)}</span>
       <span className="big">{formatMoney(f.availableCents, true)}</span>
       {/* Spans, not a list: a button may hold phrasing content only. */}
@@ -57,8 +65,8 @@ function Tile({ c, ctx, selected, onSelect, rowMenu }: {
 }
 
 /** The Board layout: each group's categories as tiles (brief 9.2). Also the phone layout. `data.groups` is `visibleGroups`: hidden categories out (owner, 4 December 2026). */
-export function BoardLayout({ data, empty, ctx, selectedId, onSelect, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
-  data: BudgetMonth; empty: EmptyReason | null; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void;
+export function BoardLayout({ data, empty, ctx, selectedId, onPress, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
+  data: BudgetMonth; empty: EmptyReason | null; ctx: TextContext; selectedId: string | null; onPress: OnPress;
   rowMenu: RowMenuHooks;
 }) {
   const groups = data.groups.filter((g) => g.categories.length > 0);
@@ -77,7 +85,7 @@ export function BoardLayout({ data, empty, ctx, selectedId, onSelect, shutGroups
             </h2>
             {open && (
               <div className="tiles" role="group" aria-label={g.name}>
-                {g.categories.map((c) => <Tile key={c.id} c={c} ctx={ctx} selected={selectedId === c.id} onSelect={onSelect} rowMenu={rowMenu} />)}
+                {g.categories.map((c) => <Tile key={c.id} c={c} ctx={ctx} selected={selectedId === c.id} onPress={onPress} rowMenu={rowMenu} />)}
               </div>
             )}
           </Fragment>

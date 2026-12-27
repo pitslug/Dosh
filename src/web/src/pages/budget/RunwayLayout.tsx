@@ -8,6 +8,7 @@ import { formatMoney } from '../../money';
 import { useRunway } from '../../queries';
 import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
+import { rowPress, type OnPress } from './rowPress';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { HiddenList } from './HiddenList';
 import { availableClass } from '../../budget/logic';
@@ -21,7 +22,7 @@ interface Shared {
   runway: Runway;
   rowsById: Map<string, RunwayRow>;
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  onPress: OnPress;
   collapsed: Set<string>;
   onToggle: (id: string) => void;
   rowMenu: RowMenuHooks;
@@ -47,7 +48,7 @@ function Cells({ c, runway, rowsById }: Pick<Shared, 'runway' | 'rowsById'> & { 
 }
 
 function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: boolean }) {
-  const { selectedId, onSelect, collapsed, onToggle, rowMenu } = shared;
+  const { selectedId, onPress, collapsed, onToggle, rowMenu } = shared;
   const menu = rowMenu.props(c);
   const open = !collapsed.has(c.id);
   const f = c.figures;
@@ -55,8 +56,7 @@ function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: bool
     <>
       <tr className={'row' + (child ? ' child' : '') + (selectedId === c.id ? ' sel' : '')} tabIndex={0} aria-selected={selectedId === c.id}
         data-cat={menu['data-cat']} onContextMenu={menu.onContextMenu}
-        onClick={() => onSelect(c.id)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); else menu.onKeyDown(e); }}>
+        {...rowPress(c.id, selectedId === c.id, onPress, menu.onKeyDown)}>
         <td className="name">
           {c.items.length > 0 && (
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
@@ -79,8 +79,8 @@ const swatch = (style: CSSProperties) => <i style={style} />;
  * falls due then and whether the category's money already covers it. It always shows Now: Plan belongs to the List alone
  * (owner, 21 December 2026), because an averaged figure is the same in every week. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out (the server gives those no runway row either).
  */
-export function RunwayLayout({ data, empty, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu, allGroups, groupName }: GroupFolding & {
-  data: BudgetMonth; empty: EmptyReason | null; today: Date; selectedId: string | null; onSelect: (id: string) => void;
+export function RunwayLayout({ data, empty, today, selectedId, onPress, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu, allGroups, groupName }: GroupFolding & {
+  data: BudgetMonth; empty: EmptyReason | null; today: Date; selectedId: string | null; onPress: OnPress;
   collapsed: Set<string>; onToggle: (id: string) => void; rowMenu: RowMenuHooks;
   /** The budget as the server sent it: Hidden ({n}) under the last row lists its hidden categories (owner, 4 December 2026). */
   allGroups: BudgetGroup[];
@@ -98,7 +98,7 @@ export function RunwayLayout({ data, empty, today, selectedId, onSelect, collaps
   const cur = periodHolding(periods, toIso(today));
   const edge = periodHolding(periods, runway.fundedUntil);
   const shared: Shared = {
-    runway, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle, rowMenu,
+    runway, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onPress, collapsed, onToggle, rowMenu,
   };
   // Every group `visibleGroups` keeps: one with a shown category, or one with no categories at all (owner, 4 December 2026).
   const groups = data.groups;

@@ -609,7 +609,7 @@ public class MonthlyBufferTests
         var a = await app.Api.NewCategory("Serial buffer");
 
         app.Levels.Clear();
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{a}", new { priority = "critical" }));
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{a}", new { sortOrder = 7 }));
         Assert.DoesNotContain(System.Data.IsolationLevel.Serializable, app.Levels.Seen);
 
         await app.Api.Ok(app.Api.Patch($"/api/categories/{a}", new { isMonthlyBuffer = true }));

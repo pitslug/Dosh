@@ -35,6 +35,24 @@ public static class ReportLedger
         return (inputs, entryRows);
     }
 
+    /// <summary>
+    /// Every line of income and spending the budget holds, on every account and whatever its date, without payees: classified once
+    /// for one budget read, for every figure of it that reads income or spending (Days of cash and the whole budget, 4.30 and 4.46).
+    /// </summary>
+    /// <exception cref="ApiProblem">A stored row is one the engine refuses: the read's own 409. The inputs are built outside that, so a fault in building them is not taken for one.</exception>
+    public static IReadOnlyList<ReportLine> EveryLine(BudgetSnapshot s)
+    {
+        var inputs = Inputs(s.Accounts, s.Categories, s.Transactions, withPayees: false).Inputs;
+        try
+        {
+            return ReportLines.Build(inputs, DateOnly.MinValue, DateOnly.MaxValue, s.Accounts.Select(a => a.Id));
+        }
+        catch (Exception e) when (BudgetComputation.IsStoredDataRefusal(e))
+        {
+            throw BudgetComputation.CouldNotWorkOut(e);
+        }
+    }
+
     /// <summary>Profit and loss's total spending of these lines: every spending line added up, so a refund takes it down.</summary>
     public static long SpendingCents(IEnumerable<ReportLine> lines) =>
         lines.Where(l => l.Kind == ReportLineKind.Spending).Aggregate(0L, (sum, l) => checked(sum + l.Amount.Cents));

@@ -184,6 +184,9 @@ public sealed record BudgetMonthView(
     /// <summary>Getting started's facts as at today, whatever month is viewed (docs/SPEC.md 4.38); set on every month answer.</summary>
     public GettingStartedView? GettingStarted { get; init; }
 
+    /// <summary>The whole budget's panel (docs/SPEC.md 4.46); set on every month answer.</summary>
+    public WholeBudgetView? WholeBudget { get; init; }
+
     /// <summary>The headline's Fund figures over visible leaves (docs/SPEC.md 4.6), from fund underfunded's own plan.</summary>
     public FundView Fund { get; init; } = new(0, 0);
 }

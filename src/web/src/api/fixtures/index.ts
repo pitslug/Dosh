@@ -16,7 +16,8 @@ import { fixtureLoanSimulator, owingToday, type FixtureScenarioSeed } from './lo
 import { fixtureReports } from './reports';
 import { fixtureValuations } from './valuations';
 import { fixtureFileImport, type FixtureFileImportSeed } from './fileImport';
-import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
+import { datesFrom, isOccurrence, needEndpoints, SAVINGS_NEED, savingsRefusal, type FixtureBill } from './needs';
+import { wholeBudgetView } from './wholeBudget';
 import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
 import { fixtureSecondFactors, WORDS as TWO_STEP, type FixtureTwoStep } from './secondFactor';
@@ -766,7 +767,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Priority of each category; anything not listed is important (the default).
     const priorities = new Map<string, Priority>(seed.priorities);
     const priorityOf = (id: string): Priority => priorities.get(id) ?? 'important';
-    const RANK: Record<Priority, number> = { critical: 0, important: 1, flexible: 2 };
+    const RANK: Record<Priority, number> = { critical: 0, important: 1, flexible: 2, savings: 3 };
     // Valuations (SPEC 4.29), as ValuationService answers them.
     const valuations = fixtureValuations({
       today: FIXTURE_TODAY, newId, requireTracking: (id) => requireTracking(id),
@@ -2144,6 +2145,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return {
         daysOfCash: daysOfCash(),
         gettingStarted: gettingStarted(),
+        wholeBudget: wholeBudgetView({
+          groups: bgroups, month, currentMonth: FIXTURE_MONTH, incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
+          planPayCents: planPay(PLAN_DIVISOR.month), hasPay: scheduled.some((s) => s.kind === 'pay' && s.isActive), uncategorisedCents: uncategorised, averages: seed.averages,
+        }),
         // Simplified: a later month shows today's Unallocated (allocating there comes off it, SPEC 4.6); an earlier one none.
         budgetId, month, scale, mode, unallocatedCents: monthUnallocated(month),
         incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
@@ -2433,6 +2438,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const refuseBillOnBuffer = (categoryId: string) => {
       if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
     };
+    const refuseBillOnSavings = (categoryId: string) => {
+      const why = savingsRefusal(priorityOf(categoryId), findCat(categoryId)?.c.leaf?.kind ?? 'normal', true, null);
+      if (why) throw new ApiError(409, why, null, SAVINGS_NEED);
+    };
     const refuseItemsUnderBuffer = (parent: SeedCategory) => {
       if (buffers.has(parent.id)) throw new ApiError(409, `${parent.name} is the monthly buffer, so it cannot hold line items.`, null, BUFFER_TAKES_NO_ITEMS);
     };
@@ -2534,7 +2543,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const need: MergeView['need'] = !sourceNeed ? 'none' : targetNeed ? 'targetKeepsOwn'
         : buffers.has(target.id) || target.kind === 'cardPayment' ? 'targetTakesNone'
         // A one-off never moves onto a loan's payment category (CategoryMerge.OneOffIntoLoanAsync).
-        : target.kind === 'loanPayment' && billOf(source)?.schedule.pattern === 'once' ? 'targetTakesNoOneOff' : 'moves';
+        : target.kind === 'loanPayment' && billOf(source)?.schedule.pattern === 'once' ? 'targetTakesNoOneOff'
+        : savingsRefusal(priorityOf(target.id), target.kind, !!billOf(source), billOf(source) ? null : needOf(source)?.mode ?? null) ? 'targetIsSavings' : 'moves';
       const view: MergeView = {
         sourceId: source.id, intoId: target.id, transactionCount: tops.length, reconciledCount: tops.filter((x) => x.state === 'reconciled').length,
         allocationMonths: (source.allocated !== 0 ? 1 : 0) + later.length, need,
@@ -3777,6 +3787,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           refuseItemsUnderBuffer(found.c);
           requireCanHoldItems(found, hold != null);
           if (found.g !== g) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
+          // A line item added to savings is savings too (SPEC 4.46).
+          if (priorityOf(found.c.id) === 'savings') priorities.set(leaf.id, 'savings');
           const parent = hold != null ? holdExisting(found, refuseHoldName(hold, body.name)) : found.c;
           orders.set(leaf.id, body.sortOrder ?? nextOrder(parent.items ?? []));
           takeItem(parent, leaf);
@@ -3793,14 +3805,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const f = findCat(id);
         if (!f) throw new ApiError(404, 'There is no such category.');
         if (body.holdExistingAs != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
-        // A move is judged before anything changes, so a refused one changes nothing (the server saves once).
+        // Everything is judged before anything changes, in the server's order: the name, the priority, a move, then the buffer.
+        if (body.name !== undefined) {
+          if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
+          refuseUsedName(body.name, id);
+        }
+        if (body.priority === null) throw new ApiError(400, 'priority cannot be empty: critical, important, flexible or savings.');
+        if (body.priority !== undefined) {
+          const leaf = f.c.leaf, byDate = !!(leaf && billOf(leaf));
+          const why = savingsRefusal(body.priority, leaf?.kind ?? 'normal', byDate, leaf && !byDate ? needOf(leaf)?.mode ?? null : null);
+          if (why) throw new ApiError(409, why, null, SAVINGS_NEED);
+        }
         const moving = 'groupId' in body || 'parentId' in body ? planMove(f, body) : null;
         // The monthly buffer (SPEC 4.9): judged before anything changes, in the server's words and codes.
         if ('isMonthlyBuffer' in body && (body.isMonthlyBuffer === null || body.isMonthlyBuffer === undefined)) throw new ApiError(400, 'isMonthlyBuffer cannot be empty.');
         if (body.isMonthlyBuffer === true && !buffers.has(id)) refuseBuffer(id);
         if (body.name !== undefined) {
-          if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
-          refuseUsedName(body.name, id);
           f.c.name = body.name.trim();
           if (f.c.leaf) f.c.leaf.name = f.c.name;
           if (f.parent) { const it = f.parent.items?.find((x) => x.id === id); if (it) it.name = f.c.name; }
@@ -3854,7 +3874,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         refuseOneOffAtDoor(body.schedule);
         refuseScheduledAmount(body.amountCents);
         if (body.kind === 'bill' && !body.categoryId) throw new ApiError(400, 'A need by a date needs a categoryId: the category whose need it is.');
-        if (body.kind === 'bill' && body.categoryId) refuseBillOnBuffer(body.categoryId);
+        if (body.kind === 'bill' && body.categoryId) { refuseBillOnBuffer(body.categoryId); refuseBillOnSavings(body.categoryId); }
         if (body.kind === 'bill' && scheduled.some((s) => s.categoryId === body.categoryId)) {
           const name = leafById(body.categoryId ?? '')?.name ?? 'That category';
           throw new ApiError(409, `${name} already has a need by a date. A category has one need.`);
@@ -3889,7 +3909,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             throw new ApiError(400, "A loan's repayment repeats, so it cannot be set up as a need that does not repeat.");
           }
         }
-        if (kind === 'bill' && categoryId && (categoryId !== found.categoryId || was !== 'bill')) refuseBillOnBuffer(categoryId);
+        if (kind === 'bill' && categoryId && (categoryId !== found.categoryId || was !== 'bill')) { refuseBillOnBuffer(categoryId); refuseBillOnSavings(categoryId); }
         const settle = holdLoanDate(found.categoryId, categoryId);
         Object.assign(found, body);
         // Like the server: a pay shows no mode, and a change of kind starts top up unless the request names a mode.

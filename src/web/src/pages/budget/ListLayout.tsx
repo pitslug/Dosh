@@ -15,6 +15,7 @@ import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
 import type { BudgetView } from './useBudgetView';
 import type { Mover } from './useMove';
+import { rowPress, type OnPress } from './rowPress';
 
 interface RowProps {
   c: BudgetCategory;
@@ -23,7 +24,9 @@ interface RowProps {
   ctx: TextContext;
   payCents: number;
   selectedId: string | null;
+  /** Chooses the category (its Allocated box opening); a press on the row itself is `onPress`. */
   onSelect: (id: string) => void;
+  onPress: OnPress;
   collapsed: Set<string>;
   onToggle: (id: string) => void;
   allocate: Allocate;
@@ -47,7 +50,7 @@ function FigureCells({ f, view, payCents, allocCell }: { f: Figures; view: Budge
   );
 }
 
-function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, onToggle, allocate, mover, rowMenu, bufferNote }: RowProps) {
+function Row({ c, child, view, ctx, payCents, selectedId, onSelect, onPress, collapsed, onToggle, allocate, mover, rowMenu, bufferNote }: RowProps) {
   const isBuffer = bufferNote?.categoryId === c.id;
   const menu = rowMenu.props(c);
   const open = !collapsed.has(c.id);
@@ -57,8 +60,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
     <>
       <tr className={'row' + (child ? ' child' : '') + (selectedId === c.id ? ' sel' : '')} tabIndex={0}
         aria-selected={selectedId === c.id} aria-describedby={isBuffer ? bufferNote?.id : undefined} data-cat={menu['data-cat']} onContextMenu={menu.onContextMenu}
-        onClick={() => onSelect(c.id)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); else menu.onKeyDown(e); }}>
+        {...rowPress(c.id, selectedId === c.id, onPress, menu.onKeyDown)}>
         <td className="name">
           {c.items.length > 0 && (
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
@@ -75,7 +77,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
         <td className="num"><MoveFigure category={c} mover={mover} mayEdit={ctx.mayEdit} className={'pill ' + availableClass(f)}>{formatMoney(f.availableCents)}</MoveFigure></td>
       </tr>
       {open && c.items.map((item) => (
-        <Row key={item.id} c={item} child view={view} ctx={ctx} payCents={payCents} selectedId={selectedId} onSelect={onSelect}
+        <Row key={item.id} c={item} child view={view} ctx={ctx} payCents={payCents} selectedId={selectedId} onSelect={onSelect} onPress={onPress}
           collapsed={collapsed} onToggle={onToggle} allocate={allocate} mover={mover} rowMenu={rowMenu} bufferNote={bufferNote} />
       ))}
     </>

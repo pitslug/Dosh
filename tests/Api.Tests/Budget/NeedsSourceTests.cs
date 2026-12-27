@@ -43,6 +43,7 @@ public partial class NeedsSourceTests
         // The computation takes the data months from the engine (owner, 3 December 2026), never from the rows. Days of cash
         // (docs/SPEC.md 4.30) reads the loaded rows for its window, spending and cash held, and no need or schedule. Getting
         // started (4.38) reads the loaded rows only to ask whether any is more than a starting balance or balancing row.
-        Assert.Equal(["BudgetFeature.cs", "BudgetSnapshot.cs", "DaysOfCash.cs", "GettingStarted.cs"], FilesReferringToTransactions("Budget"));
+        // The whole budget (4.46) reads only the earliest row's date, for how many whole months there are.
+        Assert.Equal(["BudgetFeature.cs", "BudgetSnapshot.cs", "DaysOfCash.cs", "GettingStarted.cs", "WholeBudget.cs"], FilesReferringToTransactions("Budget"));
     }
 }

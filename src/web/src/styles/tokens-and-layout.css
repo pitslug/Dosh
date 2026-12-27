@@ -103,6 +103,33 @@ tr.child td:first-child { padding-left: 40px; }
 /* detail panel */
 .detail h2 { font-size: calc(22px * var(--type-scale)); }
 .detail .sub { color: var(--muted); margin: 2px 0 14px; }
+/* The whole budget in the panel while no category is chosen (owner, 27 December 2026), and the way back to it from a category. */
+.detail .backall { display: block; margin: 0 0 8px; font-size: calc(13px * var(--type-scale)); text-decoration: none; }
+.detail .backall:hover { text-decoration: underline; }
+/* What you make, spend and save: three figures a line, each priority opening to its categories. */
+.makes { width: 100%; table-layout: fixed; margin: 10px 0 6px; font-size: calc(13.5px * var(--type-scale)); }
+.makes th, .makes td { position: static; padding: 6px 0 6px 6px; border-bottom: 0; }
+.makes th { font-size: calc(12px * var(--type-scale)); }
+.makes tbody th { font-size: inherit; font-weight: inherit; color: inherit; background: none; }
+.makes th:first-child, .makes td:first-child { width: 37%; padding-left: 0; }
+.makes .lvl th:first-child { padding-left: 10px; }
+.makes .item th, .makes .item td { padding-top: 3px; padding-bottom: 3px; color: var(--muted); }
+.makes .item th:first-child { padding-left: 26px; }
+.makes .tot th, .makes .tot td { font-weight: 700; border-top: 1px solid var(--line); }
+.makes button { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.makes button:hover { text-decoration: underline; }
+.makes .tot td.neg { color: var(--over); }
+/* In a narrow panel the figures take the room they need and the names wrap, so no figure runs into the next. */
+.makesbox { container-type: inline-size; }
+@container (max-width: 260px) {
+  .makes { table-layout: auto; font-size: calc(12px * var(--type-scale)); }
+  .makes th, .makes td { padding-left: 4px; }
+  .makes th:first-child, .makes td:first-child { width: auto; padding-left: 0; overflow-wrap: anywhere; }
+  .makes .lvl th:first-child { padding-left: 4px; }
+  .makes .item th:first-child { padding-left: 12px; }
+}
+.breakeven { margin: 0 0 6px; color: var(--over); font-weight: 600; }
+.detail h3.bufh + .pill { margin-top: 8px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
 .pair div { padding: 10px; border-radius: 8px; }
 .pair .n { background: var(--now-bg); } .pair .p { background: var(--plan-bg); }
@@ -146,6 +173,7 @@ input.alloc:focus, input.alloc:focus-visible { outline: none; }
 .fundmore li button:hover:not(:disabled) { background: var(--mode-bg); }
 .fundmore li button:disabled { color: var(--muted); background: none; }
 .fundmore .hint { margin: 0; padding: 0 14px 8px; }
+.fundmore summary + .hint { padding-top: 8px; }
 /* move money (owner, 2 December 2026): a category's Available figure is a button drawn exactly as the figure was, and the box floats over the page, so no column width or row height changes when it opens */
 button.pill { border: 0; margin: 0; font: inherit; font-weight: 600; cursor: pointer; }
 button.pill:hover { box-shadow: inset 0 0 0 1px currentColor; }
@@ -1091,7 +1119,7 @@ body.cw-dragging, body.cw-dragging * { cursor: grabbing !important; user-select:
 .verdict { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-weight: 600; }
 .verdict.ok { background: var(--now-bg); color: var(--ok); }
 .verdict.short { background: var(--short-bg); color: var(--short); }
-.fund .hint { margin-top: -4px; }
+.fund > .hint { margin-top: -4px; }
 /* Budget settings: the name box and group chooser that Create a new category reveals. */
 .newcat { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
 /* ---------- Hidden categories and the name panel (owner, 4 December 2026; mockups/hidden.html) ---------- */

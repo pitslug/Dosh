@@ -47,7 +47,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 /* Priority: quiet text only, never a pill or a status colour. */
 .name .prio { margin-left: 6px; font-size: max(10.5px, calc(11.5px * var(--type-scale))); font-weight: 500; color: var(--muted); }
 .detail .prioline { margin: -4px 0 8px; font-size: calc(13.5px * var(--type-scale)); }
-.fundnote { display: block; max-width: 34ch; margin-top: 4px; }
+.fundnote { display: block; max-width: 34ch; white-space: normal; margin-top: 4px; }
 
 /* Plain dialogs for categories, needs and pay, built on the add-account dialog. Settings rules that the dialogs share (.check, .inline, .warnbox, .btn.sm) come from the mock-up stylesheet. */
 .dialog h3 { font: 700 calc(16px * var(--type-scale)) var(--display); margin: 0; }

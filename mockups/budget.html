@@ -142,12 +142,12 @@ function fundUntilPay(belowZero, source) {
   if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'}${from} until next pay`);
   toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}${from}, through ${day(u.through)}` : 'Nothing to fund until the next pay');
 }
-function pressFundPay() {
+function pressFundPay(from) {
   if (state.fund) return closeFund();
   const u = untilPay(); if (!u) return;
   const can = Math.min(u.total, Math.max(0, state.unallocated));
   if (can === u.total) return fundUntilPay(false);
-  state.fund = { active: can > 0 ? 0 : -1, pay: true };
+  state.fund = { active: can > 0 ? 0 : -1, pay: true, from };
 }
 /* Spare money: what a category can give without dropping below what it needs or below zero. The app takes it from the
    server (funding.spareCents); here, simplified: Available, and with a need no more than what is allocated above its
@@ -173,12 +173,12 @@ function fundUnderfunded(belowZero, source) {
     : source ? `Nothing spare in ${source.l.name} to give` : 'Nothing left in Unallocated to give');
 }
 /* The Fund button: at once when Unallocated covers it all, otherwise the box. */
-function pressFund() {
+function pressFund(from) {
   if (state.fund) return closeFund();
   const { total, can } = fundFigures();
   if (can === total) return fundUnderfunded(false);
   /* Below zero is never the default: with nothing unallocated nothing is chosen, and Enter waits for a choice. */
-  state.fund = { active: can > 0 ? 0 : -1 };
+  state.fund = { active: can > 0 ? 0 : -1, from };
 }
 function fundChoicesOf() {
   const u = state.fund && state.fund.pay ? untilPay() : null;
@@ -198,7 +198,9 @@ function fundUnderfundedBox() {
       `<li id="fd-${c.key}" role="option" data-fchoose="${i}" aria-selected="${c === active}"><span>${c.words}</span></li>`).join('')}</ul>
     <div class="btnrow"><button class="btn" data-act="fundgo">Fund</button><button class="btn ghost" data-act="fundcancel">Cancel</button></div></div>`;
 }
-function closeFund(keepFocus) { const pay = state.fund && state.fund.pay; state.fund = null; if (!keepFocus) state.refocus = pay ? '[data-act="fundpay"]' : '[data-act="fund"]'; }
+/* The button that opened it: the headline's or the panel's. */
+const fundOpener = () => `[data-act="${state.fund.pay ? 'fundpay' : 'fund'}"]${state.fund.from ? '[data-from="panel"]' : ':not([data-from])'}`;
+function closeFund(keepFocus) { const at = state.fund && fundOpener(); state.fund = null; if (at && !keepFocus) state.refocus = at; }
 function doFund() {
   const pick = fundChoicesOf()[state.fund.active];
   if (!pick) return;
@@ -207,7 +209,7 @@ function doFund() {
   (pay ? fundUntilPay : fundUnderfunded)(pick.belowZero, pick.source);
 }
 function placeFund() {
-  const box = $('.fund-box'), btn = $(state.fund && state.fund.pay ? '[data-act="fundpay"]' : '[data-act="fund"]'); if (!box) return;
+  const box = $('.fund-box'), btn = $(fundOpener()); if (!box) return;
   if (!btn) { state.fund = null; box.remove(); return; }
   const r = btn.getBoundingClientRect(), b = box.getBoundingClientRect();
   box.style.top = (r.bottom + 6) + 'px';
@@ -243,6 +245,12 @@ const Q0 = new URLSearchParams(location.search);
 const noPay = Q0.has('nopay');
 let monthOff = Q0.has('away') ? -1 : 0;
 if (Q0.has('plan')) state.mode = 'plan';
+/* Nothing is chosen when the page opens (owner, 27 December 2026): the panel shows the whole budget until a category is
+   chosen, and again after a second click on its row, Escape or Whole budget. ?sel=groceries opens with one chosen;
+   ?over raises a need so costs pass pay; ?noneed leaves two spending categories without a need. */
+state.sel = Q0.get('sel') || null;
+if (Q0.has('over')) find('homeloan').perMonth = 950000;
+if (Q0.has('noneed')) ['household', 'phones'].forEach(id => Object.assign(find(id), { kind: 'monthly', due: undefined, perMonth: 0, need: 0 }));
 /* Plan belongs to the List layout alone (owner, 21 December 2026): the Runway and the Board always show Now, and their
    Now, Plan switch stays in its place greyed (aria-disabled, Now pressed), so the layout switch never moves; pressing it
    does nothing. The stored choice is kept as it is, so coming back to List shows the mode chosen there. */
@@ -491,16 +499,65 @@ function changesList(it) {
   const signed = c => (c > 0 ? '+' : '') + fmt(c);
   return `<ul class="changes">${rows.map(r => `<li${r[0] ? '' : ' class="gap"'}><span class="when">${r[0]}</span><span>${r[1]}</span><span>${signed(r[2])}</span></li>`).join('')}</ul>`;
 }
+/* The whole budget (owner, 27 December 2026): what you make, what you spend by priority, what you save and what is left,
+   each as this month so far, the plan (a year averaged to a month) and the average of the last whole months (12 at most).
+   Savings is a fourth priority, funded last: money put away counts as saved when it is allocated, and spending it later is not
+   counted again. Categories with no need are a line of their own, so nothing spent is left out. The app takes every figure
+   from the server, in whole dollars that add up; the averages here are invented. */
+const LEVEL = { streaming: 'flexible', eating: 'flexible', phones: 'important', household: 'important', holiday: 'savings', buffer: 'savings', gifts: 'savings' };
+const LEVELS = [['critical', 'Critical'], ['important', 'Important'], ['flexible', 'Flexible']];
+const levelOf = l => LEVEL[l.id] === 'savings' ? 'savings' : !l.need ? 'none' : LEVEL[l.id] || 'critical';
+const REAL = { groceries: 1.08, eating: 1.7, fuel: 0.94, household: 1.2, power: 1.05, gifts: 0.8 };
+const INCOME_SO_FAR = 1035000;
+state.levels = { flexible: Q0.has('over') };
+function budgetPanel() {
+  if (!allItems().length) return '';
+  const ls = GROUPS.flatMap(g => shownOf(g.items)).flatMap(i => i.children ? shownOf(i.children) : [i]).filter(l => l.id !== 'cardpay');
+  const whole = c => Math.round(c / 100) * 100, plus = rows => rows.reduce((t, r) => t.map((x, i) => x + r.f[i]), [0, 0, 0]);
+  const cut = level => {
+    const rows = ls.filter(l => levelOf(l) === level).map(l => ({ l, f: [level === 'savings' ? l.allocated : l.spent, planNeed(l, 'month'), level === 'none' ? 9000 : planNeed(l, 'month') * (REAL[l.id] || 1)].map(whole) }))
+      .sort((a, b) => b.f[1] - a.f[1] || a.l.name.localeCompare(b.l.name));
+    return { level, rows, f: plus(rows) };
+  };
+  const spend = [...LEVELS.map(([k]) => cut(k)), cut('none')], spent = plus(spend), saved = cut('savings');
+  const make = [INCOME_SO_FAR, noPay ? 0 : planIncome('month'), 1298000].map(whole), left = make.map((m, i) => m - spent[i] - saved.f[i]);
+  const cells = f => f.map(c => `<td class="num${c < 0 ? ' neg' : ''}">${fmt(c, true)}</td>`).join('');
+  const tr = (cls, name, f) => `<tr class="${cls}"><th scope="row">${name}</th>${cells(f)}</tr>`;
+  const level = ({ level: k, rows, f }, name, cls) => !rows.length ? '' : tr(cls, `<button type="button" data-lvl="${k}" aria-expanded="${!!state.levels[k]}">${state.levels[k] ? '▾' : '▸'} ${name}</button>`, f)
+    + (state.levels[k] ? rows.map(r => tr('item', `<button type="button" data-pick="${r.l.id}">${esc(r.l.name)}</button>`, r.f)).join('') : '');
+  const short = fundFigures().total, over = ls.filter(l => l.available < 0).length, shorts = shortfalls().length;
+  const until = monthOff || noPay ? null : untilPay(), st = over ? 'over' : short ? 'short' : 'ok';
+  const count = n => `${n} ${n === 1 ? 'category' : 'categories'}`;
+  const words = over ? `${count(over)} overspent` : short ? `${count(shorts)} short` : 'Every need is met';
+  const buttons = [short ? `<button class="btn blue" data-act="fund" data-from="panel" aria-haspopup="dialog">Fund this month: ${fmt(short)}</button>` : '',
+    until && until.total ? `<button class="btn ghost" data-act="fundpay" data-from="panel" aria-haspopup="dialog">Fund until next pay: ${fmt(until.total)}</button>` : ''].join('');
+  return `<aside class="pane pad detail" id="category-panel" aria-label="About the whole budget">
+    <h2>Whole budget</h2>
+    <div class="makesbox"><table class="makes"><thead><tr><th>A month${infoTip('makes', 'About these figures', ['So far: what is entered for this month.', 'Plan: your pay and needs over a year, averaged to a month.', 'Average: what really happened, a month, over the last 12 whole months.'])}</th><th class="num">So far</th><th class="num">Plan</th><th class="num">Average</th></tr></thead><tbody>
+      ${tr('tot', 'You make', make)}
+      ${tr('tot', 'You spend', spent)}
+      ${LEVELS.map(([k, name], i) => level(spend[i], name, 'lvl')).join('')}${level(spend[3], 'No need set', 'lvl')}
+      ${level(saved, 'You save', 'tot')}
+      ${/* Part-way through a month, bills still to come would read as money left: no figure. */ ''}<tr class="tot"><th scope="row">Left over</th><td class="num" aria-label="No figure">–</td>${cells(left.slice(1))}</tr>
+    </tbody></table></div>
+    ${noPay ? `<p class="sub">No pay set up.${viewOnly() ? '' : ' <a href="budget.html?window=income" data-win-open="income">Set up pay</a>'}</p>`
+      : left[1] < 0 ? `<p class="breakeven">Plan is over by ${fmt(-left[1], true)} a month.</p>` : ''}
+    <h3 class="bufh">${monthTitle()}</h3>
+    <span class="pill ${st}" style="text-align:left">${words}</span>
+    ${!viewOnly() && buttons ? `<div class="fund" style="margin-top:10px">${buttons}</div>` : ''}
+  </aside>`;
+}
 function detail() {
-  const it = find(state.sel) || find('groceries') || allItems()[0];
-  if (!it) return '';
+  const it = find(state.sel);
+  if (!it) return budgetPanel();
   const f = figures(it), st = status(it);
   const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>Each week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
   const txns = { groceries: [['Sat 5 Dec', 'Harvest Lane Grocer', 21840], ['Tue 8 Dec', 'Corner Fruit Shop', 3460], ['Wed 9 Dec', 'Harvest Lane Grocer', 17980]],
     eating: [['Fri 4 Dec', 'Saltbush Kitchen', 14200], ['Sun 6 Dec', 'Pier Fish and Chips', 5850], ['Wed 9 Dec', 'Laneway Dumplings', 16500]] }[it.id] || [];
   return `<aside class="pane pad detail" id="category-panel" aria-live="polite">
+    <button type="button" class="linkbtn backall" data-act="wholebudget">‹ Whole budget</button>
     <h2>${esc(it.name)}</h2>
-    <p class="sub">${cadence(it)}${it.due ? '. ' + dueText(it) : ''}</p>
+    <p class="sub">${cadenceOf(it)}${it.due ? '. ' + dueText(it) : ''}</p>
     <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
     <div class="pair">
       <div class="n"><small>Now, this ${per()}</small><b>${fmt(f.need, true)}</b><small>actual</small></div>
@@ -532,6 +589,7 @@ function nameOrBox(it) {
 }
 
 /* ---------- A: list ---------- */
+const cadenceOf = it => it.kind === 'monthly' && !it.perMonth ? 'No need set' : LEVEL[it.id] === 'savings' ? `Saving ${cadence(it)}` : cadence(it);
 function rowA(it, child) {
   const f = figures(it), st = status(it), kids = it.children;
   const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
@@ -539,7 +597,7 @@ function rowA(it, child) {
     ? `<td class="num">${fmt(f.need)}</td><td class="num hide-s">${state.scale === 'month' ? allocCell(it, 'row') : fmt(f.allocated)}</td><td class="num hide-s">${fmt(f.spent)}</td>`
     : `<td class="num">${fmt(f.plan)}</td><td class="num hide-s">${(f.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
   let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
-    <td class="name">${twist}${nameOrBox(it)}<small>${cadence(it)}${it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : ''}</small></td>${cols}
+    <td class="name">${twist}${nameOrBox(it)}<small>${cadenceOf(it)}${it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : ''}</small></td>${cols}
     <td class="num">${moveFig(it, 'pill ' + st, 'row')}</td></tr>`;
   if (kids && state.open[it.id]) h += shownOf(kids).map(k => rowA(k, true)).join('');
   return h;
@@ -848,16 +906,19 @@ document.addEventListener('click', e => {
   const closed = !!state.move && e.target.isConnected;   /* not the row menu's Move money click that opened it */
   if (closed) closeMove(true);
   const more = e.target.closest('.fundmore summary'); if (more) { state.fundOpen = !more.parentElement.open; return; }
-  const t = e.target.closest('[data-fundset],[data-edit],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-sel]'); if (!t) return closed ? render() : undefined;
+  const t = e.target.closest('[data-fundset],[data-edit],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-lvl],[data-pick],[data-sel]'); if (!t) return closed ? render() : undefined;
   const d = t.dataset;
   if (d.fundset) { const [id, to] = d.fundset.split(':'); fundSet(id, Number(to)); }
   else if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
   else if (d.mode) { if (t.getAttribute('aria-disabled') !== 'true') state.mode = d.mode; }
   else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
+  else if (d.lvl) { state.levels[d.lvl] = !state.levels[d.lvl]; state.refocus = `[data-lvl="${d.lvl}"]`; }
+  else if (d.pick) { state.sel = d.pick; state.refocus = `[data-sel="${d.pick}"]`; }
   else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */
-  else if (d.act === 'fund') pressFund();
-  else if (d.act === 'fundpay') pressFundPay();
+  else if (d.act === 'fund') pressFund(d.from);
+  else if (d.act === 'fundpay') pressFundPay(d.from);
+  else if (d.act === 'wholebudget') { state.refocus = `[data-sel="${state.sel}"]`; state.sel = null; }
   else if (d.act === 'undo') restore(undoStack, redoStack, 'Undo');
   else if (d.act === 'redo') restore(redoStack, undoStack, 'Redo');
   else if (d.act === 'prevmonth' || d.act === 'nextmonth') { monthOff += d.act === 'nextmonth' ? 1 : -1; state.refocus = `[data-act="${d.act}"]`; }
@@ -866,7 +927,8 @@ document.addEventListener('click', e => {
   else if (d.act === 'mpyear') { const y = mpick.year + Number(d.d); if (y >= 1900 && y <= 2999) mpick.year = y; state.refocus = `[data-act="mpyear"][data-d="${d.d}"]`; }
   else if (d.act === 'mpchoose') { if (e.detail > 1) return; return chooseMonth(mpick.year, Number(d.mp)); }
   else if (d.act) return toast('Not built in the mock-up');
-  else if (d.sel) state.sel = d.sel;
+  /* A second click on the chosen row puts the whole budget back; the second click of a double click does not. */
+  else if (d.sel) { if (state.sel !== d.sel) state.sel = d.sel; else if (e.detail <= 1) state.sel = null; state.refocus = `[data-sel="${d.sel}"]`; }
   save(); render();
 });
 document.addEventListener('keydown', e => {
@@ -931,7 +993,8 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Escape') { state.editing = null; render(); }
     return;
   }
-  if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { state.sel = e.target.dataset.sel; render(); }
+  if (e.key === 'Enter' && !e.repeat && e.target.matches('tr[data-sel]')) { const id = e.target.dataset.sel; state.sel = state.sel === id ? null : id; state.refocus = `[data-sel="${id}"]`; render(); }
+  if (e.key === 'Escape' && !e.defaultPrevented && state.sel && !document.querySelector('[aria-modal="true"]')) { state.refocus = `[data-sel="${state.sel}"]`; state.sel = null; return render(); }
   /* Undo keys: never while typing in a field, where the browser's own text undo applies. */
   const z = (e.ctrlKey || e.metaKey) && !e.repeat && !e.target.matches('input:not([type=checkbox]), textarea, select') ? e.key.toLowerCase() : '';
   if (viewOnly()) return;

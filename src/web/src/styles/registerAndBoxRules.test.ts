@@ -54,3 +54,25 @@ describe('the move and Fund boxes\' lists', () => {
     }
   });
 });
+
+describe('More options in the category panel', () => {
+  it('leaves room above "No earlier months yet.", which follows the heading directly', async () => {
+    const { client, mockup } = await read();
+    for (const [file, css] of [['tokens-and-layout.css', client], ['dosh.css', mockup]] as const) {
+      const style = document.createElement('style');
+      style.textContent = css;
+      document.head.append(style);
+      const box = document.createElement('div');
+      box.className = 'fund';
+      box.innerHTML = '<details class="fundmore" open><summary>More options</summary><small class="hint">No earlier months yet.</small></details>';
+      document.body.append(box);
+      try {
+        const hint = getComputedStyle(box.querySelector('.hint') as Element);
+        expect([hint.marginTop, hint.paddingTop], file).toEqual(['0px', '8px']);
+      } finally {
+        box.remove();
+        style.remove();
+      }
+    }
+  });
+});

@@ -73,6 +73,8 @@ export const monthTitle = (month: IsoMonth): string => `${monthName(month)} ${mo
 
 /** "Dec 2026" from "2026-12": the fixed short names (SPEC 4.30), never the browser's own. */
 export const monthShortTitle = (month: IsoMonth): string => `${MONTH_SHORT[Number(month.slice(5, 7)) - 1] ?? month} ${month.slice(0, 4)}`;
+/** "Dec" from "2026-12". */
+export const shortMonth = (month: IsoMonth): string => MONTH_SHORT[Number(month.slice(5, 7)) - 1] ?? month;
 /** Jan to Dec, the fixed short names. */
 export const MONTH_SHORT_NAMES: readonly string[] = MONTH_SHORT;
 /** The yyyy-MM month of a year and a month index (0 for January). */

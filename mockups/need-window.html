@@ -46,10 +46,12 @@
    Does not repeat: one date, and a Save from month box in place of Custom's (the month saving starts, no later than the
    date's month; a new one starts on the current month). The Plan spreads the amount over the months from Save from to
    the date's month.
-   States: need-window.html?state=yearly | monthly | custom | weekly | stored-weeks | stored-other | once. */
+   States: need-window.html?state=yearly | monthly | custom | weekly | stored-weeks | stored-other | once | savings.
+   Savings (owner, 27 December 2026): a category is for spending or for savings. Savings asks only how much and how often: it is
+   always set aside (what is there never lowers it), is funded last, and is its own line in the whole-budget panel. */
 const STATES = [['yearly', '1. Every year'], ['monthly', '2. Every month'], ['custom', '3. Custom'],
   ['weekly', '4. An amount each week'], ['stored-weeks', '5. Stored every 2 weeks'], ['stored-other', '6. Stored last day of the month'],
-  ['once', '7. Does not repeat']];
+  ['once', '7. Does not repeat'], ['savings', '8. Savings']];
 let S = new URLSearchParams(location.search).get('state') || 'yearly';
 if (!STATES.some(s => s[0] === S)) S = 'yearly';
 
@@ -101,10 +103,11 @@ const START = {
   'stored-weeks': { cat: 'Personal loan repayment', kind: 'bill', amount: '420.00', due: '18/12/2026', repeat: 'weeks2', stored: 'weeks2', weekend: 'nextWeekday' },
   'stored-other': { cat: 'Storage unit', kind: 'bill', amount: '95.00', due: '31/12/2026', repeat: 'lastDay', stored: 'lastDay', offset: '2' },
   once: { cat: 'Holiday', kind: 'bill', amount: '1200.00', due: '15/06/2027', repeat: 'once', saveFrom: '2027-01' },
+  savings: { cat: 'Rainy day', kind: 'monthly', amount: '200.00', due: '', repeat: 'm1', saving: true },
 }[S];
 const F = {
   kind: START.kind, amount: START.amount, due: START.due, repeat: START.repeat, n: START.n || '2', saveFrom: START.saveFrom || '2026-12',
-  priority: 'important', mode: 'topUp', weekend: START.weekend || 'none', offset: START.offset || '0', active: true,
+  saving: !!START.saving, priority: 'important', mode: 'topUp', weekend: START.weekend || 'none', offset: START.offset || '0', active: true,
 };
 
 /* ---------- mock-only date working (the server's preview in the real client) ---------- */
@@ -165,7 +168,19 @@ function modes(kind) {
 const priorityRow = () => `<div class="field sm oneline"><label for="nw-priority">If money is short</label><select id="nw-priority" data-f="priority">${opts(PRIORITY, F.priority)}</select></div>`;
 function windowHtml() {
   const k = F.kind;
-  let body = field('nw-kind', 'Needed', `<select id="nw-kind" data-f="kind">${opts(KINDS, k)}</select>`);
+  const forWhat = `<div class="field sm"><span class="lbl" id="nw-for">For</span><span class="seg" role="group" aria-labelledby="nw-for">
+      <button type="button" data-for="spend" aria-pressed="${!F.saving}">Spending</button><button type="button" data-for="save" aria-pressed="${F.saving}">Savings</button></span></div>`;
+  if (F.saving) {
+    const every = [...KINDS.filter(([v]) => v !== 'none' && v !== 'bill'), ['none', 'No set amount']], at = every.some(([v]) => v === k) ? k : 'monthly';
+    return `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="nw-title">
+      <h2 id="nw-title">What ${esc(START.cat)} saves</h2>${forWhat}
+      <div class="two">${field('nw-amount', 'Save', `<input id="nw-amount" inputmode="decimal" value="${esc(F.amount)}" data-f="amount">`)}
+        ${field('nw-kind', 'How often', `<select id="nw-kind" data-f="kind">${opts(every, at)}</select>`)}</div>
+      <p class="quiet">Funded last. The balance builds and never lowers the amount.</p>
+      <div class="btnrow"><button class="btn blue" type="button" data-act="save">Save</button><button class="btn ghost" type="button" data-act="cancel">Cancel</button></div>
+    </div></div>`;
+  }
+  let body = forWhat + field('nw-kind', 'Needed', `<select id="nw-kind" data-f="kind">${opts(KINDS, k)}</select>`);
   if (k === 'weekly' || k === 'fortnightly' || k === 'monthly') {
     /* No Active for these: the real window has it only for a need by a date. */
     body += field('nw-amount', AMOUNT_LABEL[k], `<input id="nw-amount" inputmode="decimal" value="${esc(F.amount)}" data-f="amount">`) + priorityRow() + modes(k);
@@ -261,12 +276,13 @@ document.addEventListener('change', e => {
   render(e.target.id);
 });
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-cal-open],[data-cal],[data-day],[data-act]');
+  const t = e.target.closest('[data-cal-open],[data-cal],[data-day],[data-act],[data-for]');
   if (cal && !e.target.closest('#cal') && !e.target.closest('[data-cal-open]')) { cal = null; drawCal(); }
   if (!t) return;
   if (t.dataset.calOpen) { const d = parseDmy(F.due) || TODAY; cal = cal ? null : { view: new Date(d.getFullYear(), d.getMonth(), 1) }; drawCal(); }
   else if (t.dataset.cal) { cal.view = new Date(cal.view.getFullYear(), cal.view.getMonth() + Number(t.dataset.cal), 1); drawCal(); }
   else if (t.dataset.day) { F.due = t.dataset.day; cal = null; render('nw-due'); }
+  else if (t.dataset.for) { F.saving = t.dataset.for === 'save'; if (F.saving && ['none', 'bill'].includes(F.kind)) F.kind = 'monthly'; render(); $(`[data-for="${t.dataset.for}"]`).focus(); }
   else if (t.dataset.act === 'save') toast(`${START.cat}: saved (mock-up, nothing is kept)`);
   else if (t.dataset.act === 'cancel') toast('Cancel closes the window. The mock-up keeps it open.');
 });

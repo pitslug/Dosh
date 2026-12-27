@@ -44,8 +44,8 @@ function Fold({ title, total, children }: { title: string; total: string; childr
  * long month Release (an ordinary allocation of the server's `releaseSetToCents`), the folded breakdown and the months
  * ahead. Every figure is the server's; the client adds nothing up.
  */
-export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
-  category: BudgetCategory; buffer: BudgetBuffer; data: BudgetMonth; allocate: Allocate; mover: Mover;
+export function BufferPanel({ category: c, buffer: b, data, allocate, mover, back }: {
+  category: BudgetCategory; buffer: BudgetBuffer; data: BudgetMonth; allocate: Allocate; mover: Mover; back: ReactNode;
 }) {
   const f = c.figures;
   const month = monthName(data.month);
@@ -98,6 +98,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
   const first = b.outlook[0], last = b.outlook[b.outlook.length - 1];
   return (
     <aside className="pane pad detail" id="category-panel" aria-live="polite" aria-label={`About ${c.name}`}>
+      {back}
       <h2>{c.name}<BufferMark /><InfoTip label={BUFFER_TEXT.aboutLabel}><span>{BUFFER_TEXT.about}</span></InfoTip></h2>
       {top}
       <Fold title={long ? BUFFER_TEXT.goesTo : BUFFER_TEXT.comesFrom} total={formatMoney(Math.abs(monthCents))}>
