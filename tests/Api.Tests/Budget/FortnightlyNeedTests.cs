@@ -143,7 +143,7 @@ public class FortnightlyNeedTests
         Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.", await Refusal(new NeedInput((NeedChoice)(-1), 100, NeedMode.TopUp, null, null)));
         Assert.Equal("Choose whether to top up to the amount or set it aside every time.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, (NeedMode)7, null, null)));
         Assert.Equal("Choose whether to top up to the amount or set it aside every time.", await Refusal(new NeedInput(NeedChoice.Fortnightly, 100, (NeedMode)(-1), null, null)));
-        Assert.Equal("Choose a priority: critical, important or flexible.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, null, (CategoryPriority)9, null)));
+        Assert.Equal("Choose a priority: critical, important, flexible or savings.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, null, (CategoryPriority)9, null)));
         Assert.Equal("Choose how often it repeats.",
             await Refusal(new NeedInput(NeedChoice.ByDate, 100, null, null, new NeedByDateInput(null, null, (NeedRepeat)5, null, null, null))));
 

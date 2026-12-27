@@ -8,9 +8,16 @@ public enum CategoryKind { Normal, CardPayment, LoanPayment }
 
 /// <summary>
 /// How much a category matters when money is short (SPEC 4.6). Fund underfunded tops up critical categories first,
-/// then important, then flexible. The order of the values is that funding order.
+/// then important, then flexible, then savings (4.46: money put away, whose need <see cref="SavingsRule"/> limits). The order of the
+/// values is that funding order; they are stored as words.
 /// </summary>
-public enum CategoryPriority { Critical, Important, Flexible }
+public enum CategoryPriority { Critical, Important, Flexible, Savings }
+
+/// <summary>Reads a stored priority. One this version does not know (a word a later version wrote) reads as Important, the default a new category has.</summary>
+public static class CategoryPriorities
+{
+    public static CategoryPriority Read(string stored) => Data.StoredWordConverter<CategoryPriority>.Read(stored) is var p && Enum.IsDefined(p) ? p : CategoryPriority.Important;
+}
 
 /// <summary>
 /// The system kind of a group that holds payment categories. Payment groups are found only by this, never by name, so the
@@ -94,7 +101,7 @@ public sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
         builder.HasKey(c => c.Id);
         builder.Property(c => c.Name).HasMaxLength(200);
         builder.Property(c => c.Kind).HasConversion<string>().HasMaxLength(20);
-        builder.Property(c => c.Priority).HasConversion<string>().HasMaxLength(20);
+        builder.Property(c => c.Priority).HasConversion(p => p.ToString(), s => CategoryPriorities.Read(s)).HasMaxLength(20);
         builder.Property(c => c.ExternalId).HasMaxLength(Accounts.FieldLimits.ExternalId);
         builder.HasIndex(c => new { c.BudgetId, c.ExternalId }).IsUnique();
         builder.Property(c => c.ItemsVersion).IsConcurrencyToken();

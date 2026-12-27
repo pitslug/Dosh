@@ -15,6 +15,8 @@ export interface TextContext {
   buffer?: BudgetBuffer | null;
   /** False for someone who may not change the budget (SPEC 4.39): the words then leave out what to do. */
   mayEdit: boolean;
+  /** Whether a savings category's need reads as saving (SPEC 4.46). The Android app leaves it out: it reads no priority (contract.json). */
+  savings?: boolean;
 }
 
 const billOf = (c: BudgetCategory, ctx: TextContext): ScheduledItem | undefined =>
@@ -29,15 +31,18 @@ const needMoney = (cents: Cents): string => formatMoney(cents, cents % 100 === 0
 export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
   if (c.items.length) return c.items.length === 1 ? '1 line item' : `${c.items.length} line items`;
   const need = c.need;
-  if (!need) return c.kind === 'cardPayment' ? 'Fills from card spending' : 'No need set';
+  // Savings (SPEC 4.46): what is put away and how often.
+  const saves = !!ctx.savings && c.priority === 'savings';
+  if (!need) return c.kind === 'cardPayment' ? 'Fills from card spending' : saves ? 'Savings' : 'No need set';
   if (need.kind === 'buffer') {
     // In a long month, what Release would take back; otherwise what the buffer is for.
     const release = ctx.buffer?.categoryId === c.id ? ctx.buffer.releaseCents ?? 0 : 0;
     return release > 0 ? BUFFER_TEXT.releasesSub(formatMoney(release), monthName(ctx.month)) : BUFFER_TEXT.shortSub;
   }
-  if (need.kind === 'weekly') return `${needMoney(need.amountCents)} a week`;
-  if (need.kind === 'fortnightly') return `${needMoney(need.amountCents)} a fortnight`;
-  if (need.kind === 'monthly') return `${needMoney(need.amountCents)} a month`;
+  const saving = saves ? 'Saving ' : '';
+  if (need.kind === 'weekly') return `${saving}${needMoney(need.amountCents)} a week`;
+  if (need.kind === 'fortnightly') return `${saving}${needMoney(need.amountCents)} a fortnight`;
+  if (need.kind === 'monthly') return `${saving}${needMoney(need.amountCents)} a month`;
   const bill = billOf(c, ctx);
   return bill ? `${formatMoney(need.amountCents)} ${scheduleText(bill)}` : `${formatMoney(need.amountCents)} by a date`;
 }

@@ -12,7 +12,17 @@ const STALE = 'need_by_date_stale';
 const CHANGED = 'need_changed';
 const MAX_CENTS = 1_000_000_000_000;
 const MAX_MONTHS = 120;
+const PRIORITIES = ['critical', 'important', 'flexible', 'savings'] as const;
 const KINDS = ['none', 'weekly', 'fortnightly', 'monthly', 'byDate'] as const;
+
+/** As the server's SavingsRule (SPEC 4.46), its code and words: why a category may not be savings with the need it would hold, or null. */
+export const SAVINGS_NEED = 'savings_need';
+export function savingsRefusal(priority: Priority, kind: CategoryKind, byDate: boolean, mode: NeedMode | null): string | null {
+  if (priority !== 'savings') return null;
+  if (kind !== 'normal') return 'Only an ordinary category can be savings.';
+  if (byDate) return 'Savings takes an amount each week, fortnight or month, not an amount by a date.';
+  return mode === 'topUp' ? 'Savings is always set aside, never topped up.' : null;
+}
 
 /** What the fixtures' need endpoints read and change in their budget. */
 export interface NeedStore {
@@ -54,12 +64,12 @@ function refuseUnreadable(input: NeedRequest): NeedRequest {
   const date = (v: unknown) => left(v) || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && toIso(parseIso(v)) === v);
   const b = input as unknown as Record<string, unknown>;
   const d = (b.byDate ?? null) as Record<string, unknown> | null;
-  const binds = word(b.kind, KINDS) && word(b.mode, ['topUp', 'setAside']) && word(b.priority, ['critical', 'important', 'flexible']) && whole(b.amountCents)
+  const binds = word(b.kind, KINDS) && word(b.mode, ['topUp', 'setAside']) && word(b.priority, PRIORITIES) && whole(b.amountCents)
     && (!d || (word(d.repeat, ['months', 'keep', 'once']) && date(d.nextDue) && whole(d.everyMonths) && whole(d.dayOfMonth)
       && (left(d.saveFrom) || typeof d.saveFrom === 'string')));
   if (!binds) throw new ApiError(400, UNREADABLE);
   const as = (v: unknown, words: readonly string[]) => (left(v) ? v : spelt(v, words));
-  const out: Record<string, unknown> = { ...b, kind: as(b.kind, KINDS), mode: as(b.mode, ['topUp', 'setAside']), priority: as(b.priority, ['critical', 'important', 'flexible']) };
+  const out: Record<string, unknown> = { ...b, kind: as(b.kind, KINDS), mode: as(b.mode, ['topUp', 'setAside']), priority: as(b.priority, PRIORITIES) };
   if (d) out.byDate = { ...d, repeat: as(d.repeat, ['months', 'keep', 'once']) };
   return out as unknown as NeedRequest;
 }
@@ -277,8 +287,14 @@ export function needEndpoints(store: NeedStore) {
     };
     if (input.kind === undefined || input.kind === null) throw invalid('Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.');
     if (!KINDS.includes(input.kind)) throw invalid('Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.');
-    if (input.kind === 'none') { current(); return none(input.priority); }
-    const mode = input.mode ?? 'topUp';
+    // Judged on what the write leaves: the priority sent, or the stored one, with the need as wanted.
+    const after = input.priority ?? store.priorityOf(id);
+    const mode = input.mode ?? (input.kind !== 'byDate' && after === 'savings' ? 'setAside' : 'topUp');
+    const refuseSavings = () => {
+      const why = savingsRefusal(after, c.kind, input.kind === 'byDate', input.kind === 'none' ? null : mode);
+      if (why) throw invalid(why);
+    };
+    if (input.kind === 'none') { current(); refuseSavings(); return none(input.priority); }
     const amount = input.amountCents;
     if (amount === undefined || amount === null) throw invalid('Enter an amount.');
     if (amount < 0) throw invalid('The amount cannot be negative.');
@@ -314,6 +330,7 @@ export function needEndpoints(store: NeedStore) {
     current();
     const refused = cannotHold(store, id, c, byDate);
     if (refused) throw refused;
+    refuseSavings();
     const base = { kind: input.kind, amountCents: amount, mode, priority: input.priority };
     if (!wanted) return { ...base, bill: null, rebuilt: false, dropsWeekendRule: false, dropsDaysAfter: false };
 

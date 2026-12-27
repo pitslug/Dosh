@@ -455,8 +455,10 @@ export interface ValuationHistory {
 
 export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
 
-/** What is funded first when money is short (SPEC 4.6). `important` is the default. */
-export type Priority = 'critical' | 'important' | 'flexible';
+/** What is funded first when money is short (SPEC 4.6), in this order. `important` is the default; `savings` is money put away (4.46). */
+export type Priority = 'critical' | 'important' | 'flexible' | 'savings';
+/** The priorities of a category for spending: savings is its own side of the need window (SPEC 4.46). */
+export type SpendingPriority = Exclude<Priority, 'savings'>;
 /** `buffer` is a word of the budget read only (SPEC 4.9): the monthly buffer's synthesised need, never stored. */
 export type NeedKind = 'weekly' | 'fortnightly' | 'monthly' | 'bill' | 'buffer';
 
@@ -500,7 +502,7 @@ export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number;
  */
 export interface MergeView {
   sourceId: Id; intoId: Id; transactionCount: number; reconciledCount: number; allocationMonths: number;
-  need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff';
+  need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff' | 'targetIsSavings';
 }
 /** `expectedTransactions` and `expectedReconciled`: the preview's counts the person was asked about (`merge_changed` when no longer true). */
 export interface MergeRequest { intoId: Id; expectedTransactions?: number; expectedReconciled?: number }
@@ -1123,6 +1125,22 @@ export interface StarterResult { groupCount: number; categoryCount: number }
 /** Days of cash on the month read (SPEC 4.30). Every figure is the server's. */
 export interface DaysOfCash { days: number; dailySpendCents: Cents; fromDate: IsoDate; toDate: IsoDate }
 
+/**
+ * The whole budget's panel (SPEC 4.46): the viewed month, the plan at the month and the average of the last whole months, in whole
+ * dollars that already add up. A figure is null where there is none. The client adds nothing up.
+ */
+export interface WholeBudgetFigures { monthCents: Cents | null; planCents: Cents | null; averageCents: Cents | null }
+export type WholeBudgetLevelName = 'critical' | 'important' | 'flexible' | 'noNeed' | 'savings';
+/** `categoryId` is null for Hidden categories and for Uncategorised, which are not one category. */
+export interface WholeBudgetItem extends WholeBudgetFigures { categoryId: Id | null; name: string }
+export interface WholeBudgetLevel extends WholeBudgetFigures { level: WholeBudgetLevelName; items: WholeBudgetItem[] }
+export interface WholeBudget {
+  make: WholeBudgetFigures; spend: WholeBudgetFigures; levels: WholeBudgetLevel[]; save: WholeBudgetLevel | null; leftOver: WholeBudgetFigures;
+  /** How many whole months the averages cover; 0 for none. */
+  averageMonths: number;
+  overspentCount: number; shortCount: number;
+}
+
 export interface BudgetMonth {
   /** The budget these figures are for (SPEC 4.10): writes from the page go to it, never to the budget in the address. */
   budgetId: Id;
@@ -1148,6 +1166,8 @@ export interface BudgetMonth {
   daysOfCash: DaysOfCash | null;
   /** Getting started's facts (SPEC 4.38), on every budget. */
   gettingStarted: GettingStarted;
+  /** The panel shown while no category is chosen (SPEC 4.46). */
+  wholeBudget: WholeBudget;
   weeksInMonth: number;
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;

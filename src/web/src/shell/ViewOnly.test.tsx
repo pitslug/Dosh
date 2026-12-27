@@ -97,6 +97,7 @@ function kindOf(el: Element): string {
   if (el.matches('.twist')) return 'a fold';
   if (el.matches('.seg button')) return `${nameOf(el.closest('.seg') as Element)}: ${nameOf(el)}`;
   if (el.matches('th [role="separator"]')) return 'a column handle';
+  if (el.matches('.makes button:not(.infotip)')) return 'a line of the whole budget';
   if (el.matches('[role="tab"]')) return 'a report';
   if (el.closest('#report') && !el.matches('.infotip')) return 'a part of the report';
   return nameOf(el);
@@ -108,17 +109,20 @@ const sorted = (...lists: string[][]) => [...new Set(lists.flat())].sort();
 const PANEL = ['All accounts', 'an account', 'an account group', 'Resize the accounts panel', 'Report a problem or idea'];
 const HEADLINE = ['About days of cash', 'About weeks counted', 'Dec 2026December 2026', 'Previous month', 'Next month',
   'Layout: List', 'Layout: Runway', 'Layout: Board', 'Mode: Now', 'Mode: Plan'];
-const CATEGORY = ['a latest transaction', 'Resize the category panel'];
+const WHOLE = ['a line of the whole budget', 'About these figures', 'Resize the category panel'];
+const CATEGORY = ['‹ Whole budget', 'a latest transaction', 'Resize the category panel'];
 const REGISTER = ['Search', 'Filter', 'a column handle'];
 const REPORT = ['a report', 'Dates', 'Accounts: All▾'];
 
 const PAGES: { name: string; url: string; layout?: string; ready: () => Promise<unknown>; offers: string[] }[] = [
   { name: 'the budget page, List', url: `${HOME}/budget`, ready: () => screen.findByRole('region', { name: 'Categories' }),
+    offers: sorted(PANEL, HEADLINE, WHOLE, ['a category row', 'a fold']) },
+  { name: 'the budget page with a category chosen', url: `${HOME}/budget`, ready: async () => { fireEvent.click(await screen.findByRole('row', { name: /^Groceries/ })); await screen.findByRole('complementary', { name: 'About Groceries' }); },
     offers: sorted(PANEL, HEADLINE, CATEGORY, ['a category row', 'a fold']) },
   { name: 'the budget page, Runway', url: `${HOME}/budget`, layout: 'Runway', ready: () => screen.findByRole('row', { name: /^Pay/ }),
-    offers: sorted(PANEL, HEADLINE, CATEGORY, ['a category row', 'a fold']) },
+    offers: sorted(PANEL, HEADLINE, WHOLE, ['a category row', 'a fold']) },
   { name: 'the budget page, Board', url: `${HOME}/budget`, layout: 'Board', ready: () => waitFor(() => expect(document.querySelector('.tile')).not.toBeNull()),
-    offers: sorted(PANEL, HEADLINE, CATEGORY, ['a category tile', 'a fold']) },
+    offers: sorted(PANEL, HEADLINE, WHOLE, ['a category tile', 'a fold']) },
   { name: 'a cash account', url: `${HOME}/accounts/everyday`, ready: () => screen.findByRole('heading', { name: 'Everyday' }), offers: sorted(PANEL, REGISTER) },
   { name: 'a loan', url: `${HOME}/accounts/mortgage`, ready: () => screen.findByRole('heading', { name: 'Home loan' }),
     offers: sorted(PANEL, REGISTER, ['Loan details', 'Simulate']) },
@@ -159,7 +163,9 @@ describe('a person who can only view a budget', () => {
     expect(offered()).toEqual(offers);
 
     const rows = () => [...document.querySelectorAll('.reg tbody tr, tr.row, .tile, .trk tbody tr')];
-    const chosen = document.querySelector('tr.row.sel, .tile.sel');
+    const onBudget = document.querySelector('tr.row, .tile') !== null;
+    const SEL = 'tr.row.sel, .tile.sel';
+    const chosen = document.querySelector(SEL);
     const panel = new Set<string>();
     for (const row of rows()) {
       worry(row);
@@ -167,15 +173,16 @@ describe('a person who can only view a budget', () => {
     }
     // Every category's panel, a card's, a loan's, a parent's and the monthly buffer's among them, only reads.
     expect(document.querySelector('.detail .edit')).toBeNull();
-    panel.delete('a latest transaction');
-    expect([...panel].sort()).toEqual(chosen ? ['About priority', 'About the monthly buffer', 'Where it comes from$203.33'] : []);
+    for (const own of ['a latest transaction', '‹ Whole budget', 'a line of the whole budget', 'About these figures']) panel.delete(own);
+    expect([...panel].sort()).toEqual(onBudget ? ['About priority', 'About the monthly buffer', 'Where it comes from$203.33'] : []);
     for (const cell of document.querySelectorAll('.reg tbody td, tr.row td, .trk tbody td')) fireEvent.click(cell);
     for (const link of document.querySelectorAll('.acct a')) expect(fireEvent.contextMenu(link)).toBe(true);
     const places = [document.body, rows()[0], document.querySelector('tr.cur'), document.querySelector('.acct:not(.all) a')];
     for (const on of places) if (on) press(on);
-    if (chosen) fireEvent.click(chosen);
-    // Last, so no Escape has closed what a click might open.
-    else if (rows()[0]) worry(rows()[0] as Element);
+    // Last, so no Escape has closed what a click might open; on the budget page, back to what was chosen (a click clears a chosen row).
+    if (rows()[0]) worry(rows()[0] as Element);
+    const now = onBudget ? document.querySelector(SEL) : null;
+    if (onBudget && now !== chosen) fireEvent.click((chosen ?? now) as Element);
     await settled();
     expect(document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], .editing, .move-box, .selbar')).toBeNull();
     expect(offered()).toEqual(offers);

@@ -18,10 +18,11 @@ public sealed record MergeCategoryInput(Guid? IntoId, int? ExpectedTransactions 
 
 /// <summary>
 /// What happens to the merged category's need: it has none; it moves to the target; or it is removed, because the target keeps
-/// its own, because the target takes no need (a card's payment category, the flagged monthly buffer), or because it is a
-/// need by a date that does not repeat and the target is a loan's repayment, which takes a need but never a one-off.
+/// its own, because the target takes no need (a card's payment category, the flagged monthly buffer), because it is a
+/// need by a date that does not repeat and the target is a loan's repayment, which takes a need but never a one-off, or because
+/// the target is savings and it is not one savings takes (<see cref="SavingsRule"/>).
 /// </summary>
-public enum MergeNeed { None, Moves, TargetKeepsOwn, TargetTakesNone, TargetTakesNoOneOff }
+public enum MergeNeed { None, Moves, TargetKeepsOwn, TargetTakesNone, TargetTakesNoOneOff, TargetIsSavings }
 
 /// <summary>
 /// What a merge moves (or moved): <see cref="TransactionCount"/> transactions (a split counts once, however many of its lines
@@ -153,6 +154,7 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
             : targetHasNeed ? MergeNeed.TargetKeepsOwn
             : await OneNeed.WhyCannotTakeAsync(db, target) is not null ? MergeNeed.TargetTakesNone
             : await OneOffIntoLoanAsync(source, target) ? MergeNeed.TargetTakesNoOneOff
+            : await SavingsRule.RefusalForStoredAsync(db, target.Priority, target.Kind, source.Id) is not null ? MergeNeed.TargetIsSavings
             : MergeNeed.Moves;
 
         var view = new MergeView(source.Id, target.Id, tops.Count, tops.Count(t => t.State == TransactionState.Reconciled), allocations.Count, need);

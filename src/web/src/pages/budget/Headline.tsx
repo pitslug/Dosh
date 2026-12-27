@@ -1,128 +1,43 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { api, ApiError, errorText } from '../../api';
 import type { BudgetMonth, IsoMonth, Mode } from '../../api/types';
-import { findCategory, nextPay, uncategorisedSpend } from '../../budget/logic';
-import { fundAnswerMessage, fundSources, untilPayMessage, type FundPick } from '../../budget/fundChoices';
+import { nextPay, uncategorisedSpend } from '../../budget/logic';
 import { dayText, monthName, WEEKDAY_NAME, weekdayPlural } from '../../dates';
-import { DAYS_OF_CASH_TIP, FUND_TOOLTIP, L, UNDO_TEXT, UNTIL_PAY_TOOLTIP } from '../../labels';
+import { DAYS_OF_CASH_TIP, FUND_TOOLTIP, L, UNTIL_PAY_TOOLTIP } from '../../labels';
 import { InfoTip } from '../../ui/InfoTip';
 import { MonthLine } from './MonthLine';
-import { budgetUndoPage } from '../../register/undo';
-import { useUndoHistory } from '../../shell/UndoProvider';
 import type { UndoControls } from '../../shell/useUndoControls';
 import { UndoButtons } from '../../ui/UndoButtons';
 import { formatMoney } from '../../money';
-import { keys, useInvalidateMoney } from '../../queries';
-import { useQueryClient } from '@tanstack/react-query';
 import { budgetPath } from '../../budgets/paths';
 import { useMayEdit } from '../../budgets/access';
 import { useOpenWindow } from '../../windows/BudgetWindows';
 import { Seg } from '../../ui/Seg';
-import { useToast } from '../../ui/Toast';
-import type { WriteTarget } from '../../budget/target';
 import { LAYOUTS, type BudgetView } from './useBudgetView';
-import { FundBox } from './FundBox';
-import { holdRepeat } from '../../ui/heldKeys';
+import type { FundPress } from './useFundPress';
 
 const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (readonly [Mode, string])[];
 
-const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.scale}|${t.mode}` : null);
-
-function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
-  const toast = useToast();
-  const invalidate = useInvalidateMoney();
-  const history = useUndoHistory();
+/**
+ * What this month still needs. Fund it is a line of the fact, as the other facts' links are, so every fact is one height (owner,
+ * 3 December 2026); its accessible name is the visible label and the tooltip only a description. Drawn whenever anything is
+ * underfunded: with too little unallocated, the box asks before going below zero.
+ */
+function Underfunded({ fund }: { fund: FundPress }) {
   const mayEdit = useMayEdit();
-  const [busy, setBusy] = useState(false);
-  // What the last run left short stays on screen, since a toast is gone before a list can be read.
-  const [note, setNote] = useState('');
-  // Both figures are the server's (SPEC 4.6): the client sums and caps nothing.
-  const { underfundedCents: totalCents, fromUnallocatedCents } = data.fund;
-  // The open Fund box and the button that opened it (focus goes back to it), only while the write target is the one it
-  // was opened on and something is still underfunded; otherwise it is gone for good, as the move box is.
-  const [box, setBox] = useState<{ key: string | null; anchor: HTMLElement } | null>(null);
-  const key = targetKey(target);
-  const stale = box !== null && (box.key !== key || !totalCents);
-  const openBox = box && !stale ? box : null;
-  useEffect(() => { if (stale) setBox(null); }, [stale]);
-  const closeBox = useCallback((keepFocus = false) => {
-    if (!keepFocus) box?.anchor.focus();
-    setBox(null);
-  }, [box]);
-  // A press that funds everything takes Fund it away with the focus on it: the focus then goes to this fact, which now
-  // says nothing is underfunded, rather than to the page. Only when the focus was lost; never taken from elsewhere.
   const nothingFact = useRef<HTMLDivElement>(null);
-  // Set when a run's refresh has landed showing nothing underfunded; acted on once the figures on screen say so too.
-  const qc = useQueryClient();
-  const [refocus, setRefocus] = useState(false);
-  useEffect(() => {
-    if (!refocus || totalCents) return;
-    setRefocus(false);
-    const lost = !document.activeElement || document.activeElement === document.body;
-    if (lost) nothingFact.current?.focus();
-  }, [refocus, totalCents]);
-  if (!totalCents) {
+  if (!fund.totalCents) {
     return (
       <div className="fact" ref={nothingFact} tabIndex={-1}>
         <span>{L.underfunded}</span><b style={{ color: 'var(--ok)' }}>Nothing</b><span>every need is met</span>
       </div>
     );
   }
-  const label = 'Fund it';
-  function press(anchor: HTMLElement) {
-    if (!target || busy) return;
-    setRefocus(false);
-    if (openBox) return closeBox();
-    // Unallocated covers it all: funded at once, as before. Otherwise the box asks.
-    if (fromUnallocatedCents === totalCents) void fund({ belowZero: false });
-    else setBox({ key, anchor });
-  }
-  async function fund({ belowZero, source }: FundPick) {
-    if (!target) return;
-    setBusy(true);
-    setNote('');
-    try {
-      const { budgetId, month, scale, mode } = target;
-      const forBudget = api.forBudget(budgetId);
-      // One step for the whole call, named by the server's count of categories it funded and the source (SPEC 4.14).
-      const r = await history.track(budgetUndoPage(budgetId),
-        () => (source ? forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero, source.id) : forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero)),
-        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month), source?.name) }));
-      const message = fundAnswerMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
-      await invalidate(target.budgetId);
-      // Judged on the refresh that has just landed in the cache (the screen draws it next), never on the write's answer:
-      // if an undo or another change left something underfunded, nothing waits to take the focus later.
-      const landed = qc.getQueryData<BudgetMonth>(keys.budget(budgetId, month, scale, mode));
-      setRefocus(landed?.fund.underfundedCents === 0);
-      // An undo of this very step, accepted while the refresh was on its way, has had its say: these words would follow
-      // it and describe a funding that is no longer there.
-      if (r.undoStepId && history.wasUndone(r.undoStepId)) return;
-      toast(message);
-      if (r.leftShort.length) setNote(message);
-    } catch (e) {
-      toast(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <div className="fact">
-      <span>{L.underfunded}</span><b>{formatMoney(totalCents)}</b>
-      {/* A line of the fact, as the other facts' links are, so every fact is one height (owner, 3 December 2026). The
-          accessible name is the visible label; the tooltip is only a description. A button whenever anything is
-          underfunded: with too little unallocated, the box asks before going below zero. aria-disabled while a run is
-          in flight, so the focus the box gives back stays on it. */}
-      {mayEdit && <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
-        aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
-        // The second click of a double click would close the box the first opened (or fund again): ignored.
-        onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
-        aria-label={label} title={FUND_TOOLTIP}>{label}</button>}
-      {openBox && (
-        <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
-          onClose={closeBox} onConfirm={(pick) => { closeBox(); void fund(pick); }} />
-      )}
-      {note && <small className="fundnote" role="status">{note}</small>}
+      <span>{L.underfunded}</span><b>{formatMoney(fund.totalCents)}</b>
+      {mayEdit && <button {...fund.button('headline', () => nothingFact.current)} className="linkbtn" aria-label="Fund it" title={FUND_TOOLTIP}>Fund it</button>}
+      {fund.note && <small className="fundnote" role="status">{fund.note}</small>}
     </div>
   );
 }
@@ -130,92 +45,25 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
 /**
  * Fund until next pay (owner, 6 December 2026; SPEC 4.9), beside Underfunded, drawn as it is: "Needed before {day}", the
  * total, and "Fund until next pay", shown whenever the server offers it (`fund.untilPay`, today's month with a pay set up);
- * with nothing to add it says so, as Underfunded does. Fund behaves as Fund it does: at once when Unallocated covers it
- * all, otherwise the same purse box with this period's figures. Every figure is the server's; the toast and the undo label
- * come from the answer.
+ * with nothing to add it says so, as Underfunded does.
  */
-function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
-  const toast = useToast();
-  const invalidate = useInvalidateMoney();
-  const history = useUndoHistory();
+function UntilPay({ data, fund }: { data: BudgetMonth; fund: FundPress }) {
   const mayEdit = useMayEdit();
-  const [busy, setBusy] = useState(false);
-  const until = data.fund.untilPay;
-  const [box, setBox] = useState<{ key: string | null; anchor: HTMLElement } | null>(null);
-  const key = targetKey(target);
-  const stale = box !== null && (box.key !== key || !until?.totalCents);
-  const openBox = box && !stale ? box : null;
-  useEffect(() => { if (stale) setBox(null); }, [stale]);
-  const closeBox = useCallback((keepFocus = false) => {
-    if (!keepFocus) box?.anchor.focus();
-    setBox(null);
-  }, [box]);
-  // As Underfunded: a press that funds everything takes Fund away with the focus on it, so the focus goes to this fact, now
-  // saying it is funded; only when the focus was lost, never taken from elsewhere.
   const fundedFact = useRef<HTMLDivElement>(null);
-  const qc = useQueryClient();
-  const funded = !!until && until.totalCents <= 0;
-  const [refocus, setRefocus] = useState(false);
-  useEffect(() => {
-    if (!refocus || !funded) return;
-    setRefocus(false);
-    const lost = !document.activeElement || document.activeElement === document.body;
-    if (lost) fundedFact.current?.focus();
-  }, [refocus, funded]);
+  const until = data.fund.untilPay;
   if (!until) return null;
   const label = <span>Needed before {dayText(until.payDate)}</span>;
-  if (funded) {
+  if (fund.totalCents <= 0) {
     return (
       <div className="fact untilpay" ref={fundedFact} tabIndex={-1}>
         {label}<b style={{ color: 'var(--ok)' }}>Nothing</b><span>funded until next pay</span>
       </div>
     );
   }
-  const { totalCents, fromUnallocatedCents } = until;
-  function press(anchor: HTMLElement) {
-    if (!target || busy) return;
-    if (openBox) return closeBox();
-    if (fromUnallocatedCents === totalCents) void fund({ belowZero: false });
-    else setBox({ key, anchor });
-  }
-  async function fund({ belowZero, source }: FundPick) {
-    if (!target) return;
-    setBusy(true);
-    setRefocus(false);
-    try {
-      const { budgetId, month, mode } = target;
-      const forBudget = api.forBudget(budgetId);
-      // One step for the whole call, named by the server's count of categories it funded and the source (SPEC 4.14).
-      const r = await history.track(budgetUndoPage(budgetId),
-        () => (source ? forBudget.fundUntilPay(month, mode, belowZero, source.id) : forBudget.fundUntilPay(month, mode, belowZero)),
-        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.fundedUntilPay(answer.funded.length, source?.name) }));
-      const message = untilPayMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
-      await invalidate(budgetId);
-      // Judged on the refresh that has just landed, as Underfunded does, so no flag waits to take the focus later.
-      const landed = qc.getQueryData<BudgetMonth>(keys.budget(budgetId, month, target.scale, mode));
-      setRefocus(landed?.fund.untilPay?.totalCents === 0);
-      if (r.undoStepId && history.wasUndone(r.undoStepId)) return;
-      toast(message);
-    } catch (e) {
-      toast(errorText(e));
-      // A refusal (no pay any more, another month, a clash) means the offer on screen is stale: read the budget again.
-      if (e instanceof ApiError && e.status === 409) await invalidate(target.budgetId);
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <div className="fact untilpay">
-      {label}<b>{formatMoney(totalCents)}</b>
-      {mayEdit && <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
-        aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
-        onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
-        title={UNTIL_PAY_TOOLTIP}>Fund until next pay</button>}
-      {openBox && (
-        <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
-          heading={`Fund ${formatMoney(totalCents)} until next pay`}
-          onClose={closeBox} onConfirm={(pick) => { closeBox(); void fund(pick); }} />
-      )}
+      {label}<b>{formatMoney(fund.totalCents)}</b>
+      {mayEdit && <button {...fund.button('headline', () => fundedFact.current)} className="linkbtn" title={UNTIL_PAY_TOOLTIP}>Fund until next pay</button>}
     </div>
   );
 }
@@ -265,8 +113,8 @@ function NowLine({ data, view }: { data: BudgetMonth; view: BudgetView }) {
  * hairlines: Unallocated; what still wants funding; Funded ahead and Days of cash; Next pay. Below, the month at the left,
  * Now's line beside it, and the table's controls at the right. Plan's band is the page's (`ModeBar`), under both rows.
  */
-export function Headline({ data, target, month, view, onView, currentMonth, onMonth, undo, layoutSwitch = true, modeSwitch = true }: {
-  data: BudgetMonth; target: WriteTarget | null; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
+export function Headline({ data, fundMonth, fundUntilPay, month, view, onView, currentMonth, onMonth, undo, layoutSwitch = true, modeSwitch = true }: {
+  data: BudgetMonth; fundMonth: FundPress; fundUntilPay: FundPress; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
   currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void;
   /** Undo and Redo, as icons before the layout switch (SPEC 4.14, 4.30). */
   undo: UndoControls;
@@ -286,8 +134,8 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
             <div className={'unalloc ' + (u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos')}><span>{L.unallocated}</span><b>{formatMoney(u)}</b></div>
           </div>
           <div className="hlg">
-            <Underfunded data={data} target={target} />
-            <UntilPay data={data} target={target} />
+            <Underfunded fund={fundMonth} />
+            <UntilPay data={data} fund={fundUntilPay} />
             <Uncategorised budgetId={data.budgetId} cents={data.uncategorisedCents} />
           </div>
           <div className="hlg">

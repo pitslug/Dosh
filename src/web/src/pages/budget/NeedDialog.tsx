@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, ApiError, errorText } from '../../api';
-import type { BudgetCategory, CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedPreview, NeedPreviewRepeat, NeedWrite, Priority } from '../../api/types';
+import type { BudgetCategory, CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedPreview, NeedPreviewRepeat, NeedWrite, SpendingPriority } from '../../api/types';
 import { loanNeedWarnings } from '../../budget/logic';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, dayYearText, numericDate, parseDateEntry } from '../../dates';
-import { L, PRIORITY_OPTION } from '../../labels';
+import { L, PRIORITY_LINE, PRIORITY_OPTION } from '../../labels';
 import { formatMoney, parseAmountEntry } from '../../money';
 import { useInvalidatePlan } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
+import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import { DateBox } from '../account/DateBox';
-import { dropsStored, everyMonthsOf, initialValues, needBody, removesStored, saveFromMonths, scheduleUntouched, type NeedFormValues, type Repeat } from './needForm';
+import { dropsStored, everyMonthsOf, initialValues, needBody, removesStored, saveFromMonths, scheduleUntouched, type NeedFormValues, type Repeat, type SaveKind } from './needForm';
 import { Field } from './ScheduleFields';
 
 const KIND_TEXT: Record<NeedChoice, string> = {
   none: 'Nothing', weekly: 'Each week', fortnightly: 'Each fortnight', monthly: 'Each month', byDate: 'By a date',
 };
 const KINDS = Object.keys(KIND_TEXT) as NeedChoice[];
+const SIDES = [['spend', 'Spending'], ['save', 'Savings']] as const;
+const SAVE_KINDS: readonly SaveKind[] = ['weekly', 'fortnightly', 'monthly', 'none'];
 
 /** The two ways a need treats money left over, in the owner's words. */
 const MODE_LABEL: Record<NeedMode, string> = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
@@ -197,7 +200,9 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
   const toast = useToast();
   const invalidate = useInvalidatePlan();
 
-  const kind = v.kind;
+  // On the savings side the need is what savings says: never by a date, so nothing below asks about dates.
+  const saves = v.side === 'save';
+  const kind: NeedChoice = saves ? v.saveKind : v.kind;
   const body = needBody(read, v, today());
   // The body with the amount set aside: what the schedule would be whatever the amount box holds.
   const shape = needBody(read, v, today(), 0);
@@ -272,7 +277,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     try {
       await api.forBudget(budgetId).setNeed(c.id, sent);
       // Saved: the window closes at once and the page behind refreshes on its own.
-      toast(`${c.name}: ${sent.kind === 'none' ? 'needs nothing now' : 'saved'}`);
+      toast(`${c.name}: ${sent.kind === 'none' && sent.priority !== 'savings' ? 'needs nothing now' : 'saved'}`);
       sending.current = false;
       onClose();
       void invalidate(budgetId);
@@ -298,6 +303,8 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     if (!e.repeat) void save();
   }
 
+  // Only an ordinary category that may hold a need can be savings (SPEC 4.46).
+  const mayBeSavings = mayHold && c.kind === 'normal';
   const kinds = mayHold ? KINDS : (['none'] as NeedChoice[]);
   // Months between dates, for the top up hint only (display): a kept stored repeat says it with its read's everyMonths.
   const monthsApart = v.repeat === 'stored' ? rb?.everyMonths ?? 1 : everyMonthsOf(v) ?? 1;
@@ -335,18 +342,43 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
   const said = preview.state === 'ready' ? sentence(preview.preview) : null;
   const warned = warning && warning.body === JSON.stringify(body) ? warning.words : null;
 
+  const title = saves ? `What ${c.name} saves` : `What ${c.name} needs`;
+
   return (
-    <Dialog label={`What ${c.name} needs`} onClose={close}>
+    <Dialog label={title} onClose={close}>
       <div onKeyDown={keyDown} style={{ display: 'contents' }}>
-        <h2>What {c.name} needs</h2>
+        <h2>{title}</h2>
         {!mayHold && <p className="warnbox">{read.mayHoldDetail ?? `${c.name} cannot hold a need. Choose Nothing to remove it.`}</p>}
         {read.unreadable && <p className="warnbox">This need could not be read; set it again.</p>}
-        <Field id="nd-kind" label={L.needed}>
+        {mayBeSavings && (
+          <div className="field sm">
+            <span className="lbl" aria-hidden="true">For</span>
+            <Seg label="For" options={SIDES} value={v.side} onChange={(side) => { setError(''); set('side', side); }} />
+          </div>
+        )}
+        {saves && (
+          <>
+            <div className="two">
+              {kind !== 'none' && (
+                <Field id="nd-save" label="Save">
+                  <input id="nd-save" inputMode="decimal" placeholder="0.00" value={v.saveAmount} onChange={(e) => set('saveAmount', e.target.value)} />
+                </Field>
+              )}
+              <Field id="nd-often" label="How often">
+                <select id="nd-often" value={v.saveKind} onChange={(e) => set('saveKind', e.target.value as SaveKind)}>
+                  {SAVE_KINDS.map((k) => <option key={k} value={k}>{k === 'none' ? 'No set amount' : KIND_TEXT[k]}</option>)}
+                </select>
+              </Field>
+            </div>
+            <p className="quiet">{PRIORITY_LINE.savings.about}</p>
+          </>
+        )}
+        {!saves && <Field id="nd-kind" label={L.needed}>
           <select id="nd-kind" value={kind} onChange={(e) => set('kind', e.target.value as NeedChoice)}>
             {kinds.map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}
           </select>
-        </Field>
-        {kind !== 'none' && kind !== 'byDate' && (
+        </Field>}
+        {!saves && kind !== 'none' && kind !== 'byDate' && (
           <Field id="nd-amount" label="Amount">
             <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={v.amount} onChange={(e) => set('amount', e.target.value)} />
           </Field>
@@ -409,15 +441,15 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
             </div>
           </>
         )}
-        {kind !== 'none' && (
+        {!saves && kind !== 'none' && (
           <div className="field sm oneline">
             <label htmlFor="nd-priority">If money is short</label>
-            <select id="nd-priority" value={v.priority} onChange={(e) => set('priority', e.target.value as Priority)}>
-              {(Object.keys(PRIORITY_OPTION) as Priority[]).map((p) => <option key={p} value={p}>{PRIORITY_OPTION[p]}</option>)}
+            <select id="nd-priority" value={v.priority} onChange={(e) => set('priority', e.target.value as SpendingPriority)}>
+              {(Object.keys(PRIORITY_OPTION) as SpendingPriority[]).map((p) => <option key={p} value={p}>{PRIORITY_OPTION[p]}</option>)}
             </select>
           </div>
         )}
-        {kind !== 'none' && (
+        {!saves && kind !== 'none' && (
           <fieldset className="modes">
             <legend>Money left over</legend>
             {MODES.map((m) => (

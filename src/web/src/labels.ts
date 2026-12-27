@@ -399,11 +399,12 @@ export const MERGE_TEXT = {
   go: 'Yes, merge',
   keep: 'Cancel',
   /** The question, from the preview's counts only. */
-  ask: (name: string, into: string, moves: string, reconciled: number, need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff') =>
+  ask: (name: string, into: string, moves: string, reconciled: number, need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff' | 'targetIsSavings') =>
     `Merge ${name} into ${into}? ${moves}`
     + (reconciled === 0 ? '' : reconciled === 1 ? ' 1 of the transactions is reconciled and stays reconciled.' : ` ${reconciled} of the transactions are reconciled and stay reconciled.`)
     + (need === 'moves' ? ` Its need moves to ${into}.` : need === 'targetKeepsOwn' ? ` Its need is removed: ${into} keeps its own.` : need === 'targetTakesNone' ? ` Its need is removed: ${into} takes no need.`
-      : need === 'targetTakesNoOneOff' ? ` Its need is removed: ${into} is a loan's repayment, which repeats, so it takes no need that does not repeat.` : '')
+      : need === 'targetTakesNoOneOff' ? ` Its need is removed: ${into} is a loan's repayment, which repeats, so it takes no need that does not repeat.`
+      : need === 'targetIsSavings' ? ` Its need is removed: ${into} is savings, which takes only an amount set aside each week, fortnight or month.` : '')
     + ` ${name} is then deleted. This cannot be undone.`,
   /** What moves: transactions and the months of allocations, or that there is nothing to move. */
   moves: (name: string, into: string, transactions: number, months: number) => {
@@ -451,16 +452,36 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
 
 /**
  * "If money is short": the priority choices, the list marker (important shows none) and the explain panel's line, whose
- * meaning sits behind an i icon. Important, the default, has no line.
+ * meaning sits behind an i icon. Important, the default, has no line. Savings is not a choice here: it is the need window's other side
+ * (SPEC 4.46), and its row already says "Saving".
  */
 export const PRIORITY_OPTION = { critical: 'Critical: fund this first', important: 'Important', flexible: 'Flexible: fund this last' } as const;
-export const PRIORITY_MARK = { critical: 'critical', important: '', flexible: 'flexible' } as const;
+export const PRIORITY_MARK = { critical: 'critical', important: '', flexible: 'flexible', savings: '' } as const;
 export const PRIORITY_LINE = {
   critical: { name: 'Critical', about: 'Funded first when money is short.' },
   important: null,
-  flexible: { name: 'Flexible', about: 'Funded last when money is short.' },
+  flexible: { name: 'Flexible', about: 'The last of your spending to be funded when money is short.' },
+  savings: { name: 'Savings', about: 'Funded last. The balance builds and never lowers the amount.' },
 } as const;
 export const PRIORITY_ABOUT_LABEL = 'About priority';
+
+const countOf = (n: number) => `${n} ${n === 1 ? 'category' : 'categories'}`;
+/** The whole budget's panel, shown while no category is chosen (owner, 27 December 2026; SPEC 4.46). Every figure and count in it is the server's. */
+export const WHOLE_BUDGET_TEXT = {
+  back: '‹ Whole budget',
+  level: { critical: 'Critical', important: 'Important', flexible: 'Flexible', noNeed: 'No need set', savings: 'You save' },
+  aboutSoFar: 'So far: what is entered for this month.',
+  aboutMonth: (short: string, month: string) => `${short}: what came in, was spent and was put away in ${month}.`,
+  aboutPlan: 'Plan: your pay and needs over a year, averaged to a month.',
+  aboutAverage: (months: number) => (months === 0 ? 'Average: starts after your first whole month.'
+    : `Average: what really happened, a month, over the last ${months === 1 ? 'whole month' : `${months} whole months`}.`),
+  planOver: (amount: string) => `Plan is over by ${amount} a month.`,
+  overspent: (n: number) => `${countOf(n)} overspent`,
+  short: (n: number) => `${countOf(n)} short`,
+  met: 'Every need is met',
+  fund: (month: string | null, amount: string) => `Fund ${month ?? 'this month'}: ${amount}`,
+  fundUntilPay: (amount: string) => `Fund until next pay: ${amount}`,
+} as const;
 /** Fund until next pay's link (owner, 6 December 2026): the accessible name is its label; this is only a description. */
 /** The (i) beside Days of cash on the budget page (SPEC 4.30). */
 export const DAYS_OF_CASH_TIP = 'Cash held, less what you owe on cards, divided by what you spent a day on average over the last 90 days.';

@@ -1,5 +1,6 @@
 // Invented data for developing without the API. Names and figures are the
 // mock-ups' (mockups/assets/common.js and txns.js); none of it is real.
+import type { FixtureAverages } from './wholeBudget';
 import type { Account, CategoryChoice, CategoryKind, PayeeRuleKind, LoanRateRequest, LoanTerms, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
 
 /** Thursday 10 December 2026, the day the mock-ups show. */
@@ -217,6 +218,8 @@ export interface BudgetSeed {
   accounts: SeedAccount[];
   unallocated: number;
   priorities: [string, Priority][];
+  /** The whole-budget panel's invented averages (SPEC 4.46); left out, the budget has no whole month yet. */
+  averages?: FixtureAverages;
   weekCountWeekday: Weekday;
   /** Other names payees answer to (SPEC 4.12), as [payee's name, other name]. */
   otherPayeeNames?: [string, string][];
@@ -239,7 +242,8 @@ export function householdSeed(): BudgetSeed {
     unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', bufferIds: [FIXTURE_BUFFER_ID],
     otherPayeeNames: [['Harvest Lane Grocer', 'HARVEST LANE GROCER 0417'], ['Harvest Lane Grocer', 'Harvest Lane Gr Bayside'], ['Southern Mobile', 'STHN MOBILE PTY']],
     unusedPayees: ['Driftwood Picture Framers'],
-    priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']],
+    priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible'], ['buffer', 'savings']],
+    averages: { months: 12, incomeCents: 1_298_000, byCategory: { groceries: 129_600, eating: 68_000, fuel: 37_600, household: 24_000, 'monthly-buffer': 0 } },
   };
 }
 

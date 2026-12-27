@@ -7,6 +7,11 @@ describe('the merge question', () => {
     expect(words).toContain("Its need is removed: Car loan is a loan's repayment, which repeats, so it takes no need that does not repeat.");
     expect(words).not.toContain('takes no need.');
   });
+
+  it('says a savings category takes only an amount set aside', () => {
+    expect(MERGE_TEXT.ask('Groceries', 'Rainy day', '', 0, 'targetIsSavings'))
+      .toContain('Its need is removed: Rainy day is savings, which takes only an amount set aside each week, fortnight or month.');
+  });
 });
 
 // Every reason code the import planner can put on a listed item, copied from src/Api/Import/ImportPlanner.cs (its Item,

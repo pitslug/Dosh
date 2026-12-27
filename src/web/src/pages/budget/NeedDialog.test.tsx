@@ -922,3 +922,65 @@ describe('a loan’s repayment', () => {
     expect(put).not.toHaveBeenCalled();
   });
 });
+
+describe('Spending or Savings (owner, 27 December 2026; SPEC 4.46)', () => {
+  const side = (name: string) => within(screen.getByRole('group', { name: 'For' })).getByRole('button', { name });
+
+  it('a savings category opens on Savings, asking only how much and how often, and an unedited Save changes nothing', async () => {
+    const before = await home().getNeed('buffer');
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('buffer'));
+    expect(screen.getByRole('dialog', { name: 'What Rainy day saves' })).toBeTruthy();
+    expect(side('Savings').getAttribute('aria-pressed')).toBe('true');
+    expect(input('Save').value).toBe('200.00');
+    expect([...select('How often').options].map((o) => o.textContent)).toEqual(['Each week', 'Each fortnight', 'Each month', 'No set amount']);
+    for (const gone of ['Needed', 'If money is short', 'Amount']) expect(screen.queryByLabelText(gone)).toBeNull();
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(await home().getNeed('buffer')).toEqual(before);
+  });
+
+  it('a category becomes savings with one write, which closes the window; back on Spending the form is as it was', async () => {
+    const put = vi.spyOn(home(), 'setNeed');
+    const onClose = vi.fn();
+    await open(await category('groceries'), onClose);
+    const was = input('Amount').value;
+    fireEvent.click(side('Savings'));
+    fireEvent.change(input('Save'), { target: { value: '55' } });
+    fireEvent.click(side('Spending'));
+    expect(input('Amount').value).toBe(was);
+    fireEvent.click(side('Savings'));
+    expect(input('Save').value).toBe('55');
+    fireEvent.change(select('How often'), { target: { value: 'fortnightly' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(sent(put)).toMatchObject({ kind: 'fortnightly', amountCents: 5500, mode: 'setAside', priority: 'savings', byDate: null });
+  });
+
+  it('no set amount takes the amount box away and keeps the category savings', async () => {
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('buffer'));
+    fireEvent.change(select('How often'), { target: { value: 'none' } });
+    expect(screen.queryByLabelText('Save')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(sent(put)).toMatchObject({ kind: 'none', priority: 'savings' });
+  });
+
+  it('is not asked of a loan’s repayment, a card’s payment category or the monthly buffer, which are never savings here', async () => {
+    for (const id of ['homeloan', 'cardpay', 'monthly-buffer']) {
+      await open(await category(id));
+      expect(screen.queryByRole('group', { name: 'For' }), id).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('says before Save that a need by a date is removed when the category becomes savings', async () => {
+    await open(await category('insurance'));
+    expect(screen.queryByText(/^Saving this removes the amount by a date/)).toBeNull();
+    fireEvent.click(side('Savings'));
+    expect(screen.getByText(/^Saving this removes the amount by a date/)).toBeTruthy();
+  });
+});

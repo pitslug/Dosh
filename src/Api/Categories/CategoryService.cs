@@ -193,11 +193,14 @@ public sealed class CategoryService(AppDbContext db)
         if (input.HoldExistingAs is not null && input.ParentId is null) throw HoldNeedsParent();
         var parentIdToUse = input.ParentId;
         int? holdingOrder = null;
+        // Money put away in a line item of a savings category is still saved (docs/SPEC.md 4.46).
+        var priority = CategoryPriority.Important;
         if (input.ParentId is Guid parentId)
         {
             var parent = await db.Set<Category>().FindAsync(parentId) ?? throw ApiProblem.BadInput($"There is no category with id {parentId}.");
             await CategoryRules.RequireCanHoldItemsAsync(db, parent, input.HoldExistingAs is not null);
             if (parent.GroupId != groupId) throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
+            if (parent.Priority == CategoryPriority.Savings) priority = CategoryPriority.Savings;
             if (input.HoldExistingAs is not null)
             {
                 parentIdToUse = (await HoldExistingAsync(parent, input.HoldExistingAs, name)).Id;
@@ -208,15 +211,16 @@ public sealed class CategoryService(AppDbContext db)
 
         var sortOrder = input.SortOrder ?? holdingOrder
             ?? (await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == input.ParentId).MaxAsync(c => (int?)c.SortOrder) ?? -1) + 1;
-        var category = new Category { GroupId = groupId, ParentId = parentIdToUse, Name = name, Kind = CategoryKind.Normal, SortOrder = sortOrder };
+        var category = new Category { GroupId = groupId, ParentId = parentIdToUse, Name = name, Kind = CategoryKind.Normal, Priority = priority, SortOrder = sortOrder };
         db.Add(category);
         await db.SaveChangesAsync();
         return await ViewAsync(category);
     }
 
     /// <summary>
-    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level) or moves to another group
-    /// runs in one serialisable transaction, from the check to the save: two names or two buffers cannot both pass, a category
+    /// A patch that renames, nominates the monthly buffer, changes the priority, moves under a parent (or to the top level) or moves
+    /// to another group runs in one serialisable transaction, from the check to the save: two names or two buffers cannot both pass, a
+    /// category cannot become savings while a need it does not take is being saved (<see cref="SavingsRule"/>), a category
     /// gaining a line item cannot race a row or an import landing on it, and a category moved into a group cannot race that
     /// group's delete into a refused save. Any other patch runs as before. A patch never hides a category (owner, 21 December
     /// 2026): <c>isHidden: true</c> is refused (<see cref="HideThroughHideWords"/>); Hide (<c>POST /budget/{month}/hide</c>) is the
@@ -225,7 +229,7 @@ public sealed class CategoryService(AppDbContext db)
     public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
         if (patch.Has("isHidden") && patch.Value.IsHidden == true) throw ApiProblem.BadInput(HideThroughHideWords);
-        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Has("groupId") || patch.Value.HoldExistingAs is not null;
+        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("priority") || patch.Has("parentId") || patch.Has("groupId") || patch.Value.HoldExistingAs is not null;
         return serialisable ? await SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : await UpdateInTransactionAsync(id, patch);
     }
 
@@ -260,7 +264,8 @@ public sealed class CategoryService(AppDbContext db)
         bool? buffer = patch.Has("isMonthlyBuffer") ? input.IsMonthlyBuffer ?? throw ApiProblem.BadInput("isMonthlyBuffer cannot be empty.") : null;
         // Only showing again: UpdateAsync refused a hide.
         if (patch.Has("isHidden")) category.IsHidden = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
-        if (patch.Has("priority")) category.Priority = input.Priority ?? throw ApiProblem.BadInput("priority cannot be empty: critical, important or flexible.");
+        if (patch.Has("priority")) category.Priority = input.Priority ?? throw ApiProblem.BadInput("priority cannot be empty: critical, important, flexible or savings.");
+        if (patch.Has("priority") && await SavingsRule.RefusalForStoredAsync(db, category.Priority, category.Kind, category.Id) is { } notSavings) throw ApiProblem.Conflict(notSavings, SavingsRule.Code);
         if (patch.Has("parentId") || patch.Has("groupId")) await MoveAsync(category, patch);
         if (buffer is bool nominate) await SetMonthlyBufferAsync(category, nominate);
 

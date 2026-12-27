@@ -125,13 +125,15 @@ public static class BudgetCopy
         leftOut += bills.Count(b => !StoredShapes.IsReadable(b) && !(b.CategoryId is Guid c && withRow.Contains(c)));
         var shown = OneNeed.ShownByCategory(bills.Where(StoredShapes.IsReadable), readableRows);
 
-        bool MayHold(Guid categoryId) =>
-            kept.TryGetValue(categoryId, out var c) && OneNeed.WhyCannotTake(c.IsMonthlyBuffer, c.Kind, parents.Contains(c.Id)) is null;
+        // Judged as the write would, the savings rule included (docs/SPEC.md 4.46); a null mode is a need by a date.
+        bool MayHold(Guid categoryId, NeedMode? mode) =>
+            kept.TryGetValue(categoryId, out var c) && OneNeed.WhyCannotTake(c.IsMonthlyBuffer, c.Kind, parents.Contains(c.Id)) is null
+            && SavingsRule.Refusal(c.Priority, c.Kind, byDate: mode is null, mode) is null;
 
         var needs = new List<BudgetTemplate.Need>();
         foreach (var row in readableRows)
         {
-            if (MayHold(row.CategoryId) && InBounds(row.AmountCents)) needs.Add(new(row.CategoryId, row.Kind, row.AmountCents, row.Mode));
+            if (MayHold(row.CategoryId, row.Mode) && InBounds(row.AmountCents)) needs.Add(new(row.CategoryId, row.Kind, row.AmountCents, row.Mode));
             else leftOut++;
         }
         var scheduled = new List<BudgetTemplate.Item>();
@@ -139,7 +141,7 @@ public static class BudgetCopy
         {
             // A loan's repayment comes with the loan when it is added (4.43), so it is not one that could not be copied.
             if (byId.TryGetValue(categoryId, out var owner) && owner.Kind == CategoryKind.LoanPayment) continue;
-            if (MayHold(categoryId) && ScheduledCopy(bill, CategoryKind.Normal, today) is { } copy) scheduled.Add(copy);
+            if (MayHold(categoryId, null) && ScheduledCopy(bill, CategoryKind.Normal, today) is { } copy) scheduled.Add(copy);
             else leftOut++;
         }
         foreach (var pay in items.Where(i => i.Kind != ScheduledKind.Bill))

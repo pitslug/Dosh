@@ -338,6 +338,8 @@ public class NeedsByDateTests
             node["fund"]!.AsObject().Remove("untilPay");
             // Getting started ticks its pay step from the pay itself (docs/SPEC.md 4.38): a fact, not a figure.
             node["gettingStarted"]!.AsObject().Remove("pay");
+            // The whole budget's plan (docs/SPEC.md 4.46): what you make and what is left are worked out from the pay itself.
+            foreach (var line in new[] { "make", "leftOver" }) node["wholeBudget"]![line]!.AsObject().Remove("planCents");
             text.Add(node.ToJsonString());
         }
         return string.Join("\n", text);

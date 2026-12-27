@@ -14,16 +14,19 @@ namespace Budgeting.Api.Budget;
 /// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, fund until next pay, runway.</summary>
 public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log, TimeProvider clock)
 {
-    /// <summary>The month as a client gets it, from a read or a write's answer: the one place Days of cash is worked out.</summary>
-    public async Task<BudgetMonthView> MonthAsync(YearMonth month, BudgetMode mode)
+    /// <summary>The month as a client gets it, from a read or a write's answer: the one place Days of cash, Getting started and the whole budget are worked out.</summary>
+    public async Task<BudgetMonthView> MonthAsync(YearMonth viewed, BudgetMode mode)
     {
         var snapshot = await loader.LoadAsync();
-        var computation = BudgetComputation.Run(snapshot, month);
-        return BudgetMonthShaper.Shape(computation, mode) with
+        var computation = BudgetComputation.Run(snapshot, viewed);
+        var month = BudgetMonthShaper.Shape(computation, mode);
+        var lines = Reports.ReportLedger.EveryLine(snapshot);
+        return month with
         {
             BudgetId = current.Required,
-            DaysOfCash = DaysOfCash.For(snapshot),
+            DaysOfCash = DaysOfCash.For(snapshot, lines),
             GettingStarted = GettingStarted.For(snapshot, computation),
+            WholeBudget = WholeBudget.For(snapshot, month, lines),
         };
     }
 

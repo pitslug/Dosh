@@ -286,7 +286,7 @@ Set this and Dosh can tell you what is short, and fill it in one press. Click a 
 | New laptop | By a date, does not repeat | $1,800 |
 
 - **By a date** spreads the cost over the months before it. For council rates of $450 a quarter, Dosh asks for about $150 a month. If the first one is due sooner than that, it asks for more each month until it is paid. Set **Next due** to the next date it has to be paid.
-- **If money is short** says which categories to fill first: critical, important or flexible.
+- **If money is short** says which categories to fill first: critical, important or flexible. Savings are filled last.
 - **Money left over** says what happens to what you don't spend. **Top up to this amount** counts it towards the next time. **Set aside this much every time** keeps it and adds the full amount again, which suits savings.
 
 Some months have five weeks to pay for and some have four. If that makes your weekly and fortnightly amounts jump around, choose a **Monthly buffer** in Budget settings. In short months Dosh asks you to put a little into it. In long months, click it and press **Release** to put that money back in Unallocated for the extra week.

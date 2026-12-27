@@ -11,6 +11,8 @@ import { join } from 'node:path';
 // unbalanced token and invented loan, the one-name refusal the fixture answers as the server does, the monthly buffer's
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
 const MARKERS = [
+  // Savings (SPEC 4.46): the server's refusals, which the client only shows from an answer.
+  'not an amount by a date.', 'Savings is always set aside, never topped up.', 'Only an ordinary category can be savings.',
   // Two-step sign-in (SPEC 4.45): the preview's backup code, and the server's refusals, which the client only shows from an answer.
   'fxtr-bkup-c0de-0000', 'Codes change every 30 seconds and work once.', 'Too many wrong codes. Use a backup code', 'this server has lost the key that protects them',
   'If this app has no box for it, update the app.', 'Turn yours off in your own settings.', 'Two-step sign-in is for people who sign in with a password.',

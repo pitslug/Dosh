@@ -30,6 +30,16 @@ const ctx: TextContext = {
 };
 
 describe('cadenceText', () => {
+  it('says what a savings category puts away, or that it is savings (SPEC 4.46)', () => {
+    const need = (kind: 'weekly' | 'fortnightly' | 'monthly') => ({ kind, amountCents: 30000, mode: 'setAside' as const, scheduledItemId: null });
+    expect(cadenceText(cat({ priority: 'savings', need: need('monthly') }), { ...ctx, savings: true })).toBe('Saving $300 a month');
+    expect(cadenceText(cat({ priority: 'savings', need: need('fortnightly') }), { ...ctx, savings: true })).toBe('Saving $300 a fortnight');
+    expect(cadenceText(cat({ priority: 'savings', need: need('weekly') }), { ...ctx, savings: true })).toBe('Saving $300 a week');
+    expect(cadenceText(cat({ priority: 'savings', need: null }), { ...ctx, savings: true })).toBe('Savings');
+    // The Android app does not ask for it, and says what it always has.
+    expect(cadenceText(cat({ priority: 'savings', need: need('monthly') }), ctx)).toBe('$300 a month');
+  });
+
   it('words each kind of need', () => {
     expect(cadenceText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx)).toBe('$400 a week');
     expect(cadenceText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'topUp', scheduledItemId: null } }), ctx)).toBe('$150 a month');
