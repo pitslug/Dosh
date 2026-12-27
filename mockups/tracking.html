@@ -83,7 +83,7 @@ function facts() {
   ];
 }
 
-/* ---------- the chart: the value held between valuations, a dot at each ---------- */
+/* ---------- the chart: a straight line from each valuation to the next, a dot at each, level from the last to today ---------- */
 function chartSvg(w) {
   const h = 220, L = 64, R = 14, T = 12, B = 26;
   const d0 = isoDays(vals[0].date), d1 = Math.max(isoDays(TODAY_ISO), isoDays(vals[vals.length - 1].date));
@@ -95,7 +95,7 @@ function chartSvg(w) {
   const every = Math.max(1, Math.ceil((yEnd - y0Year + 1) / Math.max(2, Math.floor((w - L - R) / 70))));
   for (let yr = y0Year; yr <= yEnd; yr += every) { const xd = x(Date.UTC(yr, 0, 1) / 864e5); ticks += `<text class="lab" x="${xd}" y="${h - 6}" text-anchor="middle">${yr}</text>`; }
   let path = `M${x(isoDays(vals[0].date))},${y(vals[0].cents)}`;
-  vals.forEach((v, i) => { if (i) path += `H${x(isoDays(v.date))}V${y(v.cents)}`; });
+  vals.forEach((v, i) => { if (i) path += `L${x(isoDays(v.date))},${y(v.cents)}`; });
   path += `H${x(d1)}`;
   const dots = vals.map(v => `<circle class="dot" cx="${x(isoDays(v.date))}" cy="${y(v.cents)}" r="4"><title>${longIso(v.date)}: ${fmt(v.cents)}</title></circle>`).join('');
   return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Value of ${esc(A.name)} from ${monthIso(vals[0].date)} to today: ${fmt(vals[0].cents)} to ${fmt(vals[vals.length - 1].cents)}.">${ticks}<path class="val" d="${path}"/>${dots}</svg>`;
