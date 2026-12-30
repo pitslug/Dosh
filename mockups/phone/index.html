@@ -398,8 +398,7 @@ function found(q) {
   const p = S.sheet, hit = s => s.toLowerCase().includes(q.trim().toLowerCase()), one = (v, name, sub, side) => `<button class="row" data-a="picked" data-v="${esc(v)}"><span><strong>${esc(name)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${side || ''}</button>`;
   if (p.kind === 'payee') { const l = PAYEES.filter(x => hit(x[0])), fresh = q.trim() && !PAYEES.some(x => x[0].toLowerCase() === q.trim().toLowerCase());
     const other = q.trim() ? xferTo(S.add.acct).map(x => xferText(S.add.acct, x.name, S.add.in)).filter(hit) : [];
-    if (other.length) return other.map(w => one(w, w)).join('') + l.map(x => one(x[0], x[0])).join('');
-    return `${q ? '' : `<button class="row" data-a="transfer"><span><strong>Transfer or payment</strong></span>${ICON.right}</button>`}${fresh ? one(q.trim(), `Add \u201c${q.trim()}\u201d`) : ''}${!q ? '<h3 class="sub">Recent</h3>' : ''}${l.map(x => one(x[0], x[0])).join('')}`; }
+    return `${other.map(w => one(w, w)).join('')}${q ? '' : `<button class="row" data-a="transfer"><span><strong>Transfer or payment</strong></span>${ICON.right}</button>`}${fresh && !other.some(w => w.toLowerCase() === q.trim().toLowerCase()) ? one(q.trim(), `Add \u201c${q.trim()}\u201d`) : ''}${!q ? '<h3 class="sub">Recent</h3>' : ''}${l.map(x => one(x[0], x[0])).join('')}`; }
   if (p.kind === 'transfer') return xferTo(S.add.acct).map(x => { const w = xferText(S.add.acct, x.name, S.add.in); return one(w, w, '', `<span>${money(x.bal)}</span>`); }).join('');
   if (p.kind === 'account') return S.accts.filter(x => x.group === 'Cash' || x.group === 'Credit cards').map(x => one(x.name, x.name, '', `<span>${money(x.bal)}</span>`)).join('');
   if (p.kind === 'date') return DAYS.map(x => one(x, when(x), when(x) === day(x) ? '' : day(x))).join('');

@@ -12,15 +12,17 @@ export type Asks = 'choose' | 'transfer' | 'ready';
 export const asks = (t: AllAccountsRow): Asks => (t.needsCategory && !t.tickGivesCategory ? (isWholeTransfer(t) && !takesCategory(t) ? 'transfer' : 'choose') : 'ready');
 export const mayTick = (t: AllAccountsRow) => t.state === 'uncleared' && tickCheck(t) === 'ok';
 
+/** The kinds of account this app knows; any other is left to the website. */
+export const isKnownKind = (a: Account) => ['cash', 'credit', 'loan', 'tracking'].includes(a.group);
+
 /**
  * Whether the app's one form can hold a row. A starting balance, a split it cannot show as it is (`splitShows`) and a transfer
  * with a side missing or an account not among the open ones (`accounts`) are shown and changed on the website, and so is any state
  * or kind of account this app does not know. A tracking account has no rows but a transfer's.
  */
 export function fitsForm(t: AllAccountsRow, accounts: Account[]): boolean {
-  const known = (id: string | null, groups: string[]) => accounts.some((a) => a.id === id && groups.includes(a.group));
-  const plain = ['cash', 'credit', 'loan'], any = [...plain, 'tracking'];
-  return (isWholeTransfer(t) ? known(t.accountId, any) && known(t.transferAccountId, any) : known(t.accountId, plain))
+  const known = (id: string | null) => accounts.find((a) => a.id === id && isKnownKind(a));
+  return (isWholeTransfer(t) ? !!known(t.accountId) && !!known(t.transferAccountId) : (known(t.accountId)?.group ?? 'tracking') !== 'tracking')
     && !t.loneLeg && splitShows(t) && !t.isStartingBalance && ['uncleared', 'cleared', 'reconciled'].includes(t.state);
 }
 export const whyNotHere = (t: AllAccountsRow, accounts: Account[]) =>

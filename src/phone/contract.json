@@ -325,10 +325,20 @@
         {
           "transferAccountId": "{transferAccount}",
           "approveIfReady": true
+        },
+        {},
+        {
+          "payeeName": "{text}",
+          "transferAccountId": null,
+          "categoryId": null,
+          "isIncome": false
         }
       ],
       "answer": {
         "approvedNow": "boolean or null",
+        "paymentLearned": "null or object",
+        "paymentLearned.accountName": "string",
+        "paymentLearned.payeeName": "string",
         "ruleMade": "null or object",
         "ruleMade.payeeName": "string",
         "ruleMade.text": "string",

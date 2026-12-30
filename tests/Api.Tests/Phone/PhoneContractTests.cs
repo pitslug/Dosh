@@ -60,9 +60,10 @@ public sealed class PhoneContractTests
             else if (text.Length > 0) wrong.AddRange(contract.Wrong(call, JsonDocument.Parse(text).RootElement));
         }
 
-        // Naming a bank row's payee makes a rule, which the answer tells.
+        // Naming a bank row's payee makes a rule, and making one a card payment teaches its payee that; the answer tells either.
         var edit = calls.Single(c => c.Method == "PATCH");
-        wrong.AddRange(contract.Wrong(edit, await app.Api.Ok(app.Api.Patch($"/api/transactions/{await FromTheBankAsync(app, data)}", new { payeeName = "Corner Store" }))));
+        wrong.AddRange(contract.Wrong(edit, await app.Api.Ok(app.Api.Patch($"/api/transactions/{await FromTheBankAsync(app, data, "EFTPOS 0417 CORNER")}", new { payeeName = "Corner Store" }))));
+        wrong.AddRange(contract.Wrong(edit, await app.Api.Ok(app.Api.Patch($"/api/transactions/{await FromTheBankAsync(app, data, "CARD PAYMENT 0417")}", new { transferAccountId = data.Card }))));
 
         AssertNone(wrong.Concat(contract.NeverSent(calls)));
     }
@@ -266,7 +267,7 @@ public sealed class PhoneContractTests
         Assert.True(all.Count == 0, "The phone app would break:\n" + string.Join('\n', all));
     }
 
-    private sealed record Data(Guid Everyday, Guid Card, Guid Tracking, Guid Category, Guid OtherCategory);
+    private sealed record Data(Guid Everyday, Guid Card, Guid Loan, Guid Tracking, Guid Category, Guid OtherCategory);
 
     /// <summary>One of everything the app shows. All of it is invented.</summary>
     private static async Task<Data> SeedAsync(FixedDateApp app)
@@ -310,12 +311,14 @@ public sealed class PhoneContractTests
             db.Remove(db.Set<Transaction>().Single(t => t.ImportId == "src:6"));
             await db.SaveChangesAsync();
         });
-        return new Data(everyday, card, tracking, holiday, groceries);
+        return new Data(everyday, card, loan, tracking, holiday, groceries);
     }
 
     private static async Task<(int Status, string Text)> SendAsync(TestApi api, Data data, PhoneContract.Call call, string query, string body, bool fresh = true)
     {
         var row = body.Contains("{account}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Id
+            // Only a loan's own row may be left with no category when its payment becomes an ordinary transaction.
+            : body.Contains("\"transferAccountId\":null,\"categoryId\":null", StringComparison.Ordinal) ? (await api.CreateTransaction(new { accountId = data.Loan, date = "2026-12-09", amountCents = 1_300, transferAccountId = data.Everyday })).Id()
             : fresh || (body + call.Path).Contains("{transaction}", StringComparison.Ordinal) ? await WaitingAsync(api, data, bare: body.Contains("\"splits\":[{", StringComparison.Ordinal) || MakesABareRowATransfer(body)) : Guid.Empty;
         var step = call.Path.Contains("{step}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Step! : "";
         // Only a transfer with a tracking account takes a category of the person's own.
@@ -342,14 +345,14 @@ public sealed class PhoneContractTests
     }
 
     /// <summary>A bank feed's row waiting for approval, under the name the bank gives, which no person has confirmed.</summary>
-    private static async Task<Guid> FromTheBankAsync(FixedDateApp app, Data data)
+    private static async Task<Guid> FromTheBankAsync(FixedDateApp app, Data data, string named)
     {
-        await ImportKit.AddAsync(app.Services, ImportKit.Plain(data.Everyday, "bank-feed:contract", payeeName: "EFTPOS 0417 CORNER", date: "2026-12-09"));
+        await ImportKit.AddAsync(app.Services, ImportKit.Plain(data.Everyday, "bank-feed:" + named, payeeName: named, date: "2026-12-09"));
         var id = Guid.Empty;
         await app.WithDbAsync(async db =>
         {
-            id = db.Set<Transaction>().Single(t => t.ImportId == "bank-feed:contract").Id;
-            db.Set<Payee>().Single(p => p.Name == "EFTPOS 0417 CORNER").IsProvisional = true;
+            id = db.Set<Transaction>().Single(t => t.ImportId == "bank-feed:" + named).Id;
+            db.Set<Payee>().Single(p => p.Name == named).IsProvisional = true;
             await db.SaveChangesAsync();
         });
         return id;

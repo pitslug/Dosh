@@ -3,7 +3,7 @@ import { Keyboard, Pressable, ScrollView, StyleSheet, TextInput, View } from 're
 import { errorText } from '../../../web/src/api/api';
 import type { Account, AllAccountsRow, EditTransactionRequest, Id, IsoDate, Payee } from '../../../web/src/api/types';
 import { toIso } from '../../../web/src/dates';
-import { PAYEE_RULE_TEXT } from '../../../web/src/labels';
+import { PAYEE_RULE_TEXT, PAYMENT_LEARNED } from '../../../web/src/labels';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
 import { choosesCategory, createBody, editBody, fixedCategoryNote, fixedCategoryText, looksLikeTransfer, payeeOptions, plainRowTakesNoCategory, type Choice, type Entry, type TransferTarget } from '../../../web/src/register/entry';
 import { isWholeTransfer, transferWords } from '../../../web/src/register/logic';
@@ -17,7 +17,7 @@ import { Button, Icon, Row, Rows, T, stateOf } from '../ui/parts';
 import { Sheet, useKeyboard } from '../ui/Sheet';
 import { C, F } from '../ui/theme';
 import { DateSheet } from './DateSheet';
-import { takesIncome, usedWith, what, when, who } from './rows';
+import { isKnownKind, takesIncome, usedWith, what, when, who } from './rows';
 import { leftOf, lineCents, linesOf, splitFits, startSplit, type Line } from './split';
 import { lineName, SplitSheet } from './SplitSheet';
 
@@ -58,7 +58,7 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
   const account = accounts.find((a) => a.id === f.accountId);
   const locked = opened?.state === 'reconciled', waits = !!opened?.needsApproval;
   // The other accounts, as the website's Payee box offers them: which is a payment, and which asks for a category.
-  const offered = payeeOptions(accounts, f.accountId, []).flatMap((o) => (o.transfer ? [o.transfer] : []));
+  const offered = payeeOptions(accounts.filter(isKnownKind), f.accountId, []).flatMap((o) => (o.transfer ? [o.transfer] : []));
   const transfer = offered.find((o) => o.accountId === f.transfer) ?? null;
   const calledAs = (o: TransferTarget) => transferWords(o.payment, f.in, accounts.find((a) => a.id === o.accountId)?.name ?? 'another account');
   const noCategory = transfer ? !choosesCategory(transfer) : plainRowTakesNoCategory(account?.group);
@@ -77,6 +77,11 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
   });
   const changes: EditTransactionRequest | null = opened ? { ...editBody(opened, entry()), ...(f.accountId !== opened.accountId && { accountId: f.accountId }) } : null;
   const changed = !!changes && Object.keys(changes).length > 0;
+  // A payment's category, and what a save makes of a stored one. What is stored speaks for this account alone: moved to another, the
+  // payment has the category any new one there has.
+  const nameOf = (c: Choice) => (c.kind === 'income' ? 'Unallocated' : (c.kind === 'category' && data && sideName(data, c)) || '');
+  const here = opened && f.accountId === opened.accountId ? opened : undefined;
+  const fixed = fixedCategoryText(transfer ?? undefined, here, nameOf), note = fixedCategoryNote(transfer ?? undefined, here, nameOf);
   const into = f.lines ? f.lines.map(named).join(' and ') : name;
   const save = async () => {
     if (!ready || busy) return;
@@ -90,11 +95,12 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
       })) onClose();
       return;
     }
-    if (!changed && !waits) return onClose();
+    if (!changed && !waits && !note) return onClose(); // with a note, any write gives the category it names
     if (await send(async () => {
       const r = await b.updateTransaction(opened.id, { ...changes, ...(waits && { approveIfReady: true }) });
       const rule = r.ruleMade ? ` ${PAYEE_RULE_TEXT.made(r.ruleMade.text, r.ruleMade.payeeName)}` : '';
-      return { words: saidOf(waits, changed, !!r.approvedNow, who(opened, accounts)) + rule, stepId: r.undoStepId };
+      const learned = r.paymentLearned ? ` ${PAYMENT_LEARNED(r.paymentLearned.payeeName, r.paymentLearned.accountName)}` : '';
+      return { words: saidOf(waits, changed, !!r.approvedNow, who(opened, accounts)) + rule + learned, stepId: r.undoStepId };
     }, [opened.id])) onClose();
   };
   const remove = async () => {
@@ -102,9 +108,12 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
     if (await send(async () => ({ words: `${opened.payeeName || opened.transferAccountId ? who(opened, accounts) : 'Transaction'} deleted`, stepId: (await api.forBudget(budget.id).deleteTransaction(opened.id)).undoStepId }), [opened.id])) onClose();
   };
 
-  /** The payee's first category fills a box the person has not chosen in; never income on a card, which takes none. */
+  /**
+   * The payee's first category fills a box the person has not chosen in; never income on a card, which takes none. A loan's own row
+   * has no box to fill, so it gets none it did not have.
+   */
   const choosePayee = (text: string) => {
-    const first = data && usedWith(payees.find((p) => p.name === text), account).find((x) => sideName(data, x));
+    const first = plainRowTakesNoCategory(account?.group) ? opened && sideOf(opened) : data && usedWith(payees.find((p) => p.name === text), account).find((x) => sideName(data, x));
     back({ payee: text, transfer: null, ...((!f.chosen || f.transfer) && { side: first ?? null, chosen: false }) });
   };
   /** A transfer has no payee and no split, and only one with a tracking account keeps a category the person chose. */
@@ -144,8 +153,6 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
       onDone={(to) => back(Array.isArray(to) ? { lines: to, side: null, chosen: true } : { lines: null, side: to ? { id: to } : null, chosen: !!to })} onClose={() => setPage('form')} />;
   }
 
-  const nameOf = (c: Choice) => (c.kind === 'income' ? 'Unallocated' : (c.kind === 'category' && data && sideName(data, c)) || '');
-  const fixed = fixedCategoryText(transfer ?? undefined, opened, nameOf), note = fixedCategoryNote(transfer ?? undefined, opened, nameOf);
   const paidFrom = fixed && data && transfer?.fixedCategoryId ? categoryOf(data, { id: transfer.fixedCategoryId }) : undefined;
   const held = f.side && data ? (f.side.id === null ? data.unallocatedCents : categoryOf(data, f.side)?.figures.availableCents) : undefined;
   const field = (label: string, value: string | null | undefined, to: Page, off = false, side?: ReactNode) => (
@@ -170,7 +177,8 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
         ? <Pressable accessibilityRole="button" accessibilityLabel={`Amount, ${amountShown(f.text)}, ${f.in ? 'money in' : 'money out'}`} {...stateOf({ expanded: typing, disabled: busy })} disabled={busy} onPress={() => { Keyboard.dismiss(); setTyping(!typing); }}><Amount text={f.text} way={f.in ? 'in' : 'out'} signed={!typing} /></Pressable>
         : <Amount text={f.text} way={f.in ? 'in' : 'out'} signed={locked} />}
       <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
-        {field('Payee', transfer ? calledAs(transfer) : f.payee || (locked ? 'No payee' : ''), 'payee', locked)}
+        {/* A tracking account holds nothing but transfers here, so its side is offered no payee. */}
+        {field('Payee', transfer ? calledAs(transfer) : f.payee || (locked ? 'No payee' : ''), account?.group === 'tracking' ? 'transfer' : 'payee', locked)}
         {fixed ? (
           <View accessible accessibilityLabel={['Category', fixed, paidFrom?.name === fixed ? `${formatMoney(paidFrom.figures.availableCents)} available` : '', note ?? ''].filter(Boolean).join(', ')} style={s.field}>
             <T color={C.muted} style={s.label}>Category</T>
@@ -210,21 +218,22 @@ function saidOf(waited: boolean, changed: boolean, approvedNow: boolean, payee: 
 
 /**
  * `known` is false until the payees have been read: a new one is offered only once it is certain none has the name. `others`: the
- * accounts money may go to or come from, behind one line at the top until something is searched for, so the payees stay near.
+ * accounts money may go to or come from, behind one line at the top until something is searched for, so the payees stay near. Those
+ * found come before a new payee, and one named exactly is never offered as one: both would read the same.
  */
 function PayeeSheet({ others, onTransfer, mayAdd, payees, known, failed, onPick, onClose }: { others: { name: string; pick: () => void }[]; onTransfer: () => void; mayAdd: boolean; payees: Payee[]; known: boolean; failed: string; onPick: (name: string) => void; onClose: () => void }) {
   const [search, setSearch] = useState('');
   const typed = search.trim(), q = typed.toLocaleLowerCase();
   const hits = payees.filter((p) => p.name.toLocaleLowerCase().includes(q)).slice(0, 60);
   const accounts = q ? others.filter((o) => o.name.toLocaleLowerCase().includes(q)) : [];
-  const fresh = mayAdd && known && typed && !looksLikeTransfer(typed) && !payees.some((p) => p.name.toLocaleLowerCase() === q);
+  const fresh = mayAdd && known && typed && !looksLikeTransfer(typed) && ![...payees, ...others].some((x) => x.name.toLocaleLowerCase() === q);
   return (
     <Sheet title="Payee" onClose={onClose} size="tall">
       <TextInput value={search} onChangeText={setSearch} placeholder="Search or add" placeholderTextColor={C.muted} accessibilityLabel="Search payees" autoCorrect={false} autoFocus style={s.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
-        {fresh ? <Row first name={`Add “${typed}”`} right={<Icon name="plus" size={20} color={C.now} />} onPress={() => onPick(typed)} /> : null}
         {!q && others.length > 0 && <Row first name="Transfer or payment" right={<Icon name="right" size={16} />} onPress={onTransfer} />}
-        {accounts.map((o, i) => <Row key={o.name + i} first={i === 0 && !fresh} name={o.name} onPress={o.pick} />)}
+        {accounts.map((o, i) => <Row key={o.name + i} first={i === 0} name={o.name} onPress={o.pick} />)}
+        {fresh ? <Row first={!accounts.length} name={`Add “${typed}”`} right={<Icon name="plus" size={20} color={C.now} />} onPress={() => onPick(typed)} /> : null}
         {hits.map((p, i) => <Row key={p.id} first={i === 0 && !fresh && !accounts.length && (!!q || !others.length)} name={p.name} onPress={() => onPick(p.name)} />)}
         {!known && <T color={C.muted} style={{ padding: 16 }}>{failed || 'Loading…'}</T>}
       </ScrollView>

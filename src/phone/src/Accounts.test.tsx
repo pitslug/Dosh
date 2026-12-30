@@ -332,7 +332,8 @@ describe('transfers and payments', () => {
     await fireEvent.press(button('Payee, choose')); await screen.findByText('Harvest Lane Grocer');
     await fireEvent.changeText(screen.getByLabelText('Search payees'), 'off');
     expect(screen.getByText('Transfer to Offset')).toBeTruthy();
-    expect(screen.getByText('Add “off”')).toBeTruthy();
+    // The accounts first, so that a new payee is not made by a press meant for one.
+    expect(screen.getAllByText(/^(Transfer to|Add “)/).map((x) => x.props.children)).toEqual(['Transfer to Offset', 'Add “off”']);
     expect(screen.queryByText('Transfer or payment')).toBeNull();
     await pick('Transfer to Offset');
     expect(button('Payee, Transfer to Offset')).toBeTruthy();
@@ -340,7 +341,7 @@ describe('transfers and payments', () => {
   it('makes no payee of words that name a transfer to nowhere', async () => {
     await open(); await add();
     await fireEvent.press(button('Payee, choose')); await screen.findByText('Harvest Lane Grocer');
-    for (const typed of ['Transfer: Nowhere', 'Payment: Credit card']) {
+    for (const typed of ['Transfer: Nowhere', 'Payment: Credit card', 'transfer to offset']) {
       await fireEvent.changeText(screen.getByLabelText('Search payees'), typed);
       expect(screen.queryByText(/^Add “/)).toBeNull();
     }
@@ -433,6 +434,87 @@ describe('transfers and payments', () => {
     await open({ importedTransfers: [{ budgetId: await HOME, accountId: 'everyday', transferAccountId: 'mortgage', date: '2026-12-10', amountCents: -5000, categoryId: 'holiday' }] });
     await toList(); await press('Payment to Home loan'); await screen.findByText('Edit transaction');
     expect(screen.getByText('Was Holiday. Save gives it Home loan repayment.')).toBeTruthy();
+    const ask = jest.spyOn(home, 'updateTransaction');
+    await fireEvent.press(button('Save')); await screen.findByText(/^Saved/);
+    expect(ask.mock.calls).toEqual([[expect.any(String), {}]]); // the server gives it on any write
+    expect((await all()).find((t) => t.transferAccountId === 'mortgage' && t.amountCents === -5000)!.transferCategory?.categoryName).toMatch(/Home loan repayment$/);
+  });
+  it('gives a loan\'s own row no category when a payee takes the place of its payment', async () => {
+    let made = '';
+    await open({}, async () => { made = (await home.createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -12300, transferAccountId: 'mortgage' })).id; });
+    const ask = jest.spyOn(home, 'updateTransaction'), { other } = await pair(made);
+    await openOne('Payment from Everyday');
+    await fireEvent.press(button(/^Payee, /)); await screen.findByText('Corner Fruit Shop'); await pick('Corner Fruit Shop');
+    expect(screen.queryByLabelText(/^Category/)).toBeNull();
+    await fireEvent.press(button('Save')); await screen.findByText(/^Saved/);
+    expect(ask.mock.calls).toEqual([[other!.id, { payeeName: 'Corner Fruit Shop', transferAccountId: null, categoryId: null, isIncome: false }]]);
+  });
+  it('shows the category of the card a payment is moved to', async () => {
+    await open({}, async () => {
+      await home.createAccount({ name: 'Second card', group: 'credit', openingCents: 0, asAt: '2026-12-01' });
+      await home.createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -12300, transferAccountId: 'card' });
+    });
+    await openOne('Payment from Everyday');
+    expect(screen.getByLabelText(/^Category, Credit card payment/)).toBeTruthy();
+    await fireEvent.press(button('Account, Credit card')); await pick('Second card');
+    expect(screen.queryByLabelText(/^Category, Credit card payment/)).toBeNull();
+    expect(screen.getByLabelText(/^Category, Second card.*available/)).toBeTruthy();
+  });
+  it('drops a split when a transfer is chosen', async () => {
+    await open(); await toList('Everyday');
+    const create = jest.spyOn(home, 'createTransaction');
+    await add(); await type('10');
+    await fireEvent.press(button('Category, choose')); await press('Split between categories');
+    for (const [n, name] of [['first', 'Groceries'], ['second', 'Household']] as const) { await fireEvent.press(button(new RegExp(`^.*, ${n} category of the split(,|$)`))); await pick(name); }
+    await type('4'); await fireEvent.press(button('Done'));
+    expect(button(/^Category, Split: /)).toBeTruthy();
+    await transfers(); await pick('Transfer to Bills account');
+    expect(screen.queryByLabelText(/^Category/)).toBeNull();
+    await fireEvent.press(button('Save')); await screen.findByText('$10.00 moved to Bills account');
+    expect(create.mock.calls[0]![0]).toEqual({ accountId: 'everyday', date: '2026-12-10', amountCents: -1000, transferAccountId: 'bills' });
+  });
+  it('keeps a category the person chose for a transfer that takes one', async () => {
+    await open(); await toList('Everyday');
+    const create = jest.spyOn(home, 'createTransaction');
+    await add(); await type('10');
+    await fireEvent.press(button('Category, choose')); await pick('Holiday');
+    await transfers(); await pick('Transfer to Super, Alex');
+    expect(button('Category, Holiday')).toBeTruthy();
+    await fireEvent.press(button('Save')); await screen.findByText('$10.00 moved to Super, Alex');
+    expect(create.mock.calls[0]![0]).toMatchObject({ transferAccountId: 'super-a', categoryId: 'holiday' });
+  });
+  it('offers only accounts to a tracking account\'s side, which holds nothing but transfers, and Unallocated from its other side', async () => {
+    await open({}, async () => { await home.createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -12300, transferAccountId: 'super-a', categoryId: 'holiday' }); });
+    await openOne('Transfer from Everyday');
+    await fireEvent.press(button('Category, Holiday'));
+    expect(screen.getByText('Unallocated')).toBeTruthy();
+    await pick('Holiday');
+    await fireEvent.press(button(/^Payee, /));
+    expect(screen.getByText('Transfer or payment')).toBeTruthy();
+    expect(screen.getByText('Transfer from Bills account')).toBeTruthy();
+    expect(screen.queryByLabelText('Search payees')).toBeNull();
+  });
+  it('cannot be saved once the other account has closed, not even as spending from the category chosen', async () => {
+    let made = '';
+    await open({}, async () => { made = (await home.createAccount({ name: 'Shares', group: 'tracking', trackingKind: 'other', openingCents: 0, asAt: '2026-12-01' })).id; });
+    await toList('Everyday');
+    await add(); await type('10'); await transfers(); await pick('Transfer to Shares');
+    await fireEvent.press(button('Category, choose')); await pick('Holiday');
+    expect(button('Save')).toBeEnabled();
+    await home.closeAccount(made);
+    jest.setSystemTime(new Date(2026, 11, 10, 9, 20));
+    await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    await waitFor(() => expect(button('Save')).toBeDisabled());
+    expect(button('Payee, choose')).toBeTruthy();
+  });
+  it('leaves out an account of a kind it does not know', async () => {
+    await open({}, async () => {
+      const real = home.listAccounts.bind(home);
+      home.listAccounts = async () => (await real()).map((a) => (a.id === 'offset' ? { ...a, group: 'crypto' as never } : a));
+    });
+    await toList('Everyday'); await add(); await transfers();
+    expect(screen.getByText('Transfer to Bills account')).toBeTruthy();
+    expect(screen.queryByText(/ to Offset$/)).toBeNull();
   });
   it('turns a waiting bank transaction into a card payment and approves it', async () => {
     await open({ fed: [{ ...FED, amountCents: -7700, payeeName: 'CARD PAYMENT 0417' }] });
@@ -440,7 +522,7 @@ describe('transfers and payments', () => {
     await toList(); await press('CARD PAYMENT 0417'); await screen.findByText('Edit transaction');
     await transfers(); await pick('Payment to Credit card');
     await fireEvent.press(button('Save and approve'));
-    expect(await screen.findByText(/^Saved and approved\./)).toBeTruthy();
+    expect(await screen.findByText('Saved and approved. CARD PAYMENT 0417 will come in as Payment: Credit card.')).toBeTruthy();
     expect(ask.mock.calls).toEqual([[row.id, { transferAccountId: 'card', approveIfReady: true }]]);
   });
   it('deletes both sides, named as the list names it', async () => {
