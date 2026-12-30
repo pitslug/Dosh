@@ -1,25 +1,30 @@
 import type { Account, AllAccountsRow, Payee } from '../../../web/src/api/types';
 import { dayText, toIso, addDays, parseIso } from '../../../web/src/dates';
-import { categoryText, isWholeTransfer, payeeText, tickCheck } from '../../../web/src/register/logic';
+import { categoryText, isWholeTransfer, payeeText, takesCategory, tickCheck } from '../../../web/src/register/logic';
 import type { Side } from '../budget/sides';
 import { splitShows } from './split';
 
 /**
- * What a waiting row asks for, read from the server's flags alone. `choose`: a category. `transfer`: a category too, but only the
- * website gives a transfer one. `ready`: nothing but a yes.
+ * What a waiting row asks for, read from the server's flags alone. `choose`: a category. `transfer`: a category too, but a
+ * payment's is fixed, so no one chooses it. `ready`: nothing but a yes.
  */
 export type Asks = 'choose' | 'transfer' | 'ready';
-export const asks = (t: AllAccountsRow): Asks => (t.needsCategory && !t.tickGivesCategory ? (isWholeTransfer(t) ? 'transfer' : 'choose') : 'ready');
+export const asks = (t: AllAccountsRow): Asks => (t.needsCategory && !t.tickGivesCategory ? (isWholeTransfer(t) && !takesCategory(t) ? 'transfer' : 'choose') : 'ready');
 export const mayTick = (t: AllAccountsRow) => t.state === 'uncleared' && tickCheck(t) === 'ok';
 
 /**
- * Whether the app's one form can hold a row. A transfer, a starting balance and a split it cannot show as it is (`splitShows`) are
- * shown and changed on the website, and
- * so is any state or kind of account this app does not know.
+ * Whether the app's one form can hold a row. A starting balance, a split it cannot show as it is (`splitShows`) and a transfer
+ * with a side missing or an account not among the open ones (`accounts`) are shown and changed on the website, and so is any state
+ * or kind of account this app does not know. A tracking account has no rows but a transfer's.
  */
-export const fitsForm = (t: AllAccountsRow, account: Account | undefined) =>
-  !!account && ['cash', 'credit', 'loan'].includes(account.group) && !isWholeTransfer(t) && !t.loneLeg && splitShows(t) && !t.isStartingBalance && ['uncleared', 'cleared', 'reconciled'].includes(t.state);
-export const whyNotHere = (t: AllAccountsRow) => `${t.splits.length ? 'This split is' : isWholeTransfer(t) ? 'Transfers are' : t.isStartingBalance ? 'A starting balance is' : 'This transaction is'} changed on the website.`;
+export function fitsForm(t: AllAccountsRow, accounts: Account[]): boolean {
+  const known = (id: string | null, groups: string[]) => accounts.some((a) => a.id === id && groups.includes(a.group));
+  const plain = ['cash', 'credit', 'loan'], any = [...plain, 'tracking'];
+  return (isWholeTransfer(t) ? known(t.accountId, any) && known(t.transferAccountId, any) : known(t.accountId, plain))
+    && !t.loneLeg && splitShows(t) && !t.isStartingBalance && ['uncleared', 'cleared', 'reconciled'].includes(t.state);
+}
+export const whyNotHere = (t: AllAccountsRow, accounts: Account[]) =>
+  `${t.splits.length ? 'This split is' : isWholeTransfer(t) && !accounts.some((a) => a.id === t.transferAccountId) ? 'A transfer with a closed account is' : t.isStartingBalance ? 'A starting balance is' : 'This transaction is'} changed on the website.`;
 
 export const who = (t: AllAccountsRow, accounts: Account[]) =>
   payeeText(t, (id) => accounts.find((a) => a.id === id)?.name, (id) => accounts.find((a) => a.id === id)?.group) || 'No payee';
@@ -32,6 +37,10 @@ export function when(date: string, today = new Date()): string {
 /** The categories used with a payee, in the server's order; Unallocated only on a cash account, the one kind that takes income. */
 export const usedWith = (payee: Payee | undefined, account: Account | undefined): Side[] =>
   (payee?.usedCategories ?? []).filter((u) => u.categoryId !== null || account?.group === 'cash').map((u) => ({ id: u.categoryId }));
+
+/** Whether a row's category may be Unallocated: only a cash account takes income, a transfer's cash side whichever side is asked. */
+export const takesIncome = (accounts: Account[], accountId: string, transferAccountId: string | null = null) =>
+  accounts.some((a) => a.group === 'cash' && (a.id === accountId || a.id === transferAccountId));
 
 /** The list as it is drawn: what waits at its top, then everything else under its day. */
 export type Item =
