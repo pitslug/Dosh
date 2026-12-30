@@ -440,6 +440,8 @@ function moveBox() {
   if (!state.move) return '';
   const it = find(state.move.id), cover = it.available < 0, title = cover ? 'Cover' : 'Move', side = cover ? 'From' : 'To';
   const list = moveChoices(it.id, cover), opts = list.filter(x => !x.head), active = opts[Math.min(state.move.active, opts.length - 1)];
+  /* Until an amount is typed: all this category has, or what the chosen one is overspent by. */
+  if (!state.move.typed) { state.move.base = !cover && active && active.id !== null && active.available < 0 ? -active.available : Math.abs(it.available); state.move.amount = (state.move.base / 100).toFixed(2); }
   return `<div class="move-box" role="dialog" aria-modal="true" aria-labelledby="mv-t" style="visibility:hidden">
     <h2 id="mv-t">${title}</h2><p class="sub">${esc(it.name)}, ${MONTH_NAME}</p>
     <label for="mv-a">Amount</label><input id="mv-a" class="move-amt" inputmode="decimal" value="${esc(state.move.amount)}">
@@ -461,7 +463,7 @@ function closeMove(keepFocus) {
   if (m && !keepFocus) state.refocus = `[data-move="${m.id}"][data-where="${m.where}"]`;
 }
 function doMove() {
-  const m = state.move, it = find(m.id), cover = it.available < 0, cents = applyEntry(m.amount, Math.abs(it.available));
+  const m = state.move, it = find(m.id), cover = it.available < 0, cents = applyEntry(m.amount, m.base);
   if (cents === null || cents <= 0) { m.error = 'Enter an amount more than zero.'; return; }
   const opts = moveChoices(it.id, cover).filter(x => !x.head), pick = opts[Math.min(m.active, opts.length - 1)];
   if (!pick) { m.error = `Choose where the money ${cover ? 'comes from' : 'goes'}.`; return; }

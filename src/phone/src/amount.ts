@@ -1,23 +1,23 @@
-import { parseAmountEntry } from '../../web/src/money';
+import { centsToEntry, formatMoney, parseAmountEntry } from '../../web/src/money';
 
 /** The keypad's keys, as they are laid out. */
-export const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'erase'] as const;
+export const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'erase'] as const;
 export type Key = (typeof KEYS)[number];
-
-/** What is typed after a key: at most two figures after the point and seven before it, and no noughts in front. */
-export function pressKey(text: string, key: Key): string {
-  if (key === 'erase') return text.slice(0, -1);
-  if (key === '.') return text.includes('.') ? text : `${text || '0'}.`;
-  const [whole = '', part] = text.split('.');
-  if (part !== undefined) return part.length >= 2 ? text : text + key;
-  return whole === '0' ? key : whole.length >= 7 ? text : text + key;
-}
+/** The most that can be typed: nine figures, $9,999,999.99. */
+const MOST = 999_999_999;
 
 /** The whole cents typed: read by the website's one parser (money is never a floating point number). */
-export const amountOf = (text: string): number => (text ? parseAmountEntry(text.replace(/\.$/, ''), 0) ?? 0 : 0);
+export const amountOf = (text: string): number => (text ? parseAmountEntry(text, 0) ?? 0 : 0);
 
-/** What is typed, as it is shown: "$1,234.5". */
-export function amountShown(text: string): string {
-  const [whole = '', part] = text.split('.');
-  return `$${(whole || '0').replace(/\B(?=(\d{3})+$)/g, ',')}${part === undefined ? '' : `.${part}`}`;
+/**
+ * What is typed after a key. The cents are typed first, so there is no point to type: 1, 2, 5 is $0.01, $0.12, $1.25 (owner, 31
+ * December 2026). An amount is always held whole ("1.25"), as one that was filled in is, and nothing is an empty text.
+ */
+export function pressKey(text: string, key: Key): string {
+  const digits = String(amountOf(text)), next = Number(key === 'erase' ? digits.slice(0, -1) : digits + key);
+  if (key !== 'erase' && next > MOST) return text;
+  return next ? centsToEntry(next) : '';
 }
+
+/** What is typed, as it is shown: "$1,234.50". */
+export const amountShown = (text: string): string => formatMoney(amountOf(text));

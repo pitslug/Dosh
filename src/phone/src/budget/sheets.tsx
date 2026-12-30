@@ -55,8 +55,18 @@ export function CategoryCard({ data, category: c, onClose, onMove }: { data: Bud
 
 // ---------- moving money ----------
 
-export interface Move { title: string; from: Side | null; to: Side | null; text: string }
-export const moveOf = (title: string, start: { from: Side | null; to: Side | null; cents: number }): Move => ({ title, from: start.from, to: start.to, text: start.cents ? centsToEntry(start.cents) : '' });
+/** `typed`: the person has pressed a key, so the amount is theirs. */
+export interface Move { title: string; from: Side | null; to: Side | null; text: string; typed: boolean }
+export const moveOf = (title: string, start: { from: Side | null; to: Side | null; cents: number }): Move => ({ title, from: start.from, to: start.to, text: start.cents ? centsToEntry(start.cents) : '', typed: false });
+/**
+ * A move with its ends changed (owner, 31 December 2026). Until an amount is typed it is what the category the money goes to is
+ * overspent by, whatever the other holds, or nothing; one that was typed stays, unless it was taken off again.
+ */
+export function aimed(data: BudgetMonth, move: Move): Move {
+  if (move.typed && move.text) return move;
+  const short = move.to ? -(categoryOf(data, move.to)?.figures.availableCents ?? 0) : 0;
+  return { ...move, typed: false, text: short > 0 ? centsToEntry(short) : '' };
+}
 
 export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: BudgetMonth; move: Move; onChange: (m: Move) => void; onPick: (end: 'from' | 'to') => void; onClose: () => void }) {
   const { api, month } = useSigned();
@@ -89,11 +99,11 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled"><View style={busy && { opacity: 0.6 }}>
       <View style={s.flow}>
         <View style={{ flex: 1 }}>{end('from')}{end('to')}</View>
-        <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel="Swap From and To" onPress={() => onChange({ ...move, from: to, to: from })} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel="Swap From and To" onPress={() => onChange(aimed(data, { ...move, from: to, to: from }))} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
       </View>
       <Amount text={move.text} />
       <Problem text={problem} />
-      <Keypad off={busy} text={move.text} onChange={(text) => onChange({ ...move, text })} />
+      <Keypad off={busy} stored={!move.typed} text={move.text} onChange={(text) => onChange({ ...move, text, typed: true })} />
       </View></ScrollView>
       <View style={s.foot}><Button label={cents ? `Move ${formatMoney(cents)}` : 'Move'} off={!ready} busy={busy} onPress={() => void go()} /></View>
     </Sheet>

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { BudgetMonth, Cents, Id } from '../../../web/src/api/types';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
-import { amountShown } from '../amount';
 import { categoryOf, sideName, type Side } from '../budget/sides';
 import { PickSheet } from '../budget/sheets';
 import { Keypad } from '../ui/Keypad';
@@ -70,7 +69,7 @@ export function SplitSheet({ title, total, way, data, start, suggested, onDone, 
                 {l.memo ? <T size={14} color={C.muted} numberOfLines={1}>{l.memo}</T> : null}
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={`Amount for ${called}, ${formatMoney(cents)}`} {...stateOf({ expanded: mine })} onPress={() => select(mine ? null : l.key)} style={s.amount}>
-                <T face={l.text === null && !mine ? 'medium' : 'bold'} size={18} color={cents < 0 ? C.over : l.text === null && !mine ? C.muted : C.ink} numberOfLines={1}>{mine && l.text !== null && !fresh ? amountShown(l.text) : formatMoney(cents)}</T>
+                <T face={l.text === null && !mine ? 'medium' : 'bold'} size={18} color={cents < 0 ? C.over : l.text === null && !mine ? C.muted : C.ink} numberOfLines={1}>{formatMoney(cents)}</T>
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${called}`} onPress={() => remove(i)} style={s.remove}><Icon name="close" size={18} color={C.muted} /></Pressable>
             </View>

@@ -26,11 +26,12 @@ beforeEach(() => {
 });
 afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
 
-async function open(options: FixtureOptions = {}) {
+async function open(options: FixtureOptions = {}, before: () => Promise<unknown> = async () => undefined) {
   api = createFixtureApi({ signedIn: true, ...options });
   const real = api.forBudget.bind(api), made = new Map<string, BudgetApi>();
   api.forBudget = (id) => { if (!made.has(id)) made.set(id, { ...real(id) }); return made.get(id)!; };
   home = api.forBudget((await api.listBudgets())[0]!.id);
+  await before();
   ended = jest.fn(); signedOut = jest.fn();
   jest.mocked(session.apiFor).mockImplementation((_, heard) => { heardBy = heard ?? {}; return watched(api); });
   await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
@@ -38,7 +39,12 @@ async function open(options: FixtureOptions = {}) {
 }
 let heardBy: Parameters<typeof session.apiFor>[1] = {};
 const press = (name: string | RegExp, n = 0) => fireEvent.press(screen.getAllByText(name)[n]!);
-const type = async (keys: string) => { for (const k of keys) await fireEvent.press(screen.getByRole('button', { name: k === '.' ? 'Point' : k === '<' ? 'Delete' : k })); };
+/** Types an amount given in dollars, the way the keypad takes it: the cents first, with a double nought where there is one. '<' is Delete. */
+const type = async (dollars: string) => {
+  const [whole = '', part = ''] = dollars.replace('<', '').split('.');
+  const keys = dollars.startsWith('<') ? ['Delete'] : `${whole}${part.padEnd(2, '0')}`.replace(/^0+/, '').match(/00|\d/g) ?? [];
+  for (const k of keys) await fireEvent.press(screen.getByRole('button', { name: k === '00' ? 'Double zero' : k }));
+};
 const settled = () => act(async () => { await new Promise((done) => setTimeout(done, 150)); });
 
 describe('the budget', () => {
@@ -121,7 +127,39 @@ describe('moving money', () => {
     await press('Move money');
     expect(screen.getByRole('button', { name: /^From Unallocated, / })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^To Household, / })).toBeTruthy();
-    expect(screen.getByText('$0')).toBeTruthy(); // how much is for the person to say
+    expect(screen.getByText('$0.00')).toBeTruthy(); // how much is for the person to say
+  });
+  it('fills in what the category money goes to is overspent by, and lets a typed amount be', async () => {
+    await open();
+    const short = formatMoney(-of(await now(), 'eating').availableCents);
+    const to = async (name: string) => { await fireEvent.press(screen.getByRole('button', { name: /^To / })); await press(name, screen.getAllByText(name).length - 1); };
+    await press('Groceries'); await press('Move money');
+    await to('Eating out');
+    expect(screen.getByRole('button', { name: `Move ${short}` })).toBeTruthy();
+    await to('Fuel'); // the amount was for the other one
+    expect(screen.getByRole('button', { name: 'Move' })).toBeTruthy();
+    await to('Eating out');
+    await fireEvent.press(screen.getByRole('button', { name: 'Swap From and To' }));
+    expect(screen.getByRole('button', { name: 'Move' })).toBeTruthy(); // Groceries is not overspent
+    await fireEvent.press(screen.getByRole('button', { name: 'Swap From and To' }));
+    expect(screen.getByRole('button', { name: `Move ${short}` })).toBeTruthy();
+    await type('12.50'); // takes the place of the amount filled in
+    expect(screen.getByRole('button', { name: 'Move $12.50' })).toBeTruthy();
+    await to('Fuel'); await to('Eating out');
+    expect(screen.getByRole('button', { name: 'Move $12.50' })).toBeTruthy();
+    for (let i = 0; i < 4; i++) await type('<');
+    await to('Fuel'); await to('Eating out'); // nothing is typed now
+    expect(screen.getByRole('button', { name: `Move ${short}` })).toBeTruthy();
+  });
+  it('fills in nothing for Unallocated, however far below zero', async () => {
+    await open({}, async () => {
+      const real = home.getBudget.bind(home);
+      home.getBudget = async (...a) => ({ ...(await real(...a)), unallocatedCents: -9900 });
+    });
+    await press('Groceries'); await press('Move money');
+    await fireEvent.press(screen.getByRole('button', { name: /^To / })); await press('Unallocated', screen.getAllByText('Unallocated').length - 1);
+    expect(screen.getByRole('button', { name: /^To Unallocated, −\$99\.00/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Move' })).toBeTruthy();
   });
   it('sends nothing until there is an amount and both ends, and once for two presses', async () => {
     await open();

@@ -49,7 +49,12 @@ const press = (name: string | RegExp, n = 0) => fireEvent.press(screen.getAllByT
 /** The last thing drawn with these words: the one in the open sheet, not on the page behind it. */
 const pick = (name: string) => press(name, screen.getAllByText(name).length - 1);
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
-const type = async (keys: string) => { for (const k of keys) await fireEvent.press(button(k === '.' ? 'Point' : k)); };
+/** Types an amount given in dollars, the way the keypad takes it: the cents first, with a double nought where there is one. '<' is Delete. */
+const type = async (dollars: string) => {
+  const [whole = '', part = ''] = dollars.replace('<', '').split('.');
+  const keys = dollars.startsWith('<') ? ['Delete'] : `${whole}${part.padEnd(2, '0')}`.replace(/^0+/, '').match(/00|\d/g) ?? [];
+  for (const k of keys) await fireEvent.press(screen.getByRole('button', { name: k === '00' ? 'Double zero' : k }));
+};
 const rest = (ms = 200) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
 const waiting = () => home.listAllTransactions({ attention: true, limit: 500 });
 const all = async () => (await home.listAllTransactions({ limit: 500 })).transactions;
@@ -608,7 +613,7 @@ describe('adding', () => {
     await add(); await type('7'); await fireEvent.press(button('Category, choose')); await pick('Household');
     await fireEvent.press(button('Save'));
     expect(await screen.findByText('No answer from your server. Check the list before saving again.')).toBeTruthy();
-    expect(screen.getByText('$7')).toBeTruthy();
+    expect(screen.getByText('$7.00')).toBeTruthy();
     expect(create).toHaveBeenCalledTimes(1);
   });
 });
@@ -638,7 +643,7 @@ describe('changing a transaction', () => {
     await edit(t);
     await fireEvent.press(button(/^Amount, /));
     await type('42.5');
-    expect(screen.getByText('$42.5')).toBeTruthy();
+    expect(screen.getByText('$42.50')).toBeTruthy();
     await fireEvent.press(button('Account, Everyday')); await pick('Credit card');
     await fireEvent.press(button('Save'));
     expect(await screen.findByText('Saved.')).toBeTruthy();
@@ -652,7 +657,7 @@ describe('changing a transaction', () => {
     expect(screen.getByText(`−${shown}`)).toBeTruthy(); // said with more than its colour
     await fireEvent.press(button(`Amount, ${shown}, money out`));
     await fireEvent.press(button('Delete'));
-    expect(screen.getByText(shown.slice(0, -1))).toBeTruthy();
+    expect(screen.getByText(formatMoney(Math.floor(-t.amountCents / 10)))).toBeTruthy();
   });
   it('keeps what was typed while the list is read again, and sends the difference from the row as it was opened', async () => {
     await open();
@@ -717,17 +722,17 @@ describe('changing a transaction', () => {
   it('opens a stored one as it is: the keys and Money out or in come only when its amount is pressed', async () => {
     await open({ fed: [{ ...FED, amountCents: -16730, payeeName: 'Corner Fruit Shop' }] }); await toList();
     await fireEvent.press(button(/^Corner Fruit Shop, −\$167\.30, /));
-    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Double zero' })).toBeNull();
     expect(screen.queryByText('Money in')).toBeNull();
     expect(button('Approve')).toBeEnabled();
     await fireEvent.press(button('Amount, $167.30, money out'));
-    expect(button('Point')).toBeTruthy();
+    expect(button('Double zero')).toBeTruthy();
     expect(screen.getByText('Money in')).toBeTruthy();
     expect(button('Approve')).toBeTruthy(); // nothing is changed yet
     await type('9');
     expect(button('Save and approve')).toBeEnabled();
-    await fireEvent.press(button('Amount, $9, money out'));
-    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull();
+    await fireEvent.press(button('Amount, $9.00, money out'));
+    expect(screen.queryByRole('button', { name: 'Double zero' })).toBeNull();
   });
   it('opens one that still needs a category too, which is given there', async () => {
     await open({ fed: [{ ...FED, amountCents: -1250, payeeName: 'New Corner Shop' }] }); await toList();
@@ -752,7 +757,7 @@ describe('changing a transaction', () => {
   it('shows the keys at once when adding, where the amount is what is typed first', async () => {
     await open();
     await fireEvent.press(button('Add transaction'));
-    expect(button('Point')).toBeTruthy();
+    expect(button('Double zero')).toBeTruthy();
     expect(screen.getByText('Money in')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Amount, / })).toBeNull();
   });
@@ -773,7 +778,7 @@ describe('changing a transaction', () => {
     for (const name of [/^Payee, /, /^Account, /, /^Date, /]) expect(button(name)).toBeDisabled();
     expect(screen.getByLabelText('Note').props.editable).toBe(false);
     for (const gone of ['Delete transaction', 'Money in']) expect(screen.queryByText(gone)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Double zero' })).toBeNull();
     expect(screen.getByText('The rest is changed on the website.')).toBeTruthy();
     await fireEvent.press(button(/^Category, /)); await pick('Holiday');
     await fireEvent.press(button('Save'));
@@ -809,7 +814,7 @@ describe('splitting', () => {
     expect(screen.getAllByText('Choose a category').length).toBeGreaterThanOrEqual(2);
     expect(button('Done')).toBeDisabled();
     await choose('first', 'Groceries');
-    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull(); // nothing to type for the one that takes the rest
+    expect(screen.queryByRole('button', { name: 'Double zero' })).toBeNull(); // nothing to type for the one that takes the rest
     await choose('second', 'Household'); await type('30');
     expect(amount('Groceries')).toHaveAccessibleName('Amount for Groceries, $137.30');
     const ask = spy();
@@ -966,9 +971,8 @@ describe('splitting', () => {
     await fromList();
     await choose('first', 'Groceries'); await choose('second', 'Household'); await type('30');
     await fireEvent.press(amount('Groceries')); await fireEvent.press(button('Delete'));
-    expect(amount('Groceries')).toHaveAccessibleName('Amount for Groceries, $137.30'); // "137.3" is the same money
-    await fireEvent.press(button('Delete')); await fireEvent.press(button('Delete'));
-    expect(screen.getByText('$0.30 left to split')).toBeTruthy();
+    expect(amount('Groceries')).toHaveAccessibleName('Amount for Groceries, $13.73');
+    expect(screen.getByText('$123.57 left to split')).toBeTruthy();
   });
   it('goes back a step at a time with Android\'s Back', async () => {
     const back: Parameters<typeof BackHandler.addEventListener>[1][] = [];
@@ -1274,10 +1278,10 @@ describe('what could go wrong', () => {
     up.mockReturnValue(undefined);
     await tell('keyboardDidShow', { endCoordinates: { height: 300 } });
     expect(foot().paddingBottom).toBe(300);
-    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Double zero' })).toBeNull();
     await tell('keyboardDidHide', {});
     expect(foot().paddingBottom).toBe(0);
-    expect(button('Point')).toBeTruthy();
+    expect(button('Double zero')).toBeTruthy();
   });
 });
 
