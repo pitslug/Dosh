@@ -346,7 +346,7 @@ describe('transfers and payments', () => {
       expect(screen.queryByText(/^Add “/)).toBeNull();
     }
   });
-  it('drops the payee\'s category and a split when a transfer is chosen, and goes back to a payee with its own', async () => {
+  it('drops the payee\'s category when a transfer is chosen, and goes back to a payee with its own', async () => {
     await open(); await toList('Everyday');
     const create = jest.spyOn(home, 'createTransaction');
     await add(); await type('9');
