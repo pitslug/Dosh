@@ -83,7 +83,7 @@ function filtered(lines: Line[], text: string): Line[] {
 
 /**
  * The move box (SPEC 4.6, "Move"): opened from a category's Available figure. Positive or zero: Move, the whole
- * Available, To. Overspent: Cover, the overspend, From, judged when the box opens. One request; a refusal shows the
+ * Available (or what the overspent category chosen is short of), To. Overspent: Cover, the overspend, From, judged when the box opens. One request; a refusal shows the
  * server's words here.
  */
 export function MoveBox({ data, mover }: { data: BudgetMonth; mover: Mover }) {
@@ -102,14 +102,14 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   // Move or Cover is decided once, as the box opens: a refresh that takes Available across zero while it is open never
   // turns what was typed ("20 to Fuel") round. The prefill still follows the figure, in the direction the box has.
   const [cover] = useState(() => c.figures.availableCents < 0);
-  const prefill = Math.max(0, cover ? -c.figures.availableCents : c.figures.availableCents);
+  const own = Math.max(0, cover ? -c.figures.availableCents : c.figures.availableCents);
   const title = cover ? 'Cover' : 'Move';
   const id = useId();
   const amountRef = useRef<HTMLInputElement>(null);
   const chooserRef = useRef<HTMLInputElement>(null);
-  // Follows the prefill until the person types, so an allocation that lands just after the box opens shows in it.
-  const [typed, setTyped] = useState<string | null>(null);
-  const amount = typed ?? centsToEntry(prefill);
+  // What the person typed, and the figure it was typed over: a sum ("+10") goes on from that one, whatever is chosen after,
+  // until the box is emptied.
+  const [typed, setTyped] = useState<{ text: string; over: number } | null>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -121,10 +121,14 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   const lines = useMemo(() => filtered(all, query), [all, query]);
   const choices = lines.flatMap((l) => (l.kind === 'choice' ? [l.choice] : []));
   const chosen = choices[Math.min(active, choices.length - 1)];
+  // Money to an overspent category starts as what it is overspent by (owner, 31 December 2026), any other move as this category's
+  // own figure. The amount follows that until the person types, so an allocation that lands just after the box opens shows in it.
+  const prefill = !cover && chosen && chosen.id !== null && chosen.availableCents < 0 ? -chosen.availableCents : own;
+  const amount = typed?.text ?? centsToEntry(prefill);
 
   async function submit(choice: Choice | undefined) {
     if (sending.current) return;
-    const cents = parseAmountEntry(amount, prefill);
+    const cents = parseAmountEntry(amount, typed?.over ?? prefill);
     if (cents === null || cents <= 0) return setError('Enter an amount more than zero.');
     if (!choice) return setError(`Choose where the money ${cover ? 'comes from' : 'goes'}.`);
     const self = { id: c.id, name: c.name };
@@ -150,7 +154,7 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
       <p className="sub">{c.name}, {monthName(data.month)}</p>
       <label htmlFor={`${id}-a`}>Amount</label>
       <input id={`${id}-a`} ref={amountRef} className="move-amt" inputMode="decimal" value={amount}
-        onChange={(e) => { setTyped(e.target.value); setError(null); }}
+        onChange={(e) => { const text = e.target.value; setTyped((was) => ({ text, over: was?.text ? was.over : prefill })); setError(null); }}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); chooserRef.current?.focus(); } }} />
       <label htmlFor={`${id}-c`}>{side}</label>
       <input id={`${id}-c`} ref={chooserRef} role="combobox" aria-expanded="true" aria-controls={`${id}-l`} aria-autocomplete="list"

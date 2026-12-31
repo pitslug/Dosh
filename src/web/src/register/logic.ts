@@ -86,6 +86,9 @@ export function categoryText(t: TransactionBase, nameOf: CategoryNameOf = () => 
 
 type GroupOf = (id: string) => Account['group'] | undefined;
 
+/** "Transfer to Offset", "Payment from Everyday": what one side of a transfer is called, `into` when its money comes in. */
+export const transferWords = (payment: boolean, into: boolean, other: string): string => `${payment ? 'Payment' : 'Transfer'} ${into ? 'from' : 'to'} ${other}`;
+
 /**
  * The payee column's text for a row. Transfers name the other account when they have no payee: any transfer between
  * cash and a card or loan, either way, is a payment (owner, 3 December 2026), "Payment to Home loan" or "Payment from
@@ -96,8 +99,7 @@ export function payeeText(t: TransactionBase, accountName: (id: string) => strin
   if (t.payeeName) return t.payeeName;
   if (t.transferAccountId) {
     const other = accountName(t.transferAccountId) ?? 'another account';
-    const word = isPaymentPair(groupOf(t.accountId), groupOf(t.transferAccountId)) ? 'Payment' : 'Transfer';
-    const words = `${word} ${t.amountCents < 0 ? 'to' : 'from'} ${other}`;
+    const words = transferWords(isPaymentPair(groupOf(t.accountId), groupOf(t.transferAccountId)), t.amountCents >= 0, other);
     return t.loneLeg ? L.otherSideMissing(words) : words;
   }
   if (t.isStartingBalance) return L.startingBalance;

@@ -250,8 +250,8 @@ const START = () => ({
     t('o9', '2026-11-09', 'Everyday', 'Southern Mobile', -6500, 'phones'),
     t('o10', '2026-11-06', 'Everyday', 'Harvest Lane Grocer', -19310, 'groceries'),
     t('o11', '2026-11-04', 'Everyday', 'Coastal Variety Store', -3215, 'household'),
-    t('t18', '2026-11-21', 'Offset', 'Payment to Home loan', -320000, null, { move: true }),
-    t('t19', '2026-11-21', 'Home loan', 'Payment from Offset', 320000, null, { move: true }),
+    t('t18', '2026-11-21', 'Offset', 'Payment to Home loan', -320000, 'homeloan', { move: true }),
+    t('t19', '2026-11-21', 'Home loan', 'Payment from Offset', 320000, null, { move: true, shows: 'homeloan' }),
   ],
   accts: [
     { name: 'Everyday', group: 'Cash', bal: 481240 }, { name: 'Bills account', group: 'Cash', bal: 295000, stopped: true }, { name: 'Offset', group: 'Cash', bal: 2150000 },
@@ -277,7 +277,8 @@ const cls = i => i.avail < 0 ? 'over' : i.alloc < i.need && !i.lent ? 'short' : 
 const WORD = { over: 'overspent', short: 'short this month' };
 const pill = i => `<span class="pill ${cls(i)}">${money(i.avail)}${WORD[cls(i)] ? `<span class="sr">, ${WORD[cls(i)]}</span>` : ''}</span>`;
 const cents = t => { const [d, f = ''] = t.split('.'); return Number(d || 0) * 100 + Number((f + '00').slice(0, 2)); };
-const typed = t => { if (!t) return '$0'; const [d, f] = t.split('.'); return '$' + Number(d || 0).toLocaleString('en-AU') + (f === undefined ? '' : '.' + f); };
+const entry = v => v ? Math.floor(v / 100) + '.' + String(v % 100).padStart(2, '0') : '';
+const typed = t => money(cents(t || ''));
 const day = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''); };
 const when = iso => iso === DAYS[0] ? 'Today' : iso === DAYS[1] ? 'Yesterday' : day(iso);
 /* A split: the line with no figure of its own takes what the others leave. */
@@ -290,7 +291,15 @@ function turnTo(off) { S.months = S.months || {}; S.months[S.off] = JSON.stringi
   if (S.months[off]) [S.un, S.groups] = JSON.parse(S.months[off]); else { S.groups = S.groups.map(g => ({ ...g, items: g.items.map(i => i.items ? { ...i, items: i.items.map(leaf) } : leaf(i)) })); if (!ahead) S.un = 0; } S.off = off; }
 const txn = id => S.txns.find(x => x.id === id);
 const waiting = acct => S.txns.filter(x => x.wait && (!acct || acct === 'all' || x.acct === acct));
-const what = x => x.move ? 'Transfer' : x.lines ? 'Split: ' + x.lines.map(l => nameOf(l[0])).join(', ') : x.cat ? nameOf(x.cat) : 'No category';
+/* A transfer is a payee the app offers for every other account (docs/SPEC.md 4.41): "Transfer to Offset", "Payment to Credit card".
+   A payment is cash with a card or a loan, and its category is fixed; only a transfer with a tracking account asks for one. */
+const groupOf = name => S.accts.find(a => a.name === name).group, owed = name => ['Credit cards', 'Loans'].includes(groupOf(name));
+const isPay = (a, b) => (groupOf(a) === 'Cash' && owed(b)) || (groupOf(b) === 'Cash' && owed(a));
+const xferText = (acct, other, into) => `${isPay(acct, other) ? 'Payment' : 'Transfer'} ${into ? 'from' : 'to'} ${other}`;
+const xferAsks = (acct, other) => groupOf(other) === 'Tracking', fixedCat = (acct, other) => !isPay(acct, other) ? null : [acct, other].some(n => groupOf(n) === 'Loans') ? 'homeloan' : 'cardpay';
+const xferTo = acct => S.accts.filter(a => a.name !== acct);
+const otherOf = x => S.accts.find(a => x.payee.endsWith(` ${a.name}`)).name, pairOf = x => S.txns.find(y => y !== x && y.move && y.day === x.day && y.amt === -x.amt && y.acct === otherOf(x));
+const what = x => x.move ? (x.cat || x.shows ? nameOf(x.cat || x.shows) : 'Transfer') : x.lines ? 'Split: ' + x.lines.map(l => nameOf(l[0])).join(', ') : x.cat ? nameOf(x.cat) : 'No category';
 const recent = id => S.txns.flatMap(x => x.cat === id ? [[x.payee, x.day, x.amt]] : (x.lines || []).filter(l => l[0] === id).map(l => [x.payee, x.day, l[1]]));
 const fundable = kind => leaves().filter(i => !i.lent).map(i => [i.id, Math.max(0, (kind === 'pay' ? Math.ceil(i.need / 2) : i.need) - i.alloc)]).filter(x => x[1] > 0).sort((a, b) => LAST.includes(a[0]) - LAST.includes(b[0]));
 const total = kind => fundable(kind).reduce((n, x) => n + x[1], 0);
@@ -351,7 +360,7 @@ const signin = step => `<div class="screen sign">${MARK}${step === 'code'
 
 /* ---------- sheets ---------- */
 const sbar = t => `<div class="sbar"><h2>${esc(t)}</h2><button class="x" data-a="close" aria-label="Close">${ICON.x}</button></div>`;
-const keys = () => `<div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del'].map(k => `<button data-a="key" data-v="${k}" ${k === 'del' ? 'aria-label="Delete"' : ''}>${k === 'del' ? ICON.back : k}</button>`).join('')}</div>`;
+const keys = () => `<div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'del'].map(k => `<button data-a="key" data-v="${k}" ${k === 'del' ? 'aria-label="Delete"' : k === '00' ? 'aria-label="Double zero"' : ''}>${k === 'del' ? ICON.back : k}</button>`).join('')}</div>`;
 const amt = (t, way = '') => `<div class="amt ${way} ${t ? '' : 'none'}" aria-live="polite">${typed(t)}</div>`;
 const SHEETS = {
   category() { const i = cat(S.sheet.id);
@@ -366,8 +375,8 @@ const SHEETS = {
     return `<div class="sheet">${sbar(m.title + (S.off ? ' in ' + monthOf(S.off) : ''))}<div class="flow"><div>${side('from', m.from)}${side('to', m.to)}</div><button class="swap" data-a="swap" aria-label="Swap From and To">${ICON.swap}</button></div>${amt(m.text)}${keys()}<div class="foot"><button class="btn" data-a="domove" ${v && m.from && m.to ? '' : 'disabled'}>Move${v ? ' ' + money(v) : ''}</button></div></div>`; },
   add() { const a = S.add, v = cents(a.text), f = (k, label, val, side = '') => `<button class="field" data-a="field" data-v="${k}"><span>${label}</span>${val ? `<b>${esc(val)}</b>` : '<b class="want">Choose</b>'}<small>${side || ''}</small></button>`;
     return `<div class="sheet full">${sbar(a.id ? 'Edit transaction' : 'Add transaction')}${a.id && !a.keys ? '' : `<div class="seg"><button data-a="dir" data-v="out" aria-pressed="${!a.in}">Money out</button><button data-a="dir" data-v="in" aria-pressed="${a.in}">Money in</button></div>`}${a.id ? `<button data-a="keys" style="width:100%">${amt(a.text, a.in ? 'in' : 'out')}</button>` : amt(a.text, a.in ? 'in' : 'out')}
-      <div class="body">${f('payee', 'Payee', a.payee)}${a.lines ? `<button class="field" data-a="split"><span>Category</span><b>Split: ${esc(a.lines.map(l => l.cat ? nameOf(l.cat) : 'no category').join(', '))}</b><small>${leftC(a) ? money(leftC(a)) + ' left' : ''}</small></button>` : f('category', 'Category', a.cat && nameOf(a.cat), a.cat && a.cat !== 'un' ? money(cat(a.cat).avail) + ' available' : '')}${f('account', 'Account', a.acct)}${f('date', 'Date', when(a.date))}<label class="field"><span>Note</span><input id="note" value="${esc(a.note)}" autocomplete="off"></label>${a.id ? '<button class="danger" data-a="del">Delete transaction</button>' : ''}</div>
-      ${a.id && !a.keys ? '' : keys()}<div class="foot"><button class="btn" data-a="save" ${v && (a.lines ? splitOk(a) : a.cat) ? '' : 'disabled'}>${!a.wait ? 'Save' : a.keys || a.changed ? 'Save and approve' : 'Approve'}</button></div></div>`; },
+      <div class="body">${f('payee', 'Payee', a.to ? xferText(a.acct, a.to, a.in) : a.payee)}${a.to && !xferAsks(a.acct, a.to) ? (fixedCat(a.acct, a.to) ? `<div class="field"><span>Category</span><b style="color:var(--muted);white-space:normal;padding:8px 0">${esc(nameOf(fixedCat(a.acct, a.to)))}<small style="display:block;font-weight:400">${money(cat(fixedCat(a.acct, a.to)).avail)} available</small></b></div>` : '') : a.lines ? `<button class="field" data-a="split"><span>Category</span><b>Split: ${esc(a.lines.map(l => l.cat ? nameOf(l.cat) : 'no category').join(', '))}</b><small>${leftC(a) ? money(leftC(a)) + ' left' : ''}</small></button>` : f('category', 'Category', a.cat && nameOf(a.cat), a.cat && a.cat !== 'un' ? money(cat(a.cat).avail) + ' available' : '')}${f('account', 'Account', a.acct)}${f('date', 'Date', when(a.date))}<label class="field"><span>Note</span><input id="note" value="${esc(a.note)}" autocomplete="off"></label>${a.id ? '<button class="danger" data-a="del">Delete transaction</button>' : ''}</div>
+      ${a.id && !a.keys ? '' : keys()}<div class="foot"><button class="btn" data-a="save" ${v && (a.to && !xferAsks(a.acct, a.to) || (a.lines ? splitOk(a) : a.cat)) ? '' : 'disabled'}>${!a.wait ? 'Save' : a.keys || a.changed ? 'Save and approve' : 'Approve'}</button></div></div>`; },
   split() { const a = S.add, on = S.sheet.on, left = leftC(a);
     return `<div class="sheet full">${sbar(a.payee ? `Split ${a.payee}` : 'Split')}<div class="amt sm ${a.in ? 'in' : 'out'}">${money(cents(a.text))}</div>
       <div class="body">${a.lines.map((l, i) => { const rest = l.text === null; return `<div class="spl ${i === on ? 'on' : ''}"><button class="nm" data-a="linecat" data-v="${i}">${l.cat ? esc(nameOf(l.cat)) : '<span class="want">Choose a category</span>'}${rest ? '<small>Takes what is left</small>' : l.cat && l.cat !== 'un' ? `<small>${money(cat(l.cat).avail)} available</small>` : ''}</button><button class="am ${rest && i !== on ? 'rest' : ''}" data-a="lineon" data-v="${i}" aria-label="Amount for ${l.cat ? esc(nameOf(l.cat)) : 'this line'}">${rest || i !== on ? money(lineC(a, i)) : typed(l.text)}</button><button class="rm" data-a="linerm" data-v="${i}" aria-label="Remove ${l.cat ? esc(nameOf(l.cat)) : 'this line'}">${ICON.x}</button></div>`; }).join('')}
@@ -389,7 +398,9 @@ function doFund(f) {
 function found(q) {
   const p = S.sheet, hit = s => s.toLowerCase().includes(q.trim().toLowerCase()), one = (v, name, sub, side) => `<button class="row" data-a="picked" data-v="${esc(v)}"><span><strong>${esc(name)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${side || ''}</button>`;
   if (p.kind === 'payee') { const l = PAYEES.filter(x => hit(x[0])), fresh = q.trim() && !PAYEES.some(x => x[0].toLowerCase() === q.trim().toLowerCase());
-    return `${fresh ? one(q.trim(), `Add \u201c${q.trim()}\u201d`) : ''}${!q ? '<h3 class="sub">Recent</h3>' : ''}${l.map(x => one(x[0], x[0])).join('')}`; }
+    const other = q.trim() ? xferTo(S.add.acct).map(x => xferText(S.add.acct, x.name, S.add.in)).filter(hit) : [];
+    return `${other.map(w => one(w, w)).join('')}${q ? '' : `<button class="row" data-a="transfer"><span><strong>Transfer or payment</strong></span>${ICON.right}</button>`}${fresh && !other.some(w => w.toLowerCase() === q.trim().toLowerCase()) ? one(q.trim(), `Add \u201c${q.trim()}\u201d`) : ''}${!q ? '<h3 class="sub">Recent</h3>' : ''}${l.map(x => one(x[0], x[0])).join('')}`; }
+  if (p.kind === 'transfer') return xferTo(S.add.acct).map(x => { const w = xferText(S.add.acct, x.name, S.add.in); return one(w, w, '', `<span>${money(x.bal)}</span>`); }).join('');
   if (p.kind === 'account') return S.accts.filter(x => x.group === 'Cash' || x.group === 'Credit cards').map(x => one(x.name, x.name, '', `<span>${money(x.bal)}</span>`)).join('');
   if (p.kind === 'date') return DAYS.map(x => one(x, when(x), when(x) === day(x) ? '' : day(x))).join('');
   const ok = id => id !== p.not, line = i => one(i.id, i.name, '', pill(i)), sug = (p.sug || []).filter(s => hit(nameOf(s)));
@@ -399,7 +410,7 @@ function found(q) {
 }
 
 /* ---------- drawing ---------- */
-const VIEWS = [['budget', 'Budget'], ['category', 'A category'], ['allocate', 'Allocate on pay day'], ['cover', 'Cover an overspend'], ['add', 'Add a purchase'], ['split', 'Split a transaction'], ['accounts', 'Accounts'], ['transactions', 'All transactions, some to approve'], ['signin', 'First sign-in'], ['code', 'Two-step sign-in'], ['web', 'On the web: sign in'], ['weboff', 'On the web: passwords off'], ['webmenu', 'On the web: the menu']];
+const VIEWS = [['budget', 'Budget'], ['category', 'A category'], ['allocate', 'Allocate on pay day'], ['cover', 'Cover an overspend'], ['add', 'Add a purchase'], ['payees', 'Choose a payee'], ['transferlist', 'Transfer or payment'], ['transfer', 'Add a transfer'], ['payment', 'Pay the card'], ['split', 'Split a transaction'], ['accounts', 'Accounts'], ['transactions', 'All transactions, some to approve'], ['signin', 'First sign-in'], ['code', 'Two-step sign-in'], ['web', 'On the web: sign in'], ['weboff', 'On the web: passwords off'], ['webmenu', 'On the web: the menu']];
 let shown = '', at = 'budget';
 function draw() {
   const y = document.getElementById('scroll')?.scrollTop || 0, sy = phone.querySelector('.sheet .body')?.scrollTop || 0;
@@ -412,7 +423,9 @@ function draw() {
   shown = kind;
   document.getElementById('jump').innerHTML = VIEWS.map(([id, t]) => `<button data-jump="${id}" ${id === at ? 'aria-current="true"' : ''}>${t}</button>`).join('') + '<button data-jump="budget" data-reset="1">Start again</button>';
 }
-const openMove = (title, from, to, text = '') => { S.move = { title, from, to, text }; S.sheet = { type: 'move' }; };
+const openMove = (title, from, to, text = '') => { S.move = { title, from, to, text, typed: false }; S.sheet = { type: 'move' }; };
+/* Until an amount is typed, it is what the category the money goes to is overspent by, or nothing. */
+const fillMove = () => { const m = S.move; if (m.typed && m.text) return; m.typed = false; m.text = m.to && m.to !== 'un' ? entry(Math.max(0, -availOf(m.to))) : ''; };
 const newAdd = () => { S.add = { in: false, text: '', payee: '', cat: null, acct: S.tab === 'accounts' && S.acct && S.acct !== 'all' && S.acct !== 'Home loan' ? S.acct : 'Everyday', date: DAYS[0], note: '', sug: [] }; S.sheet = { type: 'add' }; };
 const spend = (id, v) => { if (id === 'un') S.un += v; else { const i = cat(id); i.avail += v; i.spent -= v; } };
 /* What a transaction does to its account and its category; -1 takes it back. */
@@ -427,7 +440,7 @@ const DO = {
   fund(v) { const f = { kind: v, from: S.un > 0 ? 'un' : null }; if (S.un >= total(v)) return doFund(f); S.fund = f; S.sheet = { type: 'fund' }; }, from(v) { S.fund.from = v; }, dofund() { doFund(S.fund); }, cover(v) { openMove('Cover ' + cat(v).name, S.un >= -cat(v).avail ? 'un' : null, v, (-cat(v).avail / 100).toFixed(2)); },
   /* a category that is short or overspent starts as To, any other as From; the arrow swaps them */
   movecat(v) { const i = cat(v), short = i.avail < 0 || cls(i) === 'short'; openMove('Move money', short ? (S.un > 0 ? 'un' : null) : v, short ? v : null, i.avail < 0 ? (-i.avail / 100).toFixed(2) : ''); },
-  swap() { const m = S.move; [m.from, m.to] = [m.to, m.from]; },
+  swap() { const m = S.move; [m.from, m.to] = [m.to, m.from]; fillMove(); },
   side(v) { S.sheet = { type: 'pick', kind: 'category', title: v === 'from' ? 'From' : 'To', un: true, search: true, for: v, not: S.move[v === 'from' ? 'to' : 'from'] }; },
   domove() { const m = S.move, v = cents(m.text); S.sheet = null; keep(); for (const [id, d] of [[m.from, -v], [m.to, v]]) if (id === 'un') S.un += d; else { cat(id).avail += d; cat(id).alloc += d; } say(`${money(v)} moved to ${nameOf(m.to)}`, true); },
   startsplit() { const p = S.sheet; if (p.for === 'txn') DO.edit(p.id); const a = S.add; a.was = JSON.stringify(null); a.lines = [{ cat: a.cat, text: null }, { cat: null, text: '' }]; S.sheet = { type: 'split', on: -1 }; },
@@ -436,34 +449,42 @@ const DO = {
   linecat(v) { S.sheet = { type: 'pick', kind: 'category', for: 'line', at: +v, title: `Split: ${['first', 'second', 'third', 'fourth', 'fifth'][v] || 'another'} category`, search: true, spend: true, un: S.add.in, sug: S.add.sug.filter(g => !S.add.lines.some(l => l.cat === g)) }; },
   lineadd() { S.add.lines.push({ cat: null, text: '' }); DO.linecat(S.add.lines.length - 1); },
   linerm(v) { const a = S.add; a.lines.splice(+v, 1); if (a.lines.length === 1) { a.cat = a.lines[0].cat; a.lines = null; S.sheet = { type: 'add' }; } else { if (!a.lines.some(l => l.text === null)) a.lines[0].text = null; S.sheet.on = -1; } },
-  linetake() { const a = S.add, l = a.lines[S.sheet.on]; l.text = ((lineC(a, S.sheet.on) + leftC(a)) / 100).toFixed(2); },
+  linetake() { const a = S.add, l = a.lines[S.sheet.on]; l.text = ((lineC(a, S.sheet.on) + leftC(a)) / 100).toFixed(2); S.sheet.fresh = true; },
   splitdone() { S.add.cat = null; S.add.changed = true; S.sheet = { type: 'add' }; },
-  key(v) { if (S.sheet.type === 'split' && S.sheet.fresh) { S.add.lines[S.sheet.on].text = v === 'del' ? S.add.lines[S.sheet.on].text : ''; S.sheet.fresh = false; } const o = S.sheet.type === 'move' ? S.move : S.sheet.type === 'split' ? S.add.lines[S.sheet.on] : S.add; if (v === 'del') o.text = o.text.slice(0, -1); else if (v === '.') { if (!o.text.includes('.')) o.text = (o.text || '0') + '.'; } else if (!/\.\d\d$/.test(o.text) && o.text.replace(/\..*/, '').length < (o.text.includes('.') ? 9 : 7)) o.text = (o.text === '0' ? '' : o.text) + v; },
+  key(v) { if (S.sheet.type === 'split' && S.sheet.fresh) { S.add.lines[S.sheet.on].text = v === 'del' ? S.add.lines[S.sheet.on].text : ''; S.sheet.fresh = false; } const o = S.sheet.type === 'move' ? S.move : S.sheet.type === 'split' ? S.add.lines[S.sheet.on] : S.add; /* The cents are typed first: 1, 2, 5 is $0.01, $0.12, $1.25. The first figure takes the place of an amount filled in. */ if (o === S.add) { if (o.fresh && v !== 'del') o.text = ''; o.fresh = false; } if (S.sheet.type === 'move') { if (!o.typed && v !== 'del') o.text = ''; o.typed = true; } const was = cents(o.text), next = v === 'del' ? Math.floor(was / 10) : Number(was + v); if (v === 'del' || next <= 999999999) o.text = entry(next); },
   add() { newAdd(); }, keys() { S.add.keys = !S.add.keys; }, dir(v) { S.add.in = v === 'in'; if (!S.add.in && S.add.cat === 'un') S.add.cat = null; },
   field(v) { S.sheet = { type: 'pick', kind: v, for: 'add', title: v[0].toUpperCase() + v.slice(1), search: v === 'payee' || v === 'category', un: S.add.in, spend: true, sug: S.add.sug }; },
-  save() { const a = S.add, way = a.in ? 1 : -1, v = cents(a.text) * way, lines = a.lines && a.lines.map((l, i) => [l.cat, lineC(a, i) * way]), old = a.id && txn(a.id); S.sheet = null; keep();
+  transfer() { S.sheet = { type: 'pick', kind: 'transfer', for: 'add', title: 'Transfer or payment' }; },
+  /* both sides at once, as the server keeps them: the category sits on the cash side */
+  saveTransfer() { const a = S.add, v = cents(a.text) * (a.in ? 1 : -1), old = a.id && txn(a.id), fixed = fixedCat(a.acct, a.to), id = xferAsks(a.acct, a.to) ? a.cat : fixed; S.sheet = null; keep();
+    if (old) { const both = [old, old.move && pairOf(old)].filter(Boolean); both.forEach(x => effect(x, -1)); S.txns = S.txns.filter(y => !both.includes(y)); }
+    const cash = groupOf(a.acct) === 'Cash', leg = (acct, other, amt, holds) => ({ id: 'n' + S.txns.length, day: a.date, acct, payee: xferText(acct, other, amt > 0), amt, cat: holds ? id : null, shows: id, note: a.note, move: true });
+    for (const x of [leg(a.acct, a.to, v, cash)]) { effect(x, 1); S.txns.push(x); } const y = leg(a.to, a.acct, -v, !cash); effect(y, 1); S.txns.push(y);
+    S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0);
+    say(old ? 'Saved' : `${money(Math.abs(v))} ${isPay(a.acct, a.to) ? 'paid' : 'moved'} ${a.in ? 'from' : 'to'} ${a.to}`, true); },
+  save() { if (S.add.to) return DO.saveTransfer(); const a = S.add, way = a.in ? 1 : -1, v = cents(a.text) * way, lines = a.lines && a.lines.map((l, i) => [l.cat, lineC(a, i) * way]), old = a.id && txn(a.id); S.sheet = null; keep();
     const x = { id: a.id || 'n' + S.txns.length, day: a.date, acct: a.acct, payee: a.payee || 'No payee', amt: v, cat: lines ? null : a.cat, note: a.note }; if (lines) x.lines = lines;
     if (old) { effect(old, -1); S.txns = S.txns.filter(y => y !== old); }
     effect(x, 1); S.txns.push(x); S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0);
     say(old ? (a.wait ? `${x.payee} approved` : 'Saved') : `${money(Math.abs(v))} added to ${lines ? lines.map(l => nameOf(l[0])).join(' and ') : nameOf(a.cat)}`, true); },
-  edit(v) { const x = txn(v); if (x.move) { S.sheet = { type: 'look', id: v }; return; }
-    S.add = { id: v, wait: x.wait, in: x.amt > 0, text: (Math.abs(x.amt) / 100).toFixed(2), payee: x.payee, cat: x.cat, acct: x.acct, date: x.day, note: x.note || '', sug: x.sug || [], lines: x.lines ? x.lines.map(l => ({ cat: l[0], text: (Math.abs(l[1]) / 100).toFixed(2) })) : null }; S.sheet = { type: 'add' }; },
-  del() { const x = txn(S.add.id); S.sheet = null; keep(); effect(x, -1); S.txns = S.txns.filter(y => y !== x); say(`${x.payee} deleted`, true); },
+  edit(v) { const x = txn(v);
+    S.add = { id: v, fresh: true, wait: x.wait, in: x.amt > 0, text: (Math.abs(x.amt) / 100).toFixed(2), payee: x.move ? '' : x.payee, to: x.move ? otherOf(x) : null, cat: x.cat, acct: x.acct, date: x.day, note: x.note || '', sug: x.sug || [], lines: x.lines ? x.lines.map(l => ({ cat: l[0], text: (Math.abs(l[1]) / 100).toFixed(2) })) : null }; S.sheet = { type: 'add' }; },
+  del() { const x = txn(S.add.id), both = [x, x.move && pairOf(x)].filter(Boolean); S.sheet = null; keep(); both.forEach(y => effect(y, -1)); S.txns = S.txns.filter(y => !both.includes(y)); say(`${x.payee} deleted`, true); },
   pickfor(v) { const t = txn(v); S.sheet = { type: 'pick', kind: 'category', title: t.payee, search: true, spend: true, un: S.accts.find(a => a.name === t.acct).group === 'Cash', sug: t.sug || [], for: 'txn', id: v }; },
   give(v, id) { const t = txn(v); keep(); setApproved(t, id); say(`Approved in ${nameOf(id)}`, true); },
   ok(v) { const t = txn(v); keep(); setApproved(t, t.cat); say(`${t.payee} approved`, true); },
   all() { const q = S.find.trim().toLowerCase(), l = waiting(S.acct).filter(t => t.cat && (!q || [t.payee, what(t), t.acct, money(t.amt)].some(w => w.toLowerCase().includes(q)))); keep(); l.forEach(t => setApproved(t, t.cat)); say(`${l.length} approved`, true); },
   undo() { S = JSON.parse(before); S.toast = null; S.sheet = null; clearTimeout(timer); },
   picked(v) { const p = S.sheet;
-    if (p.for === 'from' || p.for === 'to') { S.move[p.for] = v; S.sheet = { type: 'move' }; }
+    if (p.for === 'from' || p.for === 'to') { S.move[p.for] = v; fillMove(); S.sheet = { type: 'move' }; }
     else if (p.for === 'txn') { S.sheet = null; DO.give(p.id, v); }
     else if (p.for === 'line') { const a = S.add; a.lines[p.at].cat = v; S.sheet = { type: 'split', on: a.lines[p.at].text === null ? -1 : p.at, fresh: true }; }
-    else { const a = S.add; if (p.kind === 'payee') { a.payee = v; a.sug = (PAYEES.find(x => x[0] === v) || [0, []])[1]; if (a.sug[0]) a.cat = a.sug[0]; } else a[{ category: 'cat', account: 'acct', date: 'date' }[p.kind]] = v; S.sheet = { type: 'add' }; } },
+    else { const a = S.add, to = (p.kind === 'payee' || p.kind === 'transfer') && xferTo(a.acct).find(x => xferText(a.acct, x.name, a.in) === v); if (to) { Object.assign(a, { to: to.name, payee: '', cat: null, sug: [], lines: null }); } else if (p.kind === 'payee') { a.to = null; a.payee = v; a.sug = (PAYEES.find(x => x[0] === v) || [0, []])[1]; if (a.sug[0]) a.cat = a.sug[0]; } else a[{ category: 'cat', account: 'acct', date: 'date' }[p.kind]] = v; if (a.to && !xferTo(a.acct).some(x => x.name === a.to)) a.to = null; S.sheet = { type: 'add' }; } },
   close() { const p = S.sheet; if (p.type === 'split') S.add.lines = JSON.parse(S.add.was); S.sheet = p.type === 'split' ? { type: 'add' } : p.type !== 'pick' ? null : p.for === 'add' ? { type: 'add' } : p.for === 'txn' ? null : p.for === 'line' ? { type: 'split', on: -1 } : { type: 'move' }; },
 };
 function jump(id) {
   S = START(); S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0); at = id; clearTimeout(timer);
-  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.was = 'null'; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1; if (id === 'code') S.sign = 'code'; if (id === 'web' || id === 'weboff') S.sign = id; if (id.startsWith('web')) S.web = true; if (id === 'webmenu') DO.menu();
+  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (['payees', 'transferlist', 'transfer', 'payment'].includes(id)) { newAdd(); if (id === 'payees') DO.field('payee'); if (id === 'transferlist') DO.transfer(); if (id === 'transfer') Object.assign(S.add, { to: 'Bills account', text: '600' }); if (id === 'payment') Object.assign(S.add, { to: 'Credit card', text: '1284.55' }); } if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.was = 'null'; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1; if (id === 'code') S.sign = 'code'; if (id === 'web' || id === 'weboff') S.sign = id; if (id.startsWith('web')) S.web = true; if (id === 'webmenu') DO.menu();
   draw();
 }
 document.addEventListener('click', e => {

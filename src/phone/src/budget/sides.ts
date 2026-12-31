@@ -14,10 +14,10 @@ export const sideCents = (data: BudgetMonth, side: Side) => (side.id === null ? 
  * Where Move money starts (owner, 20 December 2026): a category that is overspent or short is where the money goes, from
  * Unallocated while that holds enough to cover it; any other is where the money comes from.
  */
-export function startOfMove(data: BudgetMonth, c: BudgetCategory): { from: Side | null; to: Side | null; cents: number } {
+export function startOfMove(data: BudgetMonth, c: BudgetCategory): { from: Side | null; to: Side | null } {
   const cents = Math.max(0, -c.figures.availableCents);
-  if (c.figures.status === 'covered' && cents === 0) return { from: { id: c.id }, to: null, cents: 0 };
-  return { from: data.unallocatedCents > 0 && data.unallocatedCents >= cents ? UNALLOCATED : null, to: { id: c.id }, cents };
+  if (c.figures.status === 'covered' && cents === 0) return { from: { id: c.id }, to: null };
+  return { from: data.unallocatedCents > 0 && data.unallocatedCents >= cents ? UNALLOCATED : null, to: { id: c.id } };
 }
 
 /** Whether money goes to a category itself, judged on the budget as sent: with all its line items hidden one only looks it. */

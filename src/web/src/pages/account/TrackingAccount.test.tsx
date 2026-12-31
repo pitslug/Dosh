@@ -116,6 +116,9 @@ describe('the page', () => {
     const chart = within(card).getByRole('img');
     expect(chart.getAttribute('aria-label')).toBe('Value of Home, valuation from May 2018 to today: $610,000.00 to $780,000.00.');
     expect(chart.querySelectorAll('circle.dot')).toHaveLength(7);
+    // Straight from each valuation to the next, then level to today: never a step.
+    const dots = [...chart.querySelectorAll('circle.dot')].map((d) => [Number(d.getAttribute('cx')).toFixed(1), Number(d.getAttribute('cy')).toFixed(1)].join());
+    expect(chart.querySelector('path.val')?.getAttribute('d')).toMatch(new RegExp(`^M${dots.join('L')}H[0-9.]+$`));
     expect(chart.querySelector('circle.dot title')?.textContent).toBe('14 May 2018: $610,000.00');
     expect(within(history()).getByText('One valuation a day. The value holds until the next one.')).toBeTruthy();
   });

@@ -3,6 +3,7 @@ import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AllAccountsRow } from '../../../web/src/api/types';
 import { formatMoney } from '../../../web/src/money';
+import { isWholeTransfer } from '../../../web/src/register/logic';
 import { useBack } from '../back';
 import { categoryOf, sideName, type Side } from '../budget/sides';
 import { PickSheet } from '../budget/sheets';
@@ -11,7 +12,7 @@ import { Icon, Row, Stale, T } from '../ui/parts';
 import { C, F } from '../ui/theme';
 import { EntrySheet } from './EntrySheet';
 import { LookSheet } from './LookSheet';
-import { fitsForm, itemsOf, mayTick, usedWith, what, when, who, type Item } from './rows';
+import { fitsForm, itemsOf, mayTick, takesIncome, usedWith, what, when, who, type Item } from './rows';
 
 const AT_A_TIME = 100;
 const MOST = 5000;
@@ -60,7 +61,7 @@ export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: str
   });
   const tap = (t: AllAccountsRow) => {
     if (going.has(t.id)) return; // its change is on its way, or its list not yet read again
-    if (!mayEdit || !fitsForm(t, accounts.find((a) => a.id === t.accountId))) return setOpen({ at: 'look', row: t });
+    if (!mayEdit || !fitsForm(t, accounts)) return setOpen({ at: 'look', row: t });
     if (saving) return say({ text: STILL_SAVING });
     setOpen({ at: 'edit', row: t });
   };
@@ -132,9 +133,9 @@ export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: str
       {open?.at === 'look' && <LookSheet row={open.row} accounts={accounts} onClose={close} />}
       {open?.at === 'edit' && <EntrySheet key={open.row.id} row={open.row} accountId={open.row.accountId} split={open.split} onClose={close} />}
       {open?.at === 'pick' && data && (
-        <PickSheet data={data} title={who(open.row, accounts)} spending unallocated={accounts.find((a) => a.id === open.row.accountId)?.group === 'cash'}
+        <PickSheet data={data} title={who(open.row, accounts)} spending unallocated={takesIncome(accounts, open.row.accountId, isWholeTransfer(open.row) ? open.row.transferAccountId : null)}
           suggested={usedWith(payees?.find((p) => p.id === open.row.payeeId), accounts.find((a) => a.id === open.row.accountId))} onClose={close} onPick={(side) => { close(); give(open.row, side); }}
-          onSplit={!fitsForm(open.row, accounts.find((a) => a.id === open.row.accountId)) ? undefined : open.row.amountCents === 0 ? null : () => { if (saving) { close(); say({ text: STILL_SAVING }); } else setOpen({ at: 'edit', row: open.row, split: true }); }} />
+          onSplit={isWholeTransfer(open.row) || !fitsForm(open.row, accounts) ? undefined : open.row.amountCents === 0 ? null : () => { if (saving) { close(); say({ text: STILL_SAVING }); } else setOpen({ at: 'edit', row: open.row, split: true }); }} />
       )}
     </View>
   );

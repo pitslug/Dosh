@@ -100,6 +100,69 @@ describe('the move box', () => {
     await figure(/^Move money out of Eating out, \$0\.00 available$/);
   });
 
+  it('fills in what the category chosen is overspent by, goes back when another is chosen, and leaves a typed amount alone', async () => {
+    open();
+    const spy = vi.spyOn(home(), 'moveMoney');
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    fireEvent.change(chooser(d), { target: { value: 'eating' } });
+    expect(amountBox(d).value).toBe('45.50');
+    fireEvent.change(chooser(d), { target: { value: 'fuel' } });
+    expect(amountBox(d).value).toBe('1167.20');
+    fireEvent.change(chooser(d), { target: { value: '' } });
+    expect(amountBox(d).value).toBe('1167.20'); // Unallocated, the first
+    fireEvent.click(within(d).getByRole('option', { name: /^Eating out/ }));
+    expect(amountBox(d).value).toBe('45.50');
+    // A sum starts from the figure it was typed over, whatever is chosen after.
+    fireEvent.change(amountBox(d), { target: { value: '+10' } });
+    fireEvent.change(chooser(d), { target: { value: 'fuel' } });
+    expect(amountBox(d).value).toBe('+10');
+    fireEvent.keyDown(chooser(d), { key: 'Enter' });
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', { fromCategoryId: 'groceries', toCategoryId: 'fuel', amountCents: 5550 }, 'month', 'now'));
+  });
+
+  it('lets a sum go on from the figure it was begun over, until the box is emptied', async () => {
+    open();
+    const spy = vi.spyOn(home(), 'moveMoney');
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    const put = (value: string) => fireEvent.change(amountBox(d), { target: { value } });
+    put('+1');
+    fireEvent.change(chooser(d), { target: { value: 'eating' } });
+    put('+10');
+    fireEvent.keyDown(chooser(d), { key: 'Enter' });
+    await waitFor(() => expect(spy.mock.calls.at(-1)?.[1].amountCents).toBe(117720));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(await figure(/^Move money out of Eating out/)); // covered now, and more
+    const again = await dialog();
+    fireEvent.change(amountBox(again), { target: { value: '20' } });
+    fireEvent.change(amountBox(again), { target: { value: '' } });
+    fireEvent.change(chooser(again), { target: { value: 'groceries' } }); // left $10.00 overspent
+    expect(amountBox(again).value).toBe('');
+    fireEvent.change(amountBox(again), { target: { value: '+5' } });
+    fireEvent.keyDown(chooser(again), { key: 'Enter' });
+    await waitFor(() => expect(spy.mock.calls.at(-1)?.[1].amountCents).toBe(1500));
+  });
+
+  it('fills in nothing for Unallocated, however far below zero', async () => {
+    await home().setAllocation('2026-12', 'holiday', 10_000_000);
+    open();
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    expect(within(d).getByRole('option', { name: /^Unallocated/ }).textContent).toMatch(/−\$/);
+    expect(amountBox(d).value).toBe('1167.20');
+  });
+
+  it('keeps the overspend of the category itself when it covers from another that is overspent', async () => {
+    await home().setAllocation('2026-12', 'fuel', -100000);
+    open();
+    fireEvent.click(await figure(/^Cover Eating out/));
+    const d = await dialog();
+    fireEvent.change(chooser(d), { target: { value: 'fuel' } });
+    expect(within(d).getByRole('option', { name: /^Fuel/ }).textContent).toMatch(/^Fuel−\$/);
+    expect(amountBox(d).value).toBe('45.50');
+  });
+
   it('opens from a zero Available as Move, and refuses an amount that is not more than zero in the box', async () => {
     open();
     const spy = vi.spyOn(home(), 'moveMoney');

@@ -67,7 +67,8 @@
         "[].group": "string",
         "[].id": "string",
         "[].isClosed": "boolean",
-        "[].name": "string"
+        "[].name": "string",
+        "[].paymentCategoryId": "null or string"
       }
     },
     "GET /budgets/{budget}/budget/{month}": {
@@ -194,7 +195,10 @@
         "transactions[].transferCategory": "null or object",
         "transactions[].transferCategory.categoryId": "null or string",
         "transactions[].transferCategory.categoryName": "null or string",
-        "transactions[].transferCategory.isIncome": "boolean"
+        "transactions[].transferCategory.fixed": "boolean",
+        "transactions[].transferCategory.isIncome": "boolean",
+        "transactions[].transferCategory.onWriteCategoryId": "null or string",
+        "transactions[].transferCategory.onWriteCategoryName": "null or string"
       }
     },
     "GET /version": {
@@ -307,10 +311,34 @@
             }
           ],
           "isIncome": false
+        },
+        {
+          "transferAccountId": "{transferAccount}",
+          "categoryId": null,
+          "isIncome": false
+        },
+        {
+          "payeeName": "{text}",
+          "transferAccountId": null,
+          "categoryId": "{category}"
+        },
+        {
+          "transferAccountId": "{transferAccount}",
+          "approveIfReady": true
+        },
+        {},
+        {
+          "payeeName": "{text}",
+          "transferAccountId": null,
+          "categoryId": null,
+          "isIncome": false
         }
       ],
       "answer": {
         "approvedNow": "boolean or null",
+        "paymentLearned": "null or object",
+        "paymentLearned.accountName": "string",
+        "paymentLearned.payeeName": "string",
         "ruleMade": "null or object",
         "ruleMade.payeeName": "string",
         "ruleMade.text": "string",
@@ -627,6 +655,19 @@
               "amountCents": "{cents}"
             }
           ]
+        },
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "transferAccountId": "{transferAccount}"
+        },
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "categoryId": "{category}",
+          "transferAccountId": "{transferAccount}"
         }
       ],
       "answer": {

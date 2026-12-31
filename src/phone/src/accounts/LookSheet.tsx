@@ -19,7 +19,7 @@ export function LookSheet({ row: t, accounts, onClose }: { row: AllAccountsRow; 
           ? t.splits.map((l) => <View key={l.id} style={s.line}><View style={{ flex: 1 }}><T>{l.categoryName ?? 'No category'}</T>{l.memo ? <T size={14} color={C.muted}>{l.memo}</T> : null}</View><T>{formatMoney(l.amountCents)}</T></View>)
           : <T>{what(t)}</T>}
         {t.memo ? <T color={C.muted} style={{ marginTop: 8 }}>{t.memo}</T> : null}
-        {mayEdit && <T size={14} color={C.muted} style={{ marginTop: 14 }}>{whyNotHere(t)}</T>}
+        {mayEdit && <T size={14} color={C.muted} style={{ marginTop: 14 }}>{whyNotHere(t, accounts)}</T>}
       </ScrollView>
     </Sheet>
   );

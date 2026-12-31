@@ -7,7 +7,7 @@ import { axisMoney } from '../../reports/words';
 
 /**
  * "Value over time" on a tracking account's page (mockups/tracking.html, `chartSvg`): the server's valuations, oldest first,
- * held flat between them and on to today, a dot at each; value ticks at whole multiples of a nice step, labelled as the
+ * a straight line from each to the next and level from the last to today, a dot at each; value ticks at whole multiples of a nice step, labelled as the
  * reports label theirs (`axisMoney`), and a year along the bottom. It positions the server's figures and adds nothing up.
  */
 export function ValueChart({ name, points, today }: { name: string; points: { date: IsoDate; cents: number }[]; today: IsoDate }) {
@@ -31,7 +31,7 @@ export function ValueChart({ name, points, today }: { name: string; points: { da
   const years: number[] = [];
   for (let yr = firstYear; yr <= endYear; yr += every) years.push(yr);
   let path = `M${x(d0).toFixed(1)},${y(first.cents).toFixed(1)}`;
-  for (const p of points.slice(1)) path += `H${x(dayOf(p.date)).toFixed(1)}V${y(p.cents).toFixed(1)}`;
+  for (const p of points.slice(1)) path += `L${x(dayOf(p.date)).toFixed(1)},${y(p.cents).toFixed(1)}`;
   path += `H${x(d1).toFixed(1)}`;
   return (
     <div ref={ref}>
