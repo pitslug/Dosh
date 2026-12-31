@@ -8,6 +8,7 @@ import { formatMoney } from '../../web/src/money';
 import { missing, watched } from './contractWatch';
 import { SignedIn } from './SignedIn';
 import * as session from './session';
+import { C } from './ui/theme';
 
 // The website's invented server: the same rules, figures and words as the real one's (its own tests compare them).
 jest.mock('./session', () => ({ ...jest.requireActual<object>('./refused'), apiFor: jest.fn(), lastBudget: jest.fn(async () => null), rememberBudget: jest.fn(async () => undefined) }));
@@ -45,6 +46,8 @@ const type = async (dollars: string) => {
   const keys = dollars.startsWith('<') ? ['Delete'] : `${whole}${part.padEnd(2, '0')}`.replace(/^0+/, '').match(/00|\d/g) ?? [];
   for (const k of keys) await fireEvent.press(screen.getByRole('button', { name: k === '00' ? 'Double zero' : k }));
 };
+/** The figure an allocation would be set to, as it is drawn. */
+const figure = () => screen.getByTestId('allocation').props.children as string;
 const settled = () => act(async () => { await new Promise((done) => setTimeout(done, 150)); });
 
 describe('the budget', () => {
@@ -69,18 +72,47 @@ describe('the budget', () => {
     await screen.findByText('Groceries');
     expect(screen.queryByText('Holiday')).toBeNull();
   });
-  it('opens a card with the category\'s figures and its transactions, and Android\'s Back closes it', async () => {
+  it('opens a category on its allocation, its transactions a press away, and Android\'s Back goes the same way back', async () => {
     const back: Parameters<typeof BackHandler.addEventListener>[1][] = [];
     jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, f) => { back.push(f); return { remove: () => { back.splice(back.indexOf(f), 1); } }; });
+    const goBack = () => act(async () => { expect(back.at(-1)!({} as never)).toBe(true); });
     await open();
     const f = of(await now(), 'groceries');
     await press('Groceries');
-    expect(await screen.findByText('Available · $400 a week')).toBeTruthy();
-    for (const cents of [f.monthNeededCents, f.allocatedCents, -f.activityCents]) expect(screen.getAllByText(formatMoney(cents)).length).toBeGreaterThan(0);
+    expect(screen.getByText('$400 a week')).toBeTruthy();
+    expect(screen.getByText('Allocated in December')).toBeTruthy();
+    expect(figure()).toBe(formatMoney(f.allocatedCents));
+    for (const cents of [f.monthNeededCents, f.availableCents, (await now()).unallocatedCents]) expect(screen.getAllByText(formatMoney(cents)).length).toBeGreaterThan(0);
+    await type('125');
+    await press('Transactions');
     expect((await screen.findAllByText(/Harvest Lane Grocer/)).length).toBeGreaterThan(0);
-    await act(async () => { expect(back.at(-1)!({} as never)).toBe(true); });
-    expect(screen.queryByText('Available · $400 a week')).toBeNull();
+    expect(screen.queryByText('Allocated in December')).toBeNull();
+    await goBack();
+    expect(figure()).toBe('$125.00'); // what was typed is kept
+    await press('Transactions');
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(figure()).toBe('$125.00');
+    await goBack();
+    expect(screen.queryByText('Allocated in December')).toBeNull();
     expect(back).toHaveLength(0);
+    await press('Groceries');
+    expect(figure()).toBe(formatMoney(f.allocatedCents)); // a card opened afresh has nothing typed
+  });
+  it('draws a snoozed need grey, as the website does, and says so', async () => {
+    await open({}, () => home.snoozeNeed(MONTH, 'household', true));
+    const pill = screen.getByLabelText('$61.00, snoozed');
+    expect(StyleSheet.flatten(pill.props.style).color).toBe(C.muted);
+    expect(StyleSheet.flatten(pill.parent!.props.style).backgroundColor).toBe(C.paper);
+    expect(screen.getByText('Snoozed')).toBeTruthy(); // in the place of what it needs
+    expect(screen.getByLabelText(`${formatMoney(of(await now(), 'eating').availableCents)}, overspent`)).toBeTruthy();
+  });
+  it('still draws an overspent category overspent while its need is snoozed', async () => {
+    await open({}, async () => {
+      const real = home.getBudget.bind(home);
+      home.getBudget = async (...a) => { const m = await real(...a); Object.assign(of(m, 'eating'), { snoozedCents: 2000 }); return m; };
+    });
+    expect(screen.getByLabelText(/, overspent$/)).toBeTruthy();
+    expect(screen.queryByText('Snoozed')).toBeNull();
   });
 });
 
@@ -292,6 +324,265 @@ describe('allocating', () => {
   });
 });
 
+describe('a category\'s allocation (owner, 1 January 2027)', () => {
+  const key = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  /** Household, which holds $61.00, was given $100.00 and is $50.00 short; the first of that name is the budget's own. */
+  const household = () => press('Household', screen.getAllByText('Household').length - 1);
+  const colour = (words: string) => StyleSheet.flatten(screen.getAllByText(words).at(-1)!.props.style).color as string;
+  const save = () => screen.getByRole('button', { name: 'Save' });
+  /** The figures as another person's change leaves them, read again by the page. */
+  const elsewhere = (cents: number, id = 'household') => act(async () => {
+    await home.setAllocation(MONTH, id, cents, 'month', 'now');
+    let up = screen.getByText('Groceries', { includeHiddenElements: true }).parent;
+    while (up && !up.props.refreshControl) up = up.parent;
+    (up!.props.refreshControl as { props: { onRefresh: () => void } }).props.onRefresh();
+    await new Promise((done) => setTimeout(done, 200));
+  });
+
+  it('sets it to what is typed, and undoes it', async () => {
+    await open();
+    const before = await now(), set = jest.spyOn(home, 'setAllocation');
+    await household();
+    expect(save()).toBeDisabled(); // nothing is changed yet
+    expect(figure()).toBe('$100.00');
+    await key('1'); expect(figure()).toBe('$0.01'); // the cents first, in the place of the figure stored
+    await key('2'); await key('5'); expect(figure()).toBe('$1.25');
+    await key('Double zero');
+    expect(figure()).toBe('$125.00');
+    // Available and Unallocated show what it would do; what it needs does not move.
+    expect(colour('$86.00')).toBe(C.now);
+    expect(colour(formatMoney(before.unallocatedCents - 2500))).toBe(C.now);
+    expect(colour('$150.00')).toBe(C.ink);
+    await press('Save');
+    expect(await screen.findByText('$125.00 allocated to Household')).toBeTruthy();
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(set).toHaveBeenCalledWith(MONTH, 'household', 12500, 'month', 'now');
+    expect(screen.queryByText('Allocated in December')).toBeNull();
+    await waitFor(() => expect(screen.getByText('$86.00')).toBeTruthy());
+    await press('Undo');
+    expect(await screen.findByText('Undone')).toBeTruthy();
+    expect(of(await now(), 'household').allocatedCents).toBe(10000);
+  });
+  it('adds to it and takes from it, with the sum shown over the result', async () => {
+    await open();
+    const set = jest.spyOn(home, 'setAllocation');
+    await household();
+    await key('Plus');
+    expect(screen.getByText('$100.00 + $0.00')).toBeTruthy();
+    expect(screen.queryByText('Allocated in December')).toBeNull();
+    expect(save()).toBeDisabled();
+    await type('50');
+    expect(screen.getByText('$100.00 + $50.00').props.accessibilityLabel).toBe('$100.00 plus $50.00');
+    expect(figure()).toBe('$150.00');
+    expect(screen.getByRole('button', { name: 'Plus' }).props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByRole('button', { name: 'Minus' }).props.accessibilityState).toMatchObject({ selected: false });
+    await key('Minus');
+    expect(screen.getByText('$150.00 \u2212 $0.00')).toBeTruthy(); // folded in, and gone on from
+    await type('25');
+    expect(figure()).toBe('$125.00');
+    for (let i = 0; i < 5; i++) await key('Delete');
+    expect(screen.getByText('$100.00 + $50.00')).toBeTruthy(); // the figures, then the operator
+    await press('Save');
+    await waitFor(() => expect(set).toHaveBeenCalledWith(MONTH, 'household', 15000, 'month', 'now'));
+  });
+  it('may go below zero, in red, and says it to a screen reader as it changes', async () => {
+    await open();
+    const set = jest.spyOn(home, 'setAllocation');
+    await household();
+    await key('Minus'); await type('120');
+    expect(figure()).toBe('\u2212$20.00');
+    expect(StyleSheet.flatten(screen.getByTestId('allocation').props.style).color).toBe(C.over);
+    expect(screen.getByTestId('allocation').props.accessibilityLiveRegion).toBe('polite');
+    expect(colour('\u2212$59.00')).toBe(C.over); // it held $61.00
+    await press('Save');
+    expect(await screen.findByText('\u2212$20.00 allocated to Household')).toBeTruthy();
+    expect(set).toHaveBeenCalledWith(MONTH, 'household', -2000, 'month', 'now');
+  });
+  it('shows Unallocated going below zero in red, and lets it', async () => {
+    await open();
+    const left = (await now()).unallocatedCents;
+    await household();
+    await key('Plus'); await type(String((left + 100) / 100));
+    expect(colour('\u2212$1.00')).toBe(C.over);
+    expect(save()).toBeEnabled();
+  });
+  it('is not saved when what is typed is what is stored', async () => {
+    await open();
+    await household();
+    await type('100');
+    expect(figure()).toBe('$100.00');
+    expect(save()).toBeDisabled();
+    await type('<'); expect(save()).toBeEnabled();
+  });
+  it('funds what the need still asks at once, with the server\'s figure', async () => {
+    await open();
+    const set = jest.spyOn(home, 'setAllocation');
+    await household();
+    await type('7'); // what is typed has no part in it
+    await press('Fund $50.00 needed');
+    expect(await screen.findByText('$50.00 added to Household')).toBeTruthy();
+    expect(set).toHaveBeenCalledWith(MONTH, 'household', 15000, 'month', 'now');
+    await press('Undo'); await screen.findByText('Undone');
+    expect(of(await now(), 'household').allocatedCents).toBe(10000);
+  });
+  it('offers neither funding nor snoozing where nothing is short', async () => {
+    await open();
+    await press('Groceries');
+    expect(screen.queryByRole('button', { name: /^Fund / })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Snooze' })).toBeNull();
+  });
+  it('snoozes a need for the month, and Undo ends the snooze', async () => {
+    await open();
+    const snooze = jest.spyOn(home, 'snoozeNeed'), undo = jest.spyOn(home, 'undoStep');
+    await household();
+    await press('Snooze');
+    expect(await screen.findByText('Household is snoozed for December')).toBeTruthy();
+    expect(snooze).toHaveBeenCalledWith(MONTH, 'household', true, 'month', 'now');
+    expect(await screen.findByLabelText('$61.00, snoozed')).toBeTruthy();
+    await press('Undo');
+    expect(await screen.findByText('Undone')).toBeTruthy();
+    expect(snooze).toHaveBeenLastCalledWith(MONTH, 'household', false, 'month', 'now');
+    expect(undo).not.toHaveBeenCalled(); // a snooze is no undo step
+    expect(await screen.findByLabelText('$61.00, short')).toBeTruthy();
+  });
+  it('ends the snooze a second time when only the answer was lost', async () => {
+    await open();
+    await household(); await press('Snooze');
+    await screen.findByText('Household is snoozed for December');
+    const real = home.snoozeNeed.bind(home); let first = true;
+    home.snoozeNeed = async (...a) => { if (first) { first = false; throw new TypeError('Network request failed'); } return real(...a); };
+    await press('Undo');
+    expect(await screen.findByText('Undone')).toBeTruthy();
+    expect(of(await now(), 'household').snoozedCents).toBe(0);
+  });
+  it('unsnoozes with the card left open, which then offers to fund it', async () => {
+    await open({}, () => home.snoozeNeed(MONTH, 'household', true));
+    const snooze = jest.spyOn(home, 'snoozeNeed');
+    await household();
+    expect(screen.getByText('Snoozed for December.')).toBeTruthy(); // no more to say: it is not a need by a date
+    expect(screen.queryByRole('button', { name: /^Fund / })).toBeNull();
+    await type('7');
+    await press('Unsnooze');
+    expect(await screen.findByRole('button', { name: 'Fund $50.00 needed' })).toBeTruthy();
+    expect(snooze).toHaveBeenCalledWith(MONTH, 'household', false, 'month', 'now');
+    expect(screen.getByRole('button', { name: 'Snooze' })).toBeTruthy();
+    expect(figure()).toBe('$7.00');
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await settled();
+    expect(screen.queryByText(/snoozed/)).toBeNull(); // nothing was left to say
+  });
+  it('says what a snooze does not change for a need by a date', async () => {
+    await open({}, async () => { await home.snoozeNeed(MONTH, 'water', true); await home.snoozeNeed('2027-01', 'internet', true); });
+    await press('Utilities'); await press('Water');
+    expect(screen.getByText('Snoozed for December. The months left will ask for more.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Month after' })); await settled();
+    await press('Internet');
+    expect(screen.getByText('Snoozed for January. It is still due 18 January.')).toBeTruthy();
+    expect(screen.getByText('Allocated in January')).toBeTruthy();
+  });
+  it('says no more of a need by a date once the month\'s date has passed', async () => {
+    await open({}, async () => { await home.setAllocation(MONTH, 'phones', 0, 'month', 'now'); await home.snoozeNeed(MONTH, 'phones', true); });
+    const { bill } = findCategory((await home.getBudget(MONTH, 'month', 'now')).groups, 'phones')!;
+    expect([bill!.dueDate, bill!.nextDue]).toEqual(['2026-12-09', '2027-01-09']);
+    if (!screen.queryByText('Phones')) await press('Utilities');
+    await press('Phones');
+    expect(screen.getByText('Snoozed for December.')).toBeTruthy();
+  });
+  it('never offers to snooze the monthly buffer in effect', async () => {
+    await open();
+    expect(of(await now(), 'monthly-buffer').underfundedCents).toBeGreaterThan(0);
+    await press('Monthly buffer');
+    expect(screen.getByRole('button', { name: /^Fund / })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Snooze' })).toBeNull();
+  });
+  it('opens no keypad on a category that holds line items, one that comes to hold them included', async () => {
+    await open();
+    await press('Utilities');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    await household();
+    const real = home.getBudget.bind(home);
+    home.getBudget = async (...a) => { const m = await real(...a), c = findCategory(m.groups, 'household')!, item = findCategory(m.groups, 'water')!; c.items = [{ ...item, id: 'new-item', name: 'New item' }]; return m; };
+    await elsewhere(10000);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+  it('follows the stored figure until something is typed, and then holds what is typed', async () => {
+    await open();
+    await household();
+    await elsewhere(12000);
+    expect(figure()).toBe('$120.00');
+    expect(save()).toBeDisabled();
+    await key('Plus'); await type('50');
+    await elsewhere(13000);
+    expect(screen.getByText('$120.00 + $50.00')).toBeTruthy(); // the figure it was started on
+    expect(figure()).toBe('$170.00');
+    expect(screen.getByText('$131.00')).toBeTruthy(); // it now holds $91.00, and would be given $40.00 more
+    const set = jest.spyOn(home, 'setAllocation');
+    await press('Save');
+    expect(await screen.findByText('$170.00 allocated to Household')).toBeTruthy();
+    expect(set).toHaveBeenCalledWith(MONTH, 'household', 17000, 'month', 'now');
+  });
+  it('keeps the card, what is typed and the server\'s words when it refuses', async () => {
+    await open();
+    home.setAllocation = async () => { throw new ApiError(409, 'Household holds line items. Allocate to its line items instead.', null, null, null); };
+    await household(); await type('125'); await press('Save');
+    expect(await screen.findByText('Household holds line items. Allocate to its line items instead.')).toBeTruthy();
+    expect(figure()).toBe('$125.00');
+    expect(save()).toBeEnabled();
+  });
+  it('reads the figures again when no answer comes, and does not offer to save what was saved', async () => {
+    await open();
+    const real = home.setAllocation.bind(home);
+    const ask = jest.fn(async (...a: Parameters<typeof real>): Promise<BudgetMonth> => { await real(...a); throw new TypeError('Network request failed'); });
+    home.setAllocation = ask;
+    await household(); await type('125'); await press('Save');
+    expect(await screen.findByText('No answer from your server. Check your budget before trying again.')).toBeTruthy();
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(figure()).toBe('$125.00');
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+  it('switches everything on it off while a change is on its way, and sends it once', async () => {
+    await open();
+    const { asked, answer } = hold('setAllocation');
+    await household(); await type('125');
+    await press('Save');
+    for (const name of ['Save', 'Snooze', 'Fund $50.00 needed', 'Move money', 'Transactions', '1', 'Delete', 'Plus', 'Minus']) expect(screen.getByRole('button', { name })).toBeDisabled();
+    expect(screen.queryByText(STILL)).toBeNull(); // it is this one
+    await answer();
+    expect(await screen.findByText('$125.00 allocated to Household')).toBeTruthy();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+  it.each([['Snooze', 'snoozeNeed'], ['Save', 'setAllocation']] as const)('sends %s once for two presses together, and says why the second did nothing', async (name, call) => {
+    await open();
+    const { asked, answer } = hold(call);
+    await household(); await type('125');
+    const go = screen.getByRole('button', { name });
+    await act(async () => { fireEvent.press(go); fireEvent.press(go); });
+    expect(screen.getByText(STILL)).toBeTruthy();
+    await answer();
+    await waitFor(() => expect(screen.queryByText('Allocated in December')).toBeNull());
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+  it('writes to the month on screen', async () => {
+    await open();
+    await fireEvent.press(screen.getByRole('button', { name: 'Month after' })); await settled();
+    const set = jest.spyOn(home, 'setAllocation');
+    await household(); await type('5'); await press('Save');
+    await waitFor(() => expect(set).toHaveBeenCalledWith('2027-01', 'household', 500, 'month', 'now'));
+  });
+  it('keeps the keypad and Save on a small phone, where only what is over them scrolls', async () => {
+    const real = jest.requireActual<{ default: () => object }>('react-native/Libraries/Utilities/useWindowDimensions');
+    jest.spyOn(real, 'default').mockReturnValue({ width: 360, height: 640, scale: 2, fontScale: 1.5 });
+    await open();
+    await household();
+    const scrolled = (x: ReturnType<typeof save> | null) => { let up = x; while (up && up.props.testID !== 'sheet') { if (up.props.testID === 'over-keys') return true; up = up.parent; } return false; };
+    expect(scrolled(screen.getByTestId('allocation'))).toBe(true);
+    expect(scrolled(screen.getByRole('button', { name: '1' }))).toBe(false);
+    expect(scrolled(save())).toBe(false);
+    expect(StyleSheet.flatten(screen.getByTestId('sheet').props.style).maxHeight).toBeLessThanOrEqual(640);
+  });
+});
+
 describe('who may do what, and which budget', () => {
   it('draws nothing that changes a budget the person may only view', async () => {
     let give: Parameters<NonNullable<FixtureOptions['giveAccess']>>[0] = () => undefined;
@@ -300,9 +591,18 @@ describe('who may do what, and which budget', () => {
     await act(async () => { give(id, 'view'); heardBy?.onBudgetViewOnly?.(id, 'You can view this budget.'); });
     await waitFor(() => expect(screen.queryByText('Allocate')).toBeNull());
     expect(screen.queryByText('Cover it')).toBeNull();
-    await press('Groceries');
-    await screen.findByText('Recent');
-    expect(screen.queryByText('Move money')).toBeNull();
+    await press('Household', screen.getAllByText('Household').length - 1); // short, so that funding and snoozing it would be offered
+    const f = of(await now(), 'household');
+    expect(figure()).toBe(formatMoney(f.allocatedCents));
+    for (const cents of [f.monthNeededCents, f.availableCents]) expect(screen.getAllByText(formatMoney(cents)).length).toBeGreaterThan(0);
+    for (const name of ['Move money', 'Save', 'Snooze', /^Fund /, '1', 'Plus', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull();
+    await press('Transactions');
+    expect(await screen.findByText('Recent')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    // A snooze is ended by someone who may edit.
+    await act(async () => { await home.snoozeNeed(MONTH, 'household', true).catch(() => undefined); });
+    expect(screen.queryByRole('button', { name: 'Unsnooze' })).toBeNull();
   });
   it('changes budget from its name, remembers it, and opens that one next time', async () => {
     await open();
@@ -343,7 +643,7 @@ describe('when the server does not answer', () => {
 });
 
 /** A write held on its way until the test lets it answer. */
-function hold(name: 'moveMoney' | 'fundUntilPay' | 'undoStep') {
+function hold(name: 'moveMoney' | 'fundUntilPay' | 'undoStep' | 'setAllocation' | 'snoozeNeed') {
   const real = (home[name] as (...a: unknown[]) => Promise<unknown>).bind(home);
   const go: (() => void)[] = [];
   const asked = jest.fn((...a: unknown[]) => new Promise((done, fail) => { go.push(() => { real(...a).then(done, fail); }); }));
@@ -377,11 +677,15 @@ describe('a change still on its way', () => {
       expect(screen.getByText(STILL)).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     }
-    await press('Groceries'); // a card is only to look at
-    await screen.findByText('Recent');
+    await press('Household', screen.getAllByText('Household').length - 1); // to look at until it is done
+    expect(screen.getByText('Allocated in December')).toBeTruthy();
+    for (const name of ['Move money', 'Save', 'Snooze', /^Fund /, '1', 'Plus', 'Delete']) expect(screen.getByRole('button', { name })).toBeDisabled();
     await press('Move money');
     expect(screen.queryByLabelText('Swap From and To')).toBeNull();
     expect(screen.getByText(STILL)).toBeTruthy();
+    await press('Transactions');
+    expect(await screen.findByText('Recent')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await answer();
     expect(screen.queryByText(STILL)).toBeNull(); // the words go when the change is done
     await press('Move money');
@@ -408,7 +712,7 @@ describe('a change still on its way', () => {
     const id = (await api.listBudgets())[0]!.id;
     await act(async () => { give(id, 'view'); heardBy?.onBudgetViewOnly?.(id, 'You can view this budget.'); });
     await waitFor(() => expect(screen.queryByText('Allocate')).toBeNull());
-    await press('Groceries'); await screen.findByText('Recent');
+    await press('Groceries'); await screen.findByText('Allocated in December');
     expect(screen.queryByText(STILL)).toBeNull();
     await answer();
   });
@@ -418,7 +722,7 @@ describe('a change still on its way', () => {
     home.moveMoney = () => new Promise((_, no) => { refuse = () => no(new ApiError(409, 'That category was deleted.', null, null, { detail: 'x' })); });
     await press('Cover it'); await press(/^Move \$/);
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
-    await press('Groceries'); await screen.findByText('Recent');
+    await press('Groceries'); await screen.findByText('Allocated in December');
     await act(async () => { refuse(); await new Promise((done) => setTimeout(done, 50)); });
     await press('Move money');
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
@@ -476,6 +780,18 @@ describe('the turn of a month', () => {
     expect(await screen.findByText('Jan 2027')).toBeTruthy();
     expect(screen.queryByText('Cover Eating out')).toBeNull();
     expect(move).not.toHaveBeenCalled();
+  });
+  it('closes a category\'s allocation for good too, its transactions included', async () => {
+    await open();
+    await press('Groceries'); await type('5'); await press('Transactions');
+    const set = jest.spyOn(home, 'setAllocation');
+    await newYear();
+    expect(await screen.findByText('Jan 2027')).toBeTruthy();
+    expect(screen.queryByText('Recent')).toBeNull();
+    await press('Groceries');
+    expect(screen.getByText('Allocated in January')).toBeTruthy();
+    expect(screen.queryByText('$0.05')).toBeNull();
+    expect(set).not.toHaveBeenCalled();
   });
   it('shows January to someone who opens the app again on the first', async () => {
     await open();
@@ -685,7 +1001,8 @@ describe('what the list names and offers', () => {
     await screen.unmount();
     await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
     await press(await screen.findByText('Utilities') && 'Utilities');
-    expect(screen.queryByText('Recent')).toBeNull();
+    expect(screen.queryByText('Transactions')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     await press('Groceries'); await press('Move money');
     await fireEvent.press(screen.getByRole('button', { name: 'To choose a category' }));
     await fireEvent.changeText(screen.getByLabelText('Search'), 'utilities');
@@ -721,12 +1038,13 @@ describe('what the list names and offers', () => {
     expect(screen.getByText('Fund underfunded')).toBeTruthy();
     expect(screen.queryByText('Fund until next pay')).toBeNull();
   });
-  it('gives every category\'s card one height', async () => {
+  it('gives every category\'s transactions one height', async () => {
     await open();
     const heights: unknown[] = [];
     for (const name of ['Groceries', 'Fuel', 'Holiday']) {
-      await press(name); await screen.findByText('Recent');
+      await press(name); await press('Transactions'); await screen.findByText('Recent');
       heights.push(StyleSheet.flatten(screen.getByTestId('sheet').props.style).height);
+      await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
       await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     }
     expect(heights[0]).toBeGreaterThan(0);

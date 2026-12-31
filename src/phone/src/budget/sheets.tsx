@@ -1,43 +1,101 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import type { BudgetCategory, BudgetMonth } from '../../../web/src/api/types';
-import { findCategory, visibleGroups } from '../../../web/src/budget/logic';
+import { findCategory, isSnoozed, maySnooze, visibleGroups } from '../../../web/src/budget/logic';
 import { fundAnswerMessage, fundChoicesFor, fundSources, untilPayMessage, type FundKey, type FundPick } from '../../../web/src/budget/fundChoices';
+import { snoozeNote } from '../../../web/src/budget/text';
+import { SNOOZE_TEXT } from '../../../web/src/labels';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
 import { dayText } from '../../../web/src/dates';
-import { amountOf } from '../amount';
+import { amountOf, pressSum, sumCents, sumSaid, sumShown, type Key, type Op, type Sum } from '../amount';
 import { STILL_SAVING, useCategoryTransactions, useSigned, useWrite } from '../data';
-import { Amount, Keypad } from '../ui/Keypad';
-import { Button, Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
-import { Sheet } from '../ui/Sheet';
+import { Amount, Keypad, Keys, useShort } from '../ui/Keypad';
+import { Button, Heading, Icon, Pill, Row, Rows, stateOf, T } from '../ui/parts';
+import { Sheet, usePageHeight } from '../ui/Sheet';
 import { C, F } from '../ui/theme';
 import { categoryOf, pickGroups, sideCents, sideName, UNALLOCATED, type Side } from './sides';
 import { monthBeside, underName } from './words';
 
 export const Problem = ({ text }: { text: string }) => (text ? <T color={C.over} accessibilityRole="alert" style={s.problem}>{text}</T> : null);
 
-// ---------- a category's card ----------
+// ---------- a category ----------
 
-/** One height for every category, and only its transactions scroll (owner, 20 December 2026). */
-export function CategoryCard({ data, category: c, onClose, onMove }: { data: BudgetMonth; category: BudgetCategory; onClose: () => void; onMove: () => void }) {
-  const { mayEdit, saving } = useSigned();
+/** Below this height (a phone on its side, on the web) the keys scroll with the rest, or nothing would be left over them. */
+const LOW = 480;
+
+/**
+ * A category opens on its allocation (owner, 1 January 2027), as a figure on the website does. What is typed (`sum`) belongs to
+ * the page, so it is there on coming back from the transactions. The figures follow what is typed: the server's own, with the
+ * change still to be saved. The stored allocation is followed until a key is pressed; from then on what is typed stands, a sum on
+ * the figure it was started on, and Save sends what is on screen, which is a whole allocation and never a difference.
+ */
+export function AllocationCard({ data, category: c, sum, onChange, onClose, onMove, onRecent }: {
+  data: BudgetMonth; category: BudgetCategory; sum: Sum | null; onChange: (sum: Sum | null) => void; onClose: () => void; onMove: () => void; onRecent: () => void;
+}) {
+  const { api, mayEdit, month: own, saving } = useSigned();
+  const { send, busy, problem } = useWrite(data.budgetId);
+  const short = useShort(), low = usePageHeight() < LOW;
+  const f = c.figures, month = monthBeside(data.month, own), snoozed = isSnoozed(c);
+  const to = sumCents(sum, f.allocatedCents), change = to - f.allocatedCents;
+  const waits = saving && !busy, off = saving || busy; // another change is on its way, or this one
+  const budget = api.forBudget(data.budgetId);
+  const set = async (cents: number, words: string) => {
+    const ok = await send(async () => {
+      const now = await budget.setAllocation(data.month, c.id, cents, 'month', 'now');
+      return { month: now, stepId: now.undoStepId, words };
+    });
+    if (ok) onClose();
+  };
+  /** No undo step: it moves no money (docs/SPEC.md 4.47). Its Undo ends it, and ending it here leaves the card to say so. */
+  const snooze = async (on: boolean) => {
+    const ask = (it: boolean) => budget.snoozeNeed(data.month, c.id, it, 'month', 'now');
+    const ok = await send(async () => ({ month: await ask(on), stepId: null, words: on ? SNOOZE_TEXT.snoozed(c.name, month) : null, undo: () => ask(false) }));
+    if (ok && on) onClose();
+  };
+  const fact = (name: string, cents: number, moved: number, first = false) => (
+    <View style={[s.fact, short && { paddingVertical: 7 }, !first && s.factLine]}>
+      <T size={14} color={C.muted}>{name}</T>
+      <T face="bold" color={cents + moved < 0 ? C.over : moved ? C.now : C.ink} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(cents + moved)}</T>
+    </View>
+  );
+  const link = (label: string, onPress: () => void, held: boolean, second = false) => (
+    <Pressable accessibilityRole="button" disabled={held} {...stateOf({ disabled: held })} onPress={onPress} style={({ pressed }) => [s.link, second && s.linkLine, (held || pressed) && { opacity: 0.5 }]}><T face="bold" color={C.now}>{label}</T></Pressable>
+  );
+  const fund = f.underfundedCents > 0 ? c.funding : null;
+  const mayRest = maySnooze(data, c);
+  const press = (key: Key | Op) => onChange(pressSum(sum, f.allocatedCents, key));
+  const keys = mayEdit && <Keys off={off} op={sum?.op ?? null} onKey={press} onOp={press} />;
+  return (
+    <Sheet title={c.name} sub={underName(data, c)} onClose={onClose} size="most">
+      <ScrollView testID="over-keys" style={{ flexGrow: 0, flexShrink: 1 }}>
+        <View style={[s.big, short && { paddingTop: 0, paddingBottom: 6 }]}>
+          <T color={C.muted} accessibilityLabel={sumSaid(sum) ?? undefined} numberOfLines={1} adjustsFontSizeToFit>{sumShown(sum) ?? `Allocated in ${month}`}</T>
+          <T testID="allocation" face="display" size={short ? 40 : 50} color={to < 0 ? C.over : C.ink} accessibilityLiveRegion="polite" adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1}>{formatMoney(to)}</T>
+        </View>
+        <Problem text={problem} />
+        {mayEdit && waits && <T color={C.muted} accessibilityLiveRegion="polite" style={s.problem}>{STILL_SAVING}</T>}
+        <View style={s.facts}>{fact('Needed', f.monthNeededCents, 0, true)}{fact('Available', f.availableCents, change)}{fact('Unallocated', data.unallocatedCents, -change)}</View>
+        {mayEdit && (fund || mayRest) && (
+          <View style={s.ask}>
+            {snoozed ? <T color={C.muted} style={{ flex: 1, alignSelf: 'center' }}>{[`${SNOOZE_TEXT.status(month)}.`, snoozeNote(c, data.month)].filter(Boolean).join(' ')}</T>
+              : fund && <Button label={`Fund ${formatMoney(f.underfundedCents)} needed`} off={waits} busy={busy} style={s.askFirst} onPress={() => void set(fund.toNeededCents, `${formatMoney(f.underfundedCents)} added to ${c.name}`)} />}
+            {mayRest && <Button ghost label={snoozed ? SNOOZE_TEXT.unsnooze : SNOOZE_TEXT.snooze} off={waits} busy={busy} style={s.askButton} onPress={() => void snooze(!snoozed)} />}
+          </View>
+        )}
+        <View style={s.more}>{mayEdit && link('Move money', onMove, off)}{link('Transactions', onRecent, busy, mayEdit)}</View>
+        {low && keys}
+      </ScrollView>
+      {!low && keys}
+      {mayEdit && <View style={s.foot}><Button label="Save" off={!change || waits} busy={busy} onPress={() => void set(to, `${formatMoney(to)} allocated to ${c.name}`)} /></View>}
+    </Sheet>
+  );
+}
+
+/** A category's latest transactions, over its card. One height for every category, and only they scroll (owner, 20 December 2026). */
+export function RecentSheet({ category: c, onClose }: { category: BudgetCategory; onClose: () => void }) {
   const recent = useCategoryTransactions(c.id);
-  const f = c.figures;
   return (
     <Sheet title={c.name} onClose={onClose} size="card">
-      <View style={s.top}>
-        <View style={{ flex: 1 }}>
-          <T face="display" size={42} color={f.availableCents < 0 ? C.over : C.ink} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(f.availableCents)}</T>
-          <T color={C.muted}>{['Available', underName(data, c)].filter(Boolean).join(' · ')}</T>
-        </View>
-        {mayEdit && <Button label="Move money" off={saving} onPress={onMove} />}
-      </View>
-      {mayEdit && saving && <T color={C.muted} accessibilityLiveRegion="polite" style={s.problem}>{STILL_SAVING}</T>}
-      <View style={s.facts}>
-        {([['Needed', f.monthNeededCents], ['Allocated', f.allocatedCents], ['Spent', -f.activityCents]] as const).map(([name, cents], i) => (
-          <View key={name} style={[s.fact, i > 0 && s.factLine]}><T size={14} color={C.muted}>{name}</T><T face="bold" numberOfLines={1} adjustsFontSizeToFit>{formatMoney(cents)}</T></View>
-        ))}
-      </View>
       <T face="display" size={15} accessibilityRole="header" style={s.recent}>Recent</T>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 4 }}>
         {recent.data?.map((t) => (
@@ -132,13 +190,13 @@ export function PickSheet({ data, title, not = null, spending = false, suggested
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
         {onSplit !== undefined && !q && <Row first name="Split between categories" sub={onSplit ? undefined : 'Enter the amount first'} right={onSplit ? <Icon name="right" size={16} /> : undefined} onPress={onSplit ?? undefined} />}
         {first.length > 0 && (
-          <View><Heading>Suggested</Heading><Rows>{first.map((x, i) => { const c = categoryOf(data, x); return <Row key={x.id ?? 'un'} first={i === 0} name={sideName(data, x)!} right={c ? <Pill figures={c.figures} /> : held} onPress={() => onPick(x)} />; })}</Rows></View>
+          <View><Heading>Suggested</Heading><Rows>{first.map((x, i) => { const c = categoryOf(data, x); return <Row key={x.id ?? 'un'} first={i === 0} name={sideName(data, x)!} right={c ? <Pill category={c} /> : held} onPress={() => onPick(x)} />; })}</Rows></View>
         )}
         {unallocated && <View style={first.length > 0 && { marginTop: 20, borderTopWidth: 1, borderColor: C.line }}><Row first name="Unallocated" right={held} onPress={() => onPick(UNALLOCATED)} /></View>}
         {groups.map((g) => (
           <View key={g.key}>
             <Heading>{g.name}</Heading>
-            <Rows>{g.rows.map((c, i) => <Row key={c.id} first={i === 0} name={c.name} right={<Pill figures={c.figures} />} onPress={() => onPick({ id: c.id })} />)}</Rows>
+            <Rows>{g.rows.map((c, i) => <Row key={c.id} first={i === 0} name={c.name} right={<Pill category={c} />} onPress={() => onPick({ id: c.id })} />)}</Rows>
           </View>
         ))}
         {!groups.length && !unallocated && <T color={C.muted} style={s.line}>Nothing matches</T>}
@@ -179,7 +237,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
   };
   const row = (kind: FundKind, name: string, sub: string, first = false) => {
     const total = totalOf(data, kind);
-    return <Row first={first} name={name} sub={sub} right={<Pill figures={{ availableCents: total, status: total ? 'short' : 'covered' }} />} label={`${name}, ${formatMoney(total)}, ${sub}`} onPress={total ? () => void press(kind) : undefined} />;
+    return <Row first={first} name={name} sub={sub} right={<Pill category={{ figures: { availableCents: total, status: total ? 'short' : 'covered', snoozedCents: 0 }, items: [] }} />} label={`${name}, ${formatMoney(total)}, ${sub}`} onPress={total ? () => void press(kind) : undefined} />;
   };
   const pay = data.fund.untilPay;
   const { month } = useSigned();
@@ -238,6 +296,13 @@ const s = StyleSheet.create({
   facts: { flexDirection: 'row', borderTopWidth: 1, borderBottomWidth: 1, borderColor: C.line },
   fact: { flex: 1, paddingVertical: 11, paddingLeft: 16, paddingRight: 8 },
   factLine: { borderLeftWidth: 1, borderColor: C.line, paddingLeft: 12 },
+  big: { alignItems: 'center', paddingHorizontal: 16, paddingTop: 6, paddingBottom: 12 },
+  ask: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingVertical: 10 },
+  askFirst: { flex: 1, minHeight: 48 },
+  askButton: { minHeight: 48 },
+  more: { flexDirection: 'row', borderTopWidth: 1, borderColor: C.line },
+  link: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  linkLine: { borderLeftWidth: 1, borderColor: C.line },
   recent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, borderBottomWidth: 1, borderColor: C.line },
   line: { flexDirection: 'row', gap: 12, paddingHorizontal: 16, paddingVertical: 9 },
   problem: { paddingHorizontal: 16, paddingBottom: 10 },

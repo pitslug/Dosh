@@ -166,6 +166,19 @@ describe('Back on the web', () => {
     await forward();
     expect(screen.getByText('Groceries')).toBeTruthy();
   });
+  it('goes from a category\'s transactions to its allocation, what is typed kept, and only the next Back closes that', async () => {
+    await open();
+    fireEvent.click(screen.getByText('Groceries'));
+    fireEvent.click(button('5'));
+    fireEvent.click(button('Transactions'));
+    expect(await screen.findByText('Recent')).toBeTruthy();
+    expect(screen.queryByTestId('allocation')).toBeNull();
+    await back();
+    expect(screen.getByTestId('allocation').textContent).toBe('$0.05');
+    await back();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Groceries')).toBeTruthy();
+  });
   it('closes every place a jump back passes over', async () => {
     await open();
     await toList();
@@ -220,6 +233,47 @@ describe('the focus and Escape from sheet to sheet on the web', () => {
     await escape();
     expect(screen.getByLabelText('Note')).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('dialog'));
+  });
+});
+
+describe('a category\'s allocation on the web', () => {
+  const wait = () => act(async () => { await new Promise((done) => setTimeout(done, 80)); });
+  const escape = async () => { await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); }); await wait(); };
+  it('takes the focus, as its transactions do, and gives it back to the category; Escape goes one step at a time', async () => {
+    await open();
+    const row = screen.getByText('Groceries').closest<HTMLElement>('[role="button"], button')!;
+    row.focus(); fireEvent.click(row);
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Groceries' }));
+    button('Transactions').focus(); fireEvent.click(button('Transactions'));
+    await screen.findByText('Recent');
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Groceries' }));
+    await escape();
+    expect(screen.getByTestId('allocation')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Groceries' }));
+    await escape();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+  it('says which of plus and minus is in use, and reads the figure out as it changes', async () => {
+    await open();
+    fireEvent.click(screen.getByText('Groceries'));
+    expect(button('Plus').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(button('Plus'));
+    expect(button('Plus').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Minus').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('allocation').getAttribute('aria-live')).toBe('polite');
+    expect(screen.getByLabelText('$1,600.00 plus $0.00')).toBeTruthy();
+    expect(button('Save').getAttribute('aria-disabled')).toBe('true');
+  });
+  it('keeps the keys in reach on a phone held on its side, where they scroll with the rest and Save does not', async () => {
+    const tall = window.innerHeight;
+    window.innerHeight = 360;
+    try {
+      await open();
+      fireEvent.click(screen.getByText('Groceries'));
+      expect(screen.getByTestId('over-keys').contains(button('1'))).toBe(true);
+      expect(screen.getByTestId('over-keys').contains(button('Save'))).toBe(false);
+    } finally { window.innerHeight = tall; }
   });
 });
 

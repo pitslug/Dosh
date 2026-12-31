@@ -32,7 +32,7 @@ const from = new WeakMap<object, { name: string; path: string }>();
  */
 const MONTH = 'GET /budgets/{budget}/budget/{month}';
 /** The writes that answer with the month, and where in the answer. The page draws from it until it has read the month again. */
-const MONTHS = { 'POST /budgets/{budget}/budget/{month}/moves': '', 'POST /budgets/{budget}/budget/{month}/fund-underfunded': 'month.', 'POST /budgets/{budget}/budget/{month}/fund-until-pay': 'month.' };
+const MONTHS = { 'PUT /budgets/{budget}/budget/{month}/categories/{category}': '', 'PUT /budgets/{budget}/budget/{month}/categories/{category}/snooze': '', 'POST /budgets/{budget}/budget/{month}/moves': '', 'POST /budgets/{budget}/budget/{month}/fund-underfunded': 'month.', 'POST /budgets/{budget}/budget/{month}/fund-until-pay': 'month.' };
 const copies: { of: object; name: string; at: string; type: string }[] = [];
 
 const note = (name: string, at: string, type: string) => {

@@ -57,7 +57,7 @@ function useWebPageHeight(): number {
   }, []);
   return height;
 }
-const usePageHeight: () => number = Platform.OS === 'web' ? useWebPageHeight : () => useWindowDimensions().height;
+export const usePageHeight: () => number = Platform.OS === 'web' ? useWebPageHeight : () => useWindowDimensions().height;
 
 /** Where the focus goes once no sheet is open: what had it when the first opened, through every sheet that took over since. */
 let opener: Element | null = null;
@@ -104,9 +104,10 @@ function useDialog(title: string, onClose: () => void) {
 
 /**
  * A page drawn over the one behind. Back (`useBack`), the X and a press outside close it. `tall` keeps one height whatever it
- * holds (every category's card, owner 20 December 2026); `full` covers the screen.
+ * holds; `card` does too, a little lower (every category's transactions, owner 20 December 2026); `most` is as tall as what it
+ * holds, and may take more of a small screen than the others; `full` covers the screen. `sub` stands under the title.
  */
-export function Sheet({ title, onClose, size = 'fit', children }: { title: string; onClose: () => void; size?: 'fit' | 'card' | 'tall' | 'full'; children: ReactNode }) {
+export function Sheet({ title, sub, onClose, size = 'fit', children }: { title: string; sub?: string; onClose: () => void; size?: 'fit' | 'most' | 'card' | 'tall' | 'full'; children: ReactNode }) {
   const height = usePageHeight();
   const edges = useSafeAreaInsets();
   const count = useContext(SheetsContext);
@@ -127,10 +128,13 @@ export function Sheet({ title, onClose, size = 'fit', children }: { title: strin
   return (
     <View style={s.veil} accessibilityViewIsModal>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} importantForAccessibility="no" testID="veil" onPress={onClose} {...dialog.veil} />
-      <Animated.View testID="sheet" {...dialog.sheet} style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom + keyboard, maxHeight: height * 0.92 }, tall !== undefined && { height: tall },
+      <Animated.View testID="sheet" {...dialog.sheet} style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom + keyboard, maxHeight: height * (size === 'most' ? 0.96 : 0.92) }, tall !== undefined && { height: tall },
         size === 'full' && { height: '100%', maxHeight: '100%', borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: edges.top }, Platform.OS === 'web' && NO_RING]}>
         <View style={s.bar}>
-          <T face="display" size={21} accessibilityRole="header" style={{ flex: 1 }}>{title}</T>
+          <View style={{ flex: 1 }}>
+            <T face="display" size={21} accessibilityRole="header">{title}</T>
+            {sub ? <T size={14} color={C.muted}>{sub}</T> : null}
+          </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={s.close}><Icon name="close" /></Pressable>
         </View>
         {children}
