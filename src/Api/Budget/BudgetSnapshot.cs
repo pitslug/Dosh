@@ -94,6 +94,15 @@ public sealed class BudgetSnapshot
     private bool _bufferJudged;
     private List<(Guid CategoryId, Engine.Needs.Need Need)>? _bufferCounted;
 
+    private HashSet<Guid>? _goals;
+
+    /// <summary>
+    /// Whether the category is flexible savings (<see cref="SavingsRule.IsGoal"/>): its need is a goal, so nothing that judges what is
+    /// owed (Underfunded, fund until next pay, the Runway, funded ahead, the buffer) counts it. Never the monthly buffer in effect,
+    /// whose need is worked out from other needs, whatever its category's priority.
+    /// </summary>
+    public bool IsGoal(Guid categoryId) => (_goals ??= Categories.Where(c => SavingsRule.IsGoal(c.Priority) && !(Buffer is { InEffect: true } b && b.Category.Id == c.Id)).Select(c => c.Id).ToHashSet()).Contains(categoryId);
+
     /// <summary>The nominated monthly buffer and whether it is in effect (<see cref="MonthlyBufferRule.Judge"/>), or null when none is nominated.</summary>
     public BufferState? Buffer
     {

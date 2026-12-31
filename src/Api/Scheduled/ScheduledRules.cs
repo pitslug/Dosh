@@ -27,7 +27,7 @@ public static class ScheduledRules
         var category = await db.Set<Category>().FindAsync(categoryId)
             ?? throw ApiProblem.BadInput($"There is no category with id {categoryId}.");
         await OneNeed.RequireCanTakeAsync(db, category, byDate: true);
-        if (SavingsRule.Refusal(category.Priority, category.Kind, byDate: true, mode: null) is { } notSavings) throw ApiProblem.Conflict(notSavings, SavingsRule.Code);
+        if (SavingsRule.Refusal(category.Priority, category.Kind, byDate: true, mode: null, amountCents: 0) is { } notSavings) throw ApiProblem.Conflict(notSavings, SavingsRule.Code);
         if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId))
             throw ApiProblem.Conflict($"{category.Name} already has a Needed amount. Remove it before adding a need by a date; a category has one need.");
         if (await db.Set<ScheduledItem>().AnyAsync(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId && s.Id != billId))

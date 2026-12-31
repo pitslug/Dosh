@@ -83,7 +83,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed, ba
       <p className="sub">{cadenceText(c, ctx)}{due ? '. ' + due : ''}</p>
       <span className={'pill ' + PILL[f.status]} style={{ textAlign: 'left' }}>{STATUS_TEXT[f.status]}</span>
       <FundingPair category={c} ready={allocate.target !== null} onFund={fundable ? (to) => fund(c, to) : null} />
-      {fundable && <FundingOptions category={c} allocate={allocate} />}
+      {fundable && <FundingOptions category={c} allocate={allocate} stillShortCents={data.fund.underfundedCents} />}
       {/* The nominated buffer when it is not in effect: why, in plain words, with no figures and no buttons. */}
       {data.buffer && !data.buffer.inEffect && data.buffer.notInEffect && data.buffer.categoryId === c.id && (
         <p className="why" role="note">{BUFFER_TEXT.notInEffect(data.buffer.notInEffect, c.name, mayEdit)}</p>

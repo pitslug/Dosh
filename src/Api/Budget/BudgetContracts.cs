@@ -100,6 +100,15 @@ public sealed record FundingView(
 
     /// <summary>The allocation "Take back what is left" sets.</summary>
     public long TakeBackToCents { get; init; }
+
+    /// <summary>
+    /// "Put what's left here" (owner, 1 January 2027; docs/SPEC.md 4.46), offered to flexible savings alone, null for anything else:
+    /// what it adds, all that Unallocated can give (<see cref="UnderfundedFunding.FromUnallocated"/>), zero with nothing left.
+    /// </summary>
+    public long? RestCents { get; init; }
+
+    /// <summary>The allocation "Put what's left here" sets; null with <see cref="RestCents"/>.</summary>
+    public long? RestToCents { get; init; }
 }
 
 /// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>

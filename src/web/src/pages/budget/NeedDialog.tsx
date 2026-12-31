@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, ApiError, errorText } from '../../api';
-import type { BudgetCategory, CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedPreview, NeedPreviewRepeat, NeedWrite, SpendingPriority } from '../../api/types';
-import { loanNeedWarnings } from '../../budget/logic';
+import type { BudgetCategory, CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedPreview, NeedPreviewRepeat, NeedWrite, SavingsPriority, SpendingPriority } from '../../api/types';
+import { isSavings, loanNeedWarnings } from '../../budget/logic';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, dayYearText, numericDate, parseDateEntry } from '../../dates';
-import { L, PRIORITY_LINE, PRIORITY_OPTION } from '../../labels';
+import { L, PRIORITY_LINE, PRIORITY_OPTION, SAVINGS_OPTION } from '../../labels';
 import { formatMoney, parseAmountEntry } from '../../money';
 import { useInvalidatePlan } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
@@ -277,7 +277,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     try {
       await api.forBudget(budgetId).setNeed(c.id, sent);
       // Saved: the window closes at once and the page behind refreshes on its own.
-      toast(`${c.name}: ${sent.kind === 'none' && sent.priority !== 'savings' ? 'needs nothing now' : 'saved'}`);
+      toast(`${c.name}: ${sent.kind === 'none' && !(sent.priority && isSavings(sent.priority)) ? 'needs nothing now' : 'saved'}`);
       sending.current = false;
       onClose();
       void invalidate(budgetId);
@@ -370,7 +370,16 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
                 </select>
               </Field>
             </div>
-            <p className="quiet">{PRIORITY_LINE.savings.about}</p>
+            {/* With no set amount there is nothing to be critical about: it is flexible. */}
+            {kind !== 'none' && (
+              <div className="field sm oneline">
+                <label htmlFor="nd-save-priority">If money is short</label>
+                <select id="nd-save-priority" value={v.savePriority} onChange={(e) => set('savePriority', e.target.value as SavingsPriority)}>
+                  {(Object.keys(SAVINGS_OPTION) as SavingsPriority[]).map((p) => <option key={p} value={p}>{SAVINGS_OPTION[p]}</option>)}
+                </select>
+              </div>
+            )}
+            <p className="quiet">{PRIORITY_LINE[kind === 'none' ? 'savings' : v.savePriority].about}</p>
           </>
         )}
         {!saves && <Field id="nd-kind" label={L.needed}>

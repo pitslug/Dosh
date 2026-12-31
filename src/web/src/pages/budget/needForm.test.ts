@@ -65,6 +65,20 @@ describe('the need window’s body', () => {
     expect(needBody(none, initialValues(none, today), today)).toEqual({ kind: 'none', amountCents: 0, mode: 'setAside', priority: 'savings', byDate: null, revision: 'stamp-1' });
   });
 
+  it('critical savings opens and saves as critical; no set amount is always flexible, and the choice is kept beside it (owner, 1 January 2027)', () => {
+    const read = amount({ priority: 'criticalSavings' });
+    const start = initialValues(read, today);
+    expect(start).toMatchObject({ side: 'save', saveAmount: '200.00', saveKind: 'monthly', savePriority: 'criticalSavings', priority: 'important' });
+    const unedited = needBody(read, start, today);
+    expect(unedited).toEqual({ kind: 'monthly', amountCents: 20000, mode: 'setAside', priority: 'criticalSavings', byDate: null, revision: 'stamp-1' });
+    expect(needBody(read, { ...start, savePriority: 'savings' }, today)).toMatchObject({ kind: 'monthly', priority: 'savings' });
+    expect(needBody(read, { ...start, saveKind: 'none' }, today)).toMatchObject({ kind: 'none', priority: 'savings' });
+    // To spending it starts as Important, even with Nothing.
+    expect(needBody(read, { ...start, side: 'spend', kind: 'none' }, today)).toMatchObject({ kind: 'none', priority: 'important' });
+    // A spending category starts savings as flexible, critical or not.
+    expect(initialValues(amount({ priority: 'critical' }), today).savePriority).toBe('savings');
+  });
+
   it('each side keeps its own values: savings always sets aside, and going across and back puts the body back', () => {
     const read = amount({ kind: 'weekly', mode: 'topUp', priority: 'critical' });
     const start = initialValues(read, today), unedited = needBody(read, start, today);

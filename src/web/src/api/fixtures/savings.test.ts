@@ -7,6 +7,7 @@ import { splitDollars } from './wholeBudget';
 const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET_ID);
 const BY_DATE = 'Savings takes an amount each week, fortnight or month, not an amount by a date.';
 const TOP_UP = 'Savings is always set aside, never topped up.';
+const NO_AMOUNT = 'Critical savings needs an amount each week, fortnight or month.';
 const ORDINARY = 'Only an ordinary category can be savings.';
 
 describe('a savings category in the fixtures', () => {
@@ -47,7 +48,7 @@ describe('a savings category in the fixtures', () => {
     await expect(h.updateCategory('insurance', { name: 'Groceries', priority: 'savings' })).rejects.not.toMatchObject({ code: SAVINGS_NEED });
     await expect(h.updateCategory('insurance', { name: 'Cover', priority: 'savings' })).rejects.toMatchObject({ code: SAVINGS_NEED });
     expect((await h.getNeed('insurance')).priority).toBe('critical');
-    await expect(h.updateCategory('insurance', { priority: null as never })).rejects.toMatchObject({ status: 400, message: 'priority cannot be empty: critical, important, flexible or savings.' });
+    await expect(h.updateCategory('insurance', { priority: null as never })).rejects.toMatchObject({ status: 400, message: 'priority cannot be empty: critical, important, flexible, savings or criticalSavings.' });
   });
 
   it('a line item added to savings is savings too, and one added to spending is Important', async () => {
@@ -58,6 +59,74 @@ describe('a savings category in the fixtures', () => {
     expect(saved.priority).toBe('savings');
     const spent = await h.createCategory({ groupId: groupOf('groceries'), parentId: 'groceries', name: 'Markets', holdExistingAs: 'Supermarket' });
     expect(spent.priority).toBe('important');
+  });
+
+  it('critical savings needs an amount; a line item beside the one that keeps it, and the category over them, are flexible', async () => {
+    const h = home();
+    expect(await h.setNeed('buffer', { kind: 'monthly', amountCents: 5000, priority: 'criticalSavings' })).toMatchObject({ mode: 'setAside', priority: 'criticalSavings' });
+    await expect(h.setNeed('buffer', { kind: 'none' })).rejects.toMatchObject({ status: 400, code: 'need_invalid', message: NO_AMOUNT });
+    await expect(h.setNeed('buffer', { kind: 'monthly', amountCents: 5000, mode: 'topUp' })).rejects.toMatchObject({ status: 400, message: TOP_UP });
+    const group = (await h.listCategories()).find((g) => g.categories.some((c) => c.id === 'buffer'));
+    const added = await h.createCategory({ groupId: group?.id ?? '', parentId: 'buffer', name: 'Car fund', holdExistingAs: 'General' });
+    expect(added.priority).toBe('savings');
+    const parent = (await h.listCategories()).flatMap((g) => g.categories).find((c) => c.items.some((i) => i.id === 'buffer'));
+    expect([parent?.priority, parent?.items.find((i) => i.id === 'buffer')?.priority]).toEqual(['savings', 'criticalSavings']);
+    await h.setNeed(added.id, { kind: 'none' });
+    await expect(h.updateCategory(added.id, { priority: 'criticalSavings' })).rejects.toMatchObject({ status: 409, code: SAVINGS_NEED, message: NO_AMOUNT });
+  });
+
+  it('flexible savings asks for nothing anywhere; critical savings is funded right after critical spending', async () => {
+    const h = home();
+    const read = async () => {
+      const m = await h.getBudget('2026-12', 'month', 'now');
+      const c = m.groups.flatMap((g) => g.categories).find((x) => x.id === 'buffer');
+      if (!c?.funding) throw new Error('no buffer');
+      return { m, c, f: c.funding };
+    };
+    await h.setAllocation('2026-12', 'buffer', 5000, 'month', 'now');
+    await h.setNeed('buffer', { kind: 'monthly', amountCents: 20000, priority: 'savings' });
+    let { m, c, f } = await read();
+    expect(c.figures).toMatchObject({ neededCents: 20000, underfundedCents: 0, status: 'covered', fundedWeeks: null });
+    // What it offers is all of Unallocated; its own goal is still there to fund.
+    expect(m.unallocatedCents).toBeGreaterThan(0);
+    expect(f).toMatchObject({ periodAddCents: 15000, restCents: m.unallocatedCents, restToCents: 5000 + m.unallocatedCents });
+    const owed = m.fund.underfundedCents;
+    expect((await h.getRunway('2026-12', 'week')).rows.map((r) => r.categoryId)).not.toContain('buffer');
+    expect(m.wholeBudget.save?.items.map((i) => i.categoryId)).toEqual(['buffer']);
+
+    await h.setNeed('buffer', { kind: 'monthly', amountCents: 20000, priority: 'criticalSavings' });
+    ({ m, c, f } = await read());
+    expect(c.figures).toMatchObject({ underfundedCents: 15000, status: 'short' });
+    expect(f).toMatchObject({ restCents: null, restToCents: null });
+    expect(m.fund.underfundedCents).toBe(owed + 15000);
+    expect((await h.getRunway('2026-12', 'week')).rows.map((r) => r.categoryId)).toContain('buffer');
+    expect(m.wholeBudget.save?.items.map((i) => i.categoryId)).toEqual(['buffer']);
+    const order = (await h.fundUnderfunded('2026-12', undefined, 'month', 'now', true)).funded.map((x) => x.categoryId);
+    const rank = new Map((await h.listCategories()).flatMap((g) => g.categories).flatMap((x) => [x, ...x.items]).map((x) => [x.id, x.priority]));
+    const ORDER = ['critical', 'criticalSavings', 'important', 'flexible'];
+    const ranks = order.map((id) => ORDER.indexOf(rank.get(id) ?? ''));
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    expect(order).toContain('buffer');
+  });
+
+  it('critical savings takes no amount of nothing, and the monthly buffer on flexible savings still asks for its money', async () => {
+    const h = home();
+    const NO_AMOUNT = 'Critical savings needs an amount each week, fortnight or month.';
+    await expect(h.setNeed('buffer', { kind: 'monthly', amountCents: 0, priority: 'criticalSavings' })).rejects.toThrow(NO_AMOUNT);
+    await h.setNeed('buffer', { kind: 'monthly', amountCents: 0, priority: 'savings' });
+    await expect(h.updateCategory('buffer', { priority: 'criticalSavings' })).rejects.toThrow(NO_AMOUNT);
+
+    // Any month where the buffer asks for something.
+    const read = async (month: string) => (await h.getBudget(month, 'month', 'now')).groups.flatMap((g) => g.categories).find((c) => c.id === 'monthly-buffer')!;
+    const month = '2026-12';
+    await h.setAllocation(month, 'monthly-buffer', 0, 'month', 'now');
+    const before = await read(month);
+    expect(before.figures).toMatchObject({ status: 'short' });
+    await h.updateCategory('monthly-buffer', { priority: 'savings' });
+    const after = await read(month);
+    expect(after.figures).toEqual(before.figures);
+    expect(after.funding).toMatchObject({ restCents: null, restToCents: null });
+    expect((await h.fundUnderfunded(month, ['monthly-buffer'], 'month', 'now', true)).funded.map((f) => f.categoryId)).toEqual(['monthly-buffer']);
   });
 
   it('a merge into savings with no need takes only a need set aside', async () => {

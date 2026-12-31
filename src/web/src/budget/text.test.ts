@@ -33,6 +33,7 @@ describe('cadenceText', () => {
   it('says what a savings category puts away, or that it is savings (SPEC 4.46)', () => {
     const need = (kind: 'weekly' | 'fortnightly' | 'monthly') => ({ kind, amountCents: 30000, mode: 'setAside' as const, scheduledItemId: null });
     expect(cadenceText(cat({ priority: 'savings', need: need('monthly') }), { ...ctx, savings: true })).toBe('Saving $300 a month');
+    expect(cadenceText(cat({ priority: 'criticalSavings', need: need('monthly') }), { ...ctx, savings: true })).toBe('Saving $300 a month');
     expect(cadenceText(cat({ priority: 'savings', need: need('fortnightly') }), { ...ctx, savings: true })).toBe('Saving $300 a fortnight');
     expect(cadenceText(cat({ priority: 'savings', need: need('weekly') }), { ...ctx, savings: true })).toBe('Saving $300 a week');
     expect(cadenceText(cat({ priority: 'savings', need: null }), { ...ctx, savings: true })).toBe('Savings');

@@ -1,7 +1,8 @@
 // The need window's form and the one PUT it sends (SPEC 4.9, "A category's need"). The body is a pure function of the
 // read and the form's values: no handler writes one field as a side effect of another, and nothing remembers the path the
 // person took, so putting a value back puts the body back.
-import type { CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedWrite, SpendingPriority } from '../../api/types';
+import type { CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedWrite, SavingsPriority, SpendingPriority } from '../../api/types';
+import { isSavings } from '../../budget/logic';
 import { DATE_ENTRY_HELP, numericDate, parseDateEntry } from '../../dates';
 import { centsToEntry, parseAmountEntry } from '../../money';
 
@@ -23,6 +24,8 @@ export interface NeedFormValues {
   /** Savings: how much and how often; `none` is no set amount. Always set aside. */
   saveAmount: string;
   saveKind: SaveKind;
+  /** Critical or flexible (owner, 1 January 2027); no set amount is always sent as flexible. */
+  savePriority: SavingsPriority;
   /** Spending, from here down. */
   kind: NeedChoice;
   amount: string;
@@ -68,16 +71,17 @@ function openingRepeat(b: NeedByDate | null): Repeat {
 export function initialValues(read: CategoryNeed, today: Date): NeedFormValues {
   const b = read.byDate;
   const repeat = openingRepeat(b);
-  const saves = read.priority === 'savings' && read.kind !== 'byDate';
+  const saves = isSavings(read.priority) && read.kind !== 'byDate';
   return {
     side: saves ? 'save' : 'spend',
     saveAmount: read.kind === 'none' || read.kind === 'byDate' ? '' : centsToEntry(read.amountCents),
     // A spending category with no amount of this kind starts savings on a month; one that already saves nothing regular says so.
     saveKind: read.kind === 'byDate' || (read.kind === 'none' && !saves) ? 'monthly' : read.kind,
+    savePriority: read.priority === 'criticalSavings' ? 'criticalSavings' : 'savings',
     kind: read.mayHold === false ? 'none' : read.kind,
     amount: read.kind === 'none' ? '' : centsToEntry(read.amountCents),
     mode: read.mode,
-    priority: read.priority === 'savings' ? 'important' : read.priority,
+    priority: isSavings(read.priority) ? 'important' : read.priority,
     active: b?.isActive ?? true,
     // A kept read's date box starts from the schedule's own date (`baseDue`), the date a changed repeat starts from.
     due: numericDate(b ? (b.repeat === 'keep' ? b.baseDue : b.nextDue) : today),
@@ -122,11 +126,11 @@ export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amo
     // The box starts from the stored amount only where it shows it: a sum typed in an empty box works from nothing.
     const saved = amountCents ?? parseAmountEntry(v.saveAmount, read.kind === 'byDate' ? 0 : read.amountCents);
     if (saved === null || saved < 0) return unreadable;
-    return { kind: v.saveKind, amountCents: saved, mode: 'setAside', priority: 'savings', byDate: null, revision };
+    return { kind: v.saveKind, amountCents: saved, mode: 'setAside', priority: v.savePriority, byDate: null, revision };
   }
   // No priority with Nothing: its box is hidden, and sending one would write over a priority changed elsewhere. But one that
   // was savings and is now for spending sends its new one.
-  if (v.kind === 'none') return { kind: 'none', amountCents: 0, mode: 'topUp', ...(read.priority === 'savings' ? { priority: v.priority } : {}), byDate: null, revision };
+  if (v.kind === 'none') return { kind: 'none', amountCents: 0, mode: 'topUp', ...(isSavings(read.priority) ? { priority: v.priority } : {}), byDate: null, revision };
   const cents = amountCents ?? parseAmountEntry(v.amount, read.amountCents);
   if (cents === null || cents < 0) return unreadable;
   if (v.kind !== 'byDate') return { kind: v.kind, amountCents: cents, mode: v.mode, priority: v.priority, byDate: null, revision };

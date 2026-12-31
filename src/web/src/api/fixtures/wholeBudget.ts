@@ -1,6 +1,7 @@
 // The invented server's whole-budget figures (SPEC 4.46), from the month the fixtures have already built: the server's shape,
 // levels, order and whole-dollar shares (WholeBudget, WholeDollars). Simplified: what each category spent is its month figure, and the
 // averages are the seed's own invented ones, since the fixtures hold about a month of transactions.
+import { isSavings } from '../../budget/logic';
 import type { BudgetCategory, BudgetGroup, Cents, Id, IsoMonth, WholeBudget, WholeBudgetFigures, WholeBudgetLevel, WholeBudgetLevelName } from '../types';
 
 export interface FixtureAverages { months: number; incomeCents: Cents; /** Any category left out averages its plan. */ byCategory: Record<Id, Cents> }
@@ -28,9 +29,9 @@ export function wholeBudgetView({ groups, month, currentMonth, incomeCents, plan
 }): WholeBudget {
   const leaves: { c: BudgetCategory; hidden: boolean }[] = groups.flatMap((g) => g.categories)
     .flatMap((c) => (c.items.length ? c.items.map((i) => ({ c: i, hidden: c.isHidden || i.isHidden })) : [{ c, hidden: c.isHidden }]));
-  const levelOf = (c: BudgetCategory): WholeBudgetLevelName => (c.priority === 'savings' ? 'savings' : !c.need || c.need.kind === 'buffer' ? 'noNeed' : c.priority);
+  const levelOf = (c: BudgetCategory): WholeBudgetLevelName => (isSavings(c.priority) ? 'savings' : !c.need || c.need.kind === 'buffer' ? 'noNeed' : c.priority);
   const three = (c: BudgetCategory): Three => [
-    c.priority === 'savings' ? c.figures.allocatedCents : c.kind === 'cardPayment' ? 0 : -c.figures.activityCents,
+    isSavings(c.priority) ? c.figures.allocatedCents : c.kind === 'cardPayment' ? 0 : -c.figures.activityCents,
     c.figures.planCents, averages ? averages.byCategory[c.id] ?? c.figures.planCents : 0];
   const rowsOf = (level: WholeBudgetLevelName): Row[] => {
     const mine = leaves.filter((l) => levelOf(l.c) === level);

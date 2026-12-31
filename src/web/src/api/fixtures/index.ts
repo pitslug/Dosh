@@ -2,6 +2,7 @@
 // the server. It returns the same shapes as the server and follows its rules
 // closely enough to drive every screen; it is not the engine, its budget
 // figures are canned, and its schedule preview dates are invented.
+import { isSavings } from '../../budget/logic';
 import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInProof, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategoryKind, CategorySummary, Figures, Funding, Mode,
@@ -767,7 +768,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Priority of each category; anything not listed is important (the default).
     const priorities = new Map<string, Priority>(seed.priorities);
     const priorityOf = (id: string): Priority => priorities.get(id) ?? 'important';
-    const RANK: Record<Priority, number> = { critical: 0, important: 1, flexible: 2, savings: 3 };
+    const RANK: Record<Priority, number> = { critical: 0, criticalSavings: 1, important: 2, flexible: 3, savings: 4 };
+    /** As BudgetSnapshot.IsGoal: flexible savings asks for nothing and falls due on nothing (SPEC 4.46), but for the monthly buffer in effect. */
+    const isGoal = (id: string) => priorityOf(id) === 'savings' && bufferInEffect() !== id;
     // Valuations (SPEC 4.29), as ValuationService answers them.
     const valuations = fixtureValuations({
       today: FIXTURE_TODAY, newId, requireTracking: (id) => requireTracking(id),
@@ -1668,7 +1671,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** Each weekly and fortnightly need of a shown leaf other than the buffer: its Plan, its month figure and the difference. */
     const bufferParts = (month: string, bufferId: string) => {
       const w = weeksIn(month);
-      return allLeaves().filter((l) => l.id !== bufferId && shown(l.id) && !billOf(l) && (l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly'))
+      return allLeaves().filter((l) => l.id !== bufferId && !isGoal(l.id) && shown(l.id) && !billOf(l) && (l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly'))
         .map((l) => {
           const planCents = roundDiv(annual(l), 12);
           const baseCents = l.need?.kind === 'weekly' ? l.need.perWeek * w : l.need?.kind === 'fortnightly' ? fortnightMonthFigure(l.need.perFortnight, w) : 0;
@@ -1869,7 +1872,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // other need is judged on what it holds for the month, so its target is Needed less the surplus carried in.
       // A leaf with no need is never underfunded, whatever is allocated (the server reads it only from a need's target).
       const underfunded = isBuffer ? (bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated))
-        : needOf(l) ? Math.max(0, targetOf(l, month) - allocated) : 0;
+        : needOf(l) && !isGoal(l.id) ? Math.max(0, targetOf(l, month) - allocated) : 0;
       return {
         neededCents: monthNeed,
         monthNeededCents: monthNeed,
@@ -1880,7 +1883,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         underfundedCents: underfunded,
         cashOverspentCents: Math.max(0, -available),
         creditOverspentCents: 0,
-        fundedWeeks: needOf(l) ? l.cover : null,
+        fundedWeeks: needOf(l) && !isGoal(l.id) ? l.cover : null,
         status: available < 0 ? 'overspent' : underfunded > 0 ? 'short' : 'covered',
       };
     };
@@ -1931,9 +1934,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
       // As the server: a category has a need when it has a stored one or is the buffer in effect.
       const hasNeed = bufferInEffect() === l.id || needOf(l) !== null;
-      return { ...monthFunding(m, hasNeed, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l, month), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
+      // As the server: Put what's left here, all the default purse holds, on flexible savings alone (SPEC 4.46).
+      const restCents = l.kind === 'normal' && isGoal(l.id) ? fundPurse(month) : null;
+      return { ...monthFunding(m, hasNeed, l.kind !== 'normal'), restCents, restToCents: restCents === null ? null : m.allocatedCents + restCents, periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l, month), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
     };
-    const monthFunding = (m: Figures, hasNeed: boolean, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations'> => {
+    const monthFunding = (m: Figures, hasNeed: boolean, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations' | 'restCents' | 'restToCents'> => {
       // As BudgetMonthShaper.Funding: the take-back targets come with the read, so the client works nothing out.
       const overfundedCents = hasNeed ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0;
       const takeBackCents = Math.min(Math.max(0, m.availableCents), Math.max(0, m.allocatedCents));
@@ -2036,6 +2041,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * are written for the reading and put back before it returns.
      */
     const untilPayParts = (l: SeedLeaf, month: string, throughDate: string): { month: string; addCents: number }[] => {
+      if (isGoal(l.id)) return [];
       const end = parseIso(throughDate), parts: { month: string; addCents: number }[] = [];
       const undo: (() => void)[] = [];
       try {
@@ -2155,7 +2161,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         futureDrawCents: 0, cashOverspentCents: bgroups.reduce((t, g) => t + g.totals.cashOverspentCents, 0), uncategorisedCents: uncategorised,
         planPayCents: planPay(PLAN_DIVISOR[scale]), planCostsCents: bgroups.reduce((t, g) => t + g.totals.planCents, 0),
         // Like the server: no figure at all when no category has a need.
-        fundedAhead: allLeaves().some((l) => needOf(l)) ? { weeks: FIXTURE_FUNDED_WEEKS, until: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) } : null,
+        fundedAhead: allLeaves().some((l) => needOf(l) && !isGoal(l.id)) ? { weeks: FIXTURE_FUNDED_WEEKS, until: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) } : null,
         weeksInMonth: weeksIn(month), weekCountWeekday: weekday(),
         weeksToPay: main?.nextDate ? { name: main.name, date: main.nextDate, weeks: countWeekday(parseIso(FIXTURE_TODAY), parseIso(main.nextDate), weekday()) } : null,
         pays,
@@ -2302,7 +2308,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (hidden.has(c.id)) continue;
         const first = rows.length;
         for (const l of c.items ?? (c.leaf ? [c.leaf] : [])) {
-          if (hidden.has(l.id) || !needOf(l)) continue;
+          if (hidden.has(l.id) || !needOf(l) || isGoal(l.id)) continue;
           const bill = billOf(l);
           const dues = bill ? occurrences(bill) : [];
           let cumulative = 0;
@@ -2412,7 +2418,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const holdExisting = (p: { g: SeedGroup; c: SeedCategory }, name: string): SeedCategory => {
       const leaf = p.c.leaf as SeedLeaf;
       const parent: SeedCategory = { id: newId('cat'), name: p.c.name, items: [leaf] };
-      if (priorities.has(p.c.id)) priorities.set(parent.id, priorityOf(p.c.id));
+      if (priorities.has(p.c.id)) priorities.set(parent.id, isSavings(priorityOf(p.c.id)) ? 'savings' : priorityOf(p.c.id));
       // The new category takes the place and number; the category with the history is its first line item (0).
       orders.set(parent.id, orderOf(p.c.id));
       orders.set(leaf.id, 0);
@@ -2439,7 +2445,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
     };
     const refuseBillOnSavings = (categoryId: string) => {
-      const why = savingsRefusal(priorityOf(categoryId), findCat(categoryId)?.c.leaf?.kind ?? 'normal', true, null);
+      const why = savingsRefusal(priorityOf(categoryId), findCat(categoryId)?.c.leaf?.kind ?? 'normal', true, null, 0);
       if (why) throw new ApiError(409, why, null, SAVINGS_NEED);
     };
     const refuseItemsUnderBuffer = (parent: SeedCategory) => {
@@ -2544,7 +2550,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         : buffers.has(target.id) || target.kind === 'cardPayment' ? 'targetTakesNone'
         // A one-off never moves onto a loan's payment category (CategoryMerge.OneOffIntoLoanAsync).
         : target.kind === 'loanPayment' && billOf(source)?.schedule.pattern === 'once' ? 'targetTakesNoOneOff'
-        : savingsRefusal(priorityOf(target.id), target.kind, !!billOf(source), billOf(source) ? null : needOf(source)?.mode ?? null) ? 'targetIsSavings' : 'moves';
+        : savingsRefusal(priorityOf(target.id), target.kind, !!billOf(source), billOf(source) ? null : needOf(source)?.mode ?? null, needOf(source)?.amountCents ?? 0) ? 'targetIsSavings' : 'moves';
       const view: MergeView = {
         sourceId: source.id, intoId: target.id, transactionCount: tops.length, reconciledCount: tops.filter((x) => x.state === 'reconciled').length,
         allocationMonths: (source.allocated !== 0 ? 1 : 0) + later.length, need,
@@ -3800,8 +3806,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           refuseItemsUnderBuffer(found.c);
           requireCanHoldItems(found, hold != null);
           if (found.g !== g) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
-          // A line item added to savings is savings too (SPEC 4.46).
-          if (priorityOf(found.c.id) === 'savings') priorities.set(leaf.id, 'savings');
+          // A line item added to savings is savings too, flexible until it has an amount (SPEC 4.46).
+          if (isSavings(priorityOf(found.c.id))) priorities.set(leaf.id, 'savings');
           const parent = hold != null ? holdExisting(found, refuseHoldName(hold, body.name)) : found.c;
           orders.set(leaf.id, body.sortOrder ?? nextOrder(parent.items ?? []));
           takeItem(parent, leaf);
@@ -3823,10 +3829,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
           refuseUsedName(body.name, id);
         }
-        if (body.priority === null) throw new ApiError(400, 'priority cannot be empty: critical, important, flexible or savings.');
+        if (body.priority === null) throw new ApiError(400, 'priority cannot be empty: critical, important, flexible, savings or criticalSavings.');
         if (body.priority !== undefined) {
           const leaf = f.c.leaf, byDate = !!(leaf && billOf(leaf));
-          const why = savingsRefusal(body.priority, leaf?.kind ?? 'normal', byDate, leaf && !byDate ? needOf(leaf)?.mode ?? null : null);
+          const why = savingsRefusal(body.priority, leaf?.kind ?? 'normal', byDate, leaf && !byDate ? needOf(leaf)?.mode ?? null : null, leaf && !byDate ? needOf(leaf)?.amountCents ?? 0 : 0);
           if (why) throw new ApiError(409, why, null, SAVINGS_NEED);
         }
         const moving = 'groupId' in body || 'parentId' in body ? planMove(f, body) : null;
