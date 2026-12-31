@@ -180,6 +180,7 @@ export function useWrite(budgetId: Id, unanswered: string = NO_ANSWER) {
       void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)], month && (() => qc.setQueryData(keys.month(budgetId, month.month), { ...month, undoStepId: null }))).catch(() => undefined).then(release);
       const said = saidOf(done, budgetId);
       if (said) say(said);
+      if (here.current) setProblem(''); // a second press meanwhile may have been told to wait, on a sheet that stays open
       return here.current;
     } catch (e) {
       const refused = wasRefused(e);

@@ -60,7 +60,7 @@ export function Button({ label, onPress, ghost = false, busy = false, off = fals
   return (
     <Pressable accessibilityRole="button" {...stateOf({ busy, disabled: busy || off })} disabled={busy || off} onPress={onPress}
       style={({ pressed }) => [s.button, dark && s.dark, ghost && (dark ? s.darkGhost : s.ghost), off && s.off, (pressed || busy) && s.dim, style]}>
-      <T face="bold" size={dark ? 17 : 16} color={off ? '#52636a' : ghost === dark ? '#fff' : C.ink}>{label}</T>
+      <T face="bold" size={dark ? 17 : 16} color={off ? '#52636a' : ghost === dark ? '#fff' : C.ink} style={{ textAlign: 'center' }}>{label}</T>
     </Pressable>
   );
 }

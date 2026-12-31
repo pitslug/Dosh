@@ -128,7 +128,7 @@ export function Sheet({ title, sub, onClose, size = 'fit', children }: { title: 
   return (
     <View style={s.veil} accessibilityViewIsModal>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} importantForAccessibility="no" testID="veil" onPress={onClose} {...dialog.veil} />
-      <Animated.View testID="sheet" {...dialog.sheet} style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom + keyboard, maxHeight: height * (size === 'most' ? 0.96 : 0.92) }, tall !== undefined && { height: tall },
+      <Animated.View testID="sheet" {...dialog.sheet} style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom + keyboard, maxHeight: size === 'most' ? Math.min(height * 0.96, height - edges.top) : height * 0.92 }, tall !== undefined && { height: tall },
         size === 'full' && { height: '100%', maxHeight: '100%', borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: edges.top }, Platform.OS === 'web' && NO_RING]}>
         <View style={s.bar}>
           <View style={{ flex: 1 }}>

@@ -29,13 +29,14 @@ const LOW = 480;
  * change still to be saved. The stored allocation is followed until a key is pressed; from then on what is typed stands, a sum on
  * the figure it was started on, and Save sends what is on screen, which is a whole allocation and never a difference.
  */
-export function AllocationCard({ data, category: c, sum, onChange, onClose, onMove, onRecent }: {
+export function AllocationCard({ data, category: c, sum: typed, onChange, onClose, onMove, onRecent }: {
   data: BudgetMonth; category: BudgetCategory; sum: Sum | null; onChange: (sum: Sum | null) => void; onClose: () => void; onMove: () => void; onRecent: () => void;
 }) {
   const { api, mayEdit, month: own, saving } = useSigned();
   const { send, busy, problem } = useWrite(data.budgetId);
   const short = useShort(), low = usePageHeight() < LOW;
   const f = c.figures, month = monthBeside(data.month, own), snoozed = isSnoozed(c);
+  const sum = mayEdit ? typed : null; // someone who may no longer edit sees what is stored, not what was never saved
   const to = sumCents(sum, f.allocatedCents), change = to - f.allocatedCents;
   const waits = saving && !busy, off = saving || busy; // another change is on its way, or this one
   const budget = api.forBudget(data.budgetId);
@@ -54,7 +55,7 @@ export function AllocationCard({ data, category: c, sum, onChange, onClose, onMo
   };
   const fact = (name: string, cents: number, moved: number, first = false) => (
     <View style={[s.fact, short && { paddingVertical: 7 }, !first && s.factLine]}>
-      <T size={14} color={C.muted}>{name}</T>
+      <T size={14} color={C.muted} numberOfLines={1} adjustsFontSizeToFit>{name}</T>
       <T face="bold" color={cents + moved < 0 ? C.over : moved ? C.now : C.ink} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(cents + moved)}</T>
     </View>
   );

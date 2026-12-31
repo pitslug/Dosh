@@ -471,6 +471,27 @@ describe('a category\'s allocation (owner, 1 January 2027)', () => {
     await settled();
     expect(screen.queryByText(/snoozed/)).toBeNull(); // nothing was left to say
   });
+  it('says nothing is being saved once an Unsnooze pressed twice has been', async () => {
+    await open({}, () => home.snoozeNeed(MONTH, 'household', true));
+    const { asked, answer } = hold('snoozeNeed');
+    await household();
+    const go = screen.getByRole('button', { name: 'Unsnooze' });
+    await act(async () => { fireEvent.press(go); fireEvent.press(go); });
+    expect(await screen.findByText(STILL)).toBeTruthy();
+    await answer();
+    expect(await screen.findByRole('button', { name: 'Snooze' })).toBeTruthy();
+    await settled();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(STILL)).toBeNull();
+  });
+  it('funds a line item what the server says it needs', async () => {
+    await open();
+    await press('Utilities'); await press('Water');
+    const set = jest.spyOn(home, 'setAllocation'), c = findCategory((await now()).groups, 'water')!;
+    await fireEvent.press(screen.getByRole('button', { name: /^Fund / }));
+    expect(await screen.findByText(`${formatMoney(c.figures.underfundedCents)} added to Water`)).toBeTruthy();
+    expect(set).toHaveBeenCalledWith(MONTH, 'water', c.funding!.toNeededCents, 'month', 'now');
+  });
   it('says what a snooze does not change for a need by a date', async () => {
     await open({}, async () => { await home.snoozeNeed(MONTH, 'water', true); await home.snoozeNeed('2027-01', 'internet', true); });
     await press('Utilities'); await press('Water');
@@ -600,9 +621,30 @@ describe('who may do what, and which budget', () => {
     expect(await screen.findByText('Recent')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
-    // A snooze is ended by someone who may edit.
-    await act(async () => { await home.snoozeNeed(MONTH, 'household', true).catch(() => undefined); });
-    expect(screen.queryByRole('button', { name: 'Unsnooze' })).toBeNull();
+  });
+  it('leaves ending a snooze to someone who may edit', async () => {
+    let give: Parameters<NonNullable<FixtureOptions['giveAccess']>>[0] = () => undefined;
+    await open({ viewer: 'member', giveAccess: (g) => { give = g; } }, () => home.snoozeNeed(MONTH, 'household', true));
+    await press('Household', screen.getAllByText('Household').length - 1);
+    expect(screen.getByRole('button', { name: 'Unsnooze' })).toBeTruthy();
+    const id = (await api.listBudgets())[0]!.id;
+    await act(async () => { give(id, 'view'); heardBy?.onBudgetViewOnly?.(id, 'You can view this budget.'); });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Unsnooze' })).toBeNull());
+    expect(figure()).toBe(formatMoney(of(await now(), 'household').allocatedCents)); // the card is still open
+  });
+  it('shows the stored figures, never what was typed, once the person may only view', async () => {
+    let give: Parameters<NonNullable<FixtureOptions['giveAccess']>>[0] = () => undefined;
+    await open({ viewer: 'member', giveAccess: (g) => { give = g; } });
+    await press('Household', screen.getAllByText('Household').length - 1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Plus' })); await type('125');
+    const f = of(await now(), 'household');
+    expect(figure()).toBe(formatMoney(f.allocatedCents + 12500));
+    const id = (await api.listBudgets())[0]!.id;
+    await act(async () => { give(id, 'view'); heardBy?.onBudgetViewOnly?.(id, 'You can view this budget.'); });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    expect(figure()).toBe(formatMoney(f.allocatedCents));
+    expect(screen.getByText('Allocated in December')).toBeTruthy();
+    expect(screen.queryByText(formatMoney(f.availableCents + 12500))).toBeNull();
   });
   it('changes budget from its name, remembers it, and opens that one next time', async () => {
     await open();
