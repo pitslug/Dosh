@@ -6,6 +6,7 @@ import { rangeBetween, type EntryFocus } from '../../register/logic';
 import type { UndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { useMayEdit } from '../../budgets/access';
+import type { NextEntry } from './EntryRow';
 import type { MenuAction } from './RowMenu';
 import { bulkTarget, categoryBody, type useRegisterActions } from './useRegisterActions';
 
@@ -50,6 +51,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 }) {
   const mayEdit = useMayEdit();
   const [adding, setAdding] = useState(false);
+  // Where the open new row starts when Save & Add opened it (owner, 1 January 2027), and how many have been opened that way
+  // since Add, which is its key: each is a new row, not the last one emptied. Closing the row forgets both.
+  const [next, setNext] = useState<(NextEntry & { n: number }) | null>(null);
+  useEffect(() => { if (!adding) setNext(null); }, [adding]);
   const [editing, setEditing] = useState<string | null>(null);
   // The box the edit row opens with ready to type in: the clicked cell's (a split's line's included), or Payee (null) from
   // the keyboard or the Edit control.
@@ -328,6 +333,13 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     setTemplate(t);
     setAdding(true);
   }
+  /** A new row is finished with: saved, cancelled, or saved with another to follow (`after`, Save & Add), which opens empty. */
+  function added(saved?: TransactionBase, after?: NextEntry) {
+    setTemplate(null);
+    if (after) return setNext((was) => ({ ...after, n: (was?.n ?? 0) + 1 }));
+    setAdding(false);
+    if (saved) setCur(saved.id);
+  }
   function startAdding() { if (!mayEdit || askingNow()) return; setEditing(null); setTemplate(null); setAdding(true); }
   /** Opens the row menu for a row at a point; a row that is not one of several ticked becomes the current row. */
   function openMenu(t: T, x: number, y: number) {
@@ -517,10 +529,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   useEffect(() => {
     scrollRef.current?.querySelector('tr.cur')?.scrollIntoView?.({ block: 'nearest' });
   }, [cur, placed, scrollRef]);
-  useEffect(() => { if (adding && scrollRef.current) scrollRef.current.scrollTop = 0; }, [adding, scrollRef]);
+  useEffect(() => { if (adding && scrollRef.current) scrollRef.current.scrollTop = 0; }, [adding, next, scrollRef]);
 
   return {
-    mayEdit, adding, setAdding, editing, setEditing, editField, editSplit, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
+    mayEdit, adding, setAdding, added, next, editing, setEditing, editField, editSplit, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
     unlockAsk, askUnlockSave, dropUnlockSave, tick, keepUnlock, confirmUnlock, pickCategory, setCategoryOf, dropQuestions,
     moveAsk, askMoves, answerMoves, cancelMoves,
     pick, pickAll, clearPicks, edit, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,

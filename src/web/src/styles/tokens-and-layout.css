@@ -276,7 +276,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg table.no-note td:nth-child(6), .reg table.no-note th:nth-child(6), .reg table.no-run tr:not(.editing) td:nth-child(9), .reg table.no-run th:nth-child(9) { display: none; }
 /* column handles in the register's header: drawn only where its columns are fixed (below), each column's width the person's (--col-*) or the usual one */
 .colgrip { display: none; }
-/* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so an edit row's buttons always span the same two columns */
+/* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so a split line's Remove always spans the same two columns */
 @media (min-width: 761px) {
   .reg table { table-layout: fixed; min-width: var(--reg-min, 960px); }
   .reg thead th:nth-child(1), .reg thead th:nth-child(10) { width: 40px; }
@@ -333,7 +333,10 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg tr.editing td { padding: 3px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .reg tr.editing td:first-child { padding: 3px 10px; }
 .reg tr.editing .words { padding-left: 6px; }
-/* One line: Save and Cancel side by side under the running total and state; a refusal is a thin row beneath. */
+/* The buttons' own line under the row (owner, 1 January 2027), which sets the entry apart from the rows below. */
+.reg tr.editing:not(.acting) td { border-bottom: 0; }
+.reg tr.editing td.circle { padding-left: 10px; }
+.reg tr.editing.acting td { padding: 4px 10px 8px; border-bottom: 2px solid var(--line); }
 .reg tr.editing .acts { display: flex; gap: 6px; justify-content: flex-end; }
 .reg tr.editing .btn { padding: 2px 10px; font-size: calc(13px * var(--type-scale)); line-height: 20px; }
 .reg tr.editing.problem td { padding: 2px 10px 6px; white-space: normal; }
@@ -920,8 +923,8 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 
 /* All accounts (owner, 2 December 2026): the register across every open account. Its row in the side panel sits under the
    heading, above the groups, set apart by a line. The page is the register with an Account column after Date and no running
-   total, so its columns are fixed here (the last column holds the state mark, or Save and Cancel, as the register's does with
-   its running total hidden). The filter bar keeps its boxes on one line at 1440 px, the Hide transfers tick wrapping beneath
+   total, so its columns are fixed here (the last column holds the state mark, or a split line's Remove, as the
+   register's does with its running total hidden). The filter bar keeps its boxes on one line at 1440 px, the Hide transfers tick wrapping beneath
    when there is no room: each box is the register's list box at a fixed width,
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }

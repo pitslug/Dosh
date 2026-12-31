@@ -285,8 +285,9 @@ function amt(out, inn) {
   const o = out.trim() ? applyEntry(out, 0) : 0, i = inn.trim() ? applyEntry(inn, 0) : 0;
   return o === null || i === null || (out.trim() && inn.trim()) ? null : i - o;
 }
-function newEntry() { const a = F.acct ? ACCT(F.acct) : null;
-  return { at: null, acct: a ? a.id : '', acctText: a ? a.name : '', date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', sugCat: null, chosen: false, own: null, rec: false }; }
+/* cleared: the circle on a new row. A row added after another (Save & Add) keeps that row's date and account. */
+function newEntry(acct = F.acct, date = numDate(TODAY_ISO)) { const a = acct ? ACCT(acct) : null;
+  return { at: null, cleared: false, acct: a ? a.id : '', acctText: a ? a.name : '', date, payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', sugCat: null, chosen: false, own: null, rec: false }; }
 function editEntry(t) {
   const own = ACCT(t.acct), other = wholeTransfer(t) ? ACCT(pairOf(t).acct) : null, shape = other ? pairShape(own, other) : null;
   const cashLeg = other && own.group !== 'cash' ? pairOf(t) : t;
@@ -311,7 +312,11 @@ const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>
 function entryHtml(e) {
   if (e.rec) return recEntryHtml(e);
   const shape = shapeOf(e), split = shape === 'split', to = transferOf(e);
-  const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
+  /* The buttons' own line and the circle, as on the account register (owner, 1 January 2027). */
+  const st = e.at ? stateOf(byId(e.at)) : e.cleared ? 'c' : 'u', mark = st === 'r' ? PADLOCK : st === 'c' ? '&#10003;' : '';
+  const acts = `<tr class="editing acting cur"><td colspan="10"><span class="acts"><button class="btn" data-go="save">Save</button>${e.at ? '' : '<button class="btn ghost" data-go="saveadd">Save &amp; Add</button>'}<button class="btn ghost" data-go="cancel">Cancel</button></span></td></tr>`;
+  const circle = e.at ? `<span class="st ${st}" role="img" title="${STATE_NAME[st]}" aria-label="${STATE_NAME[st]}">${mark}</span>`
+    : `<button class="st ${st}" id="ns" data-go="mark" aria-pressed="${e.cleared}" aria-label="Cleared" title="${e.cleared ? 'Cleared. Press to mark not cleared' : 'Not cleared. Press to mark cleared'}">${mark}</button>`;
   /* A stored loan payment still paid from the same account: the line says what Save changes (onWriteCategoryId on the server), only
      when a save gives the payment category (writeGives: not a reconciled cash leg or a closed loan); otherwise it keeps what is stored. */
   const was = e.at ? byId(e.at) : null, same = was && isLoanPayment(was) && to && to.id === pairOf(was).acct;
@@ -328,8 +333,8 @@ function entryHtml(e) {
     <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
     <td>${inp('class="ring" data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
-    <td>${split ? '' : acts}</td></tr>`;
-  if (!split) return h + problem;
+    <td class="circle">${circle}</td></tr>`;
+  if (!split) return h + problem + acts;
   h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td class="mk"></td><td></td><td></td><td></td>
     <td>${inp(`data-l="${k}" data-f="cat" ${LIST}${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td>
     <td class="hide-s">${inp(`class="ring" data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
@@ -337,7 +342,7 @@ function entryHtml(e) {
     <td>${inp(`class="ring" data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
     <td><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
   return h + `<tr class="editing split cur"><td></td><td class="mk"></td><td></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
-    <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td>${acts}</td></tr>` + problem;
+    <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td></td></tr>` + problem + acts;
 }
 /* A reconciled row: only Category (or a split's line categories) can be typed in. The padlock line beneath says why. */
 function recEntryHtml(e) {
@@ -411,7 +416,7 @@ function saveEntry() {
     const sum = lines.reduce((s, l) => s + l[1], 0);
     if (sum !== total) return (e.problem = `The split lines add up to ${serverMoney(sum)} but the transaction is ${serverMoney(total)}.`);
   }
-  const approving = !!(was && was.fresh), st = approving ? 'c' : was ? was.state : 'u';
+  const approving = !!(was && was.fresh), st = approving ? 'c' : was ? was.state : e.cleared ? 'c' : 'u';
   remember((was ? 'changed ' : 'added ') + (transfer ? legWords(own, to, total) : e.payee.trim()) + ', ' + money(total));
   /* Saving replaces the row (and a transfer's other side) in place, keeping their ids. */
   const oldPair = pairOf(was);
@@ -436,7 +441,7 @@ function saveEntry() {
     if (split) t.splits = lines;
     ROWS.push(t); cur = t.id;
   }
-  entry = null; toast(approving ? 'Saved and approved' : 'Saved');
+  entry = !was && e.another ? newEntry(own.id, numDate(base.d)) : null; if (entry) focusAfter = '#np'; toast(approving ? 'Saved and approved' : 'Saved');
 }
 function openEdit(id, box) {
   if (viewOnly()) return;
@@ -1165,7 +1170,9 @@ document.addEventListener('click', e => {
     else if (go === 'todo') { if (F.cat === ATTN) F.cat = null; else { F.cat = ATTN; F.noTransfers = false; } refilter(); }
     else if (go === 'add') { if (!entry) { entry = newEntry(); focusAfter = entry.acct ? '#np' : '#nac'; } }
     else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
-    else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
+    else if (go === 'save') { focusAfter = '[data-go="save"]'; entry.another = false; saveEntry(); }
+    else if (go === 'saveadd') { focusAfter = '[data-go="saveadd"]'; entry.another = true; saveEntry(); }
+    else if (go === 'mark') { entry.cleared = !entry.cleared; focusAfter = '#ns'; }
     else if (go === 'cancel') entry = null;
     else if (go === 'undo') restore(undoStack, redoStack, 'Undo');
     else if (go === 'redo') restore(redoStack, undoStack, 'Redo');

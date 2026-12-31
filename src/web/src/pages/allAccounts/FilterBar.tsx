@@ -38,7 +38,7 @@ function FilterBox({ label, width, shown, placeholder, sections, onChoose, onCle
   };
   return (
     <span className={`fbox ${width}${on ? ' on' : ''}`}>
-      <EntryCombo aria-label={label} placeholder={placeholder} title={on ? `${label}: ${shown}` : undefined} listLabel={listLabel} minWidth={minWidth}
+      <EntryCombo ownEnter aria-label={label} placeholder={placeholder} title={on ? `${label}: ${shown}` : undefined} listLabel={listLabel} minWidth={minWidth}
         value={typing ?? shown} onType={setTyping} onChoose={(v) => { setTyping(null); onChoose(v); }} sections={sections}
         onKeyDown={keys} onBlur={() => setTyping(null)} />
       {on && <button type="button" className="fx" aria-label={`Clear the ${label.toLowerCase()} filter`} onClick={onClear}><CloseIcon /></button>}

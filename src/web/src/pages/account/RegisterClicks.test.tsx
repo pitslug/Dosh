@@ -20,7 +20,7 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 const rowOf = async (name: RegExp) => (await screen.findByRole('checkbox', { name })).closest('tr') as HTMLElement;
 const fruit = () => rowOf(/^Select Corner Fruit Shop/);
 const editRowOpen = (payee: string) => screen.queryByRole('textbox', { name: new RegExp(`^Amount out, ${payee}`) }) !== null;
-const openRows = () => document.querySelectorAll('tbody tr.editing:not(.split)').length;
+const openRows = () => document.querySelectorAll('tbody tr.editing:not(.split):not(.acting)').length;
 const currentRows = () => [...document.querySelectorAll('tbody tr.cur:not(.editing)')];
 
 describe('clicking a row in the register', () => {

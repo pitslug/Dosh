@@ -110,15 +110,15 @@ describe('making a split in the add row', () => {
     expect(screen.queryByRole('button', { name: 'Remove line 3' })).toBeNull();
   });
 
-  it('moves Save, Cancel and the alert to the closing row, so Tab runs row, lines, Add line, Save', async () => {
+  it('ends with Add line, the row’s buttons beneath it, so Tab runs row, lines, Add line, Save', async () => {
     const { category } = await startAdding();
     type(category, 'Split');
     const rows = [...document.querySelectorAll('tbody tr.editing')];
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     expect(within(rows[0] as HTMLElement).queryByRole('button', { name: 'Save' })).toBeNull();
-    const closing = rows[3] as HTMLElement;
-    const order = within(closing).getAllByRole('button').map((b) => b.textContent);
-    expect(order).toEqual(['Add line', 'Save', 'Cancel']);
+    const buttons = (row: Element | undefined) => within(row as HTMLElement).getAllByRole('button').map((b) => b.textContent);
+    expect(buttons(rows[3])).toEqual(['Add line']);
+    expect(buttons(rows[4])).toEqual(['Save', 'Save & Add', 'Cancel']);
   });
 
   it('shows what is left to split as the amounts are typed', async () => {

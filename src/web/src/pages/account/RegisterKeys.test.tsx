@@ -253,20 +253,22 @@ describe('a split', () => {
 });
 
 describe('the edit row', () => {
-  it('is one line: Save and Cancel side by side, and a refusal in a thin row beneath', async () => {
+  it('is one line, a refusal in a thin row beneath it, then its buttons', async () => {
     open();
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: /Add transaction/ }));
     const save = await screen.findByRole('button', { name: 'Save' });
     const acts = save.parentElement as HTMLElement;
     expect(acts.className).toBe('acts');
-    expect([...acts.children].map((b) => b.textContent)).toEqual(['Save', 'Cancel']);
-    expect(save.closest('tr')?.className).toBe('editing cur');
+    expect([...acts.children].map((b) => b.textContent)).toEqual(['Save', 'Save & Add', 'Cancel']);
+    expect(save.closest('tr')?.className).toBe('editing acting cur');
+    const row = screen.getByRole('combobox', { name: /^Payee, new transaction/ }).closest('tr');
+    expect(row?.className).toBe('editing cur');
     fireEvent.click(save);
     const alert = await screen.findByRole('alert');
     const beneath = alert.closest('tr') as HTMLTableRowElement;
     expect(beneath.className).toBe('editing problem cur');
-    expect(beneath.previousElementSibling).toBe(save.closest('tr'));
+    expect(beneath.previousElementSibling).toBe(row);
     // Note, Out and In draw a thin line when focused; Payee, Category and Date show their list or calendar instead.
     expect(screen.getByRole('textbox', { name: /^Note, new transaction/ }).className).toBe('ring');
     expect(screen.getByRole('textbox', { name: /^Amount out, new transaction/ }).className).toBe('ring');

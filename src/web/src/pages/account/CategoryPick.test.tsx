@@ -138,7 +138,12 @@ describe('a box whose choice is written at once', () => {
     expect(await first()).toContain('"categoryId":"power"');
   });
 
-  it.each(boxes)('%s keeps an Enter that names nothing, so it never answers a question asked in the bar above', async (_, get) => {
+  const filter: typeof boxes[number] = ['All accounts’ category filter’s', async () => {
+    openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/all`);
+    await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ });
+    return screen.findByRole<HTMLInputElement>('combobox', { name: 'Category' });
+  }];
+  it.each([...boxes, filter])('%s keeps an Enter that names nothing, so it never answers a question asked in the bar above', async (_, get) => {
     const box = await get();
     fireEvent.focus(box);
     await waitFor(() => expect(answersOf(box)).toContain('Living: Groceries'));

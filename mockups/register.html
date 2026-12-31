@@ -264,7 +264,8 @@ function amt(out, inn) {
 }
 /* sugCat: the Suggested category choosing the payee filled in. chosen: the person chose the category themselves (picked another
    one, typed, or the row was stored with one); a chosen category is never replaced by a suggestion. own: a stored hidden category. */
-function newEntry() { return { at: -1, date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', sugCat: null, chosen: false, own: null }; }
+/* cleared: the circle on a new row. A row added after another (Save & Add) keeps that row's date. */
+function newEntry(date = numDate(TODAY_ISO)) { return { at: -1, cleared: false, date, payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', sugCat: null, chosen: false, own: null }; }
 function editEntry(i) {
   const t = TXNS[i], words = wholeTransfer(t) && (t.cat === 'Transfer' || isPayment(accountIn(t.payee)));
   return {
@@ -289,8 +290,12 @@ function entryHtml(e) {
   const inp = (attrs, v, ph, label) => `<input type="text" ${attrs} value="${esc(v)}" placeholder="${ph}" aria-label="${label}" autocomplete="off">`;
   /* Payee and Category (and a split line's Category) open the page's own list; Date opens the calendar. Note, Out and In show a thin teal line when focused (.ring). */
   const LIST = 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pop"';
-  /* One line (owner, 1 December 2026): Save and Cancel side by side; Delete is in the row menu. A refusal is a thin row beneath, so the row keeps its height. */
-  const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
+  /* The buttons have a line of their own under the row (owner, 1 January 2027), below its split lines and any refusal; Save & Add is a new
+     row's only. The row's last cell holds its state circle: on a new row it is pressed to save the row cleared. */
+  const acts = `<tr class="editing acting cur"><td colspan="10"><span class="acts"><button class="btn" data-go="save">Save</button>${editing ? '' : '<button class="btn ghost" data-go="saveadd">Save &amp; Add</button>'}<button class="btn ghost" data-go="cancel">Cancel</button></span></td></tr>`;
+  const mark = s => s === 'r' ? PADLOCK : s === 'c' ? '&#10003;' : '';
+  const circle = editing ? `<span class="st ${stateOf(t)}" role="img" title="${STATE_NAME[stateOf(t)]}" aria-label="${STATE_NAME[stateOf(t)]}">${mark(stateOf(t))}</span>`
+    : `<button class="st ${e.cleared ? 'c' : 'u'}" id="ns" data-go="mark" aria-pressed="${e.cleared}" aria-label="Cleared" title="${e.cleared ? 'Cleared. Press to mark not cleared' : 'Not cleared. Press to mark cleared'}">${e.cleared ? '&#10003;' : ''}</button>`;
   /* A stored loan payment still paid from the same account: a line beneath says what Save changes (onWriteCategoryId on the server),
      only when a save gives the payment category (writeGives); otherwise the words show what it holds and Save keeps it. */
   const same = t && loanRow(t) && transferOf(e) === accountIn(t.payee);
@@ -310,8 +315,8 @@ function entryHtml(e) {
     <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
     <td>${inp('class="ring" data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
-    <td colspan="2">${split ? '' : acts}</td></tr>`;
-  if (!split) return h + problem;
+    <td></td><td class="circle">${circle}</td></tr>`;
+  if (!split) return h + problem + acts;
   /* A split: its lines beneath it, each with Remove, then a closing row with Add line, what is left to split, and the row's buttons.
      Each line's boxes sit under the row's own (owner, 2 December 2026): Category under Category, Note under Note, Out and In under
      Out and In; the Payee cell is empty. The closing row puts Add line under the lines' Category boxes and what is left to split
@@ -323,7 +328,7 @@ function entryHtml(e) {
     <td>${inp(`class="ring" data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
     <td colspan="2"><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
   return h + `<tr class="editing split cur"><td></td><td class="mk"></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
-    <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td colspan="2">${acts}</td></tr>` + problem;
+    <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td colspan="2"></td></tr>` + problem + acts;
 }
 /* Saving: what the client refuses before the round trip, then what the server would say. */
 function saveEntry() {
@@ -366,7 +371,7 @@ function saveEntry() {
   const t = {
     d: isoOf(day), payee: transfer ? pairWords : known ? known.name : e.payee.trim(),
     cat: split ? 'Split' : shape === 'payment' ? (was && loanRow(was) && accountIn(was.payee) === to && !writeGives(was) ? was.cat : to.payCat) : transfer && !wantsCat ? 'Transfer' : catName, amt: total, memo: e.memo.trim(),
-    state: approving ? 'c' : was ? was.state : 'u',
+    state: approving ? 'c' : was ? was.state : e.cleared ? 'c' : 'u',
   };
   if (transfer) t.transfer = true;
   /* A lone leg saved with Payee left empty keeps its stored transfer: its category is simply its own. */
@@ -388,7 +393,7 @@ function saveEntry() {
   remember((was ? 'changed ' : 'added ') + about(t) + (moved ? ', moving its allocations' : ''));
   if (was) { TXNS[e.at] = t; cur = e.at; }
   else { TXNS.push(t); cur = TXNS.length - 1; }
-  entry = null; toast((approving ? 'Saved and approved' : 'Saved') + (moved ? '. Allocations moved.' : '')); afterChange();
+  entry = !was && e.another ? newEntry(numDate(t.d)) : null; if (entry) focusAfter = '#np'; toast((approving ? 'Saved and approved' : 'Saved') + (moved ? '. Allocations moved.' : '')); afterChange();
 }
 function openEdit(i, box) {
   if (viewOnly()) return;
@@ -1248,7 +1253,9 @@ document.addEventListener('click', e => {
     else if (go === 'resetcols') { for (const id of Object.keys(colW)) delete colW[id]; saveCols(); }
     else if (go === 'add') { if (!entry) { entry = newEntry(); focusAfter = '#np'; } }
     else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
-    else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
+    else if (go === 'save') { focusAfter = '[data-go="save"]'; entry.another = false; saveEntry(); }
+    else if (go === 'saveadd') { focusAfter = '[data-go="saveadd"]'; entry.another = true; saveEntry(); }
+    else if (go === 'mark') { entry.cleared = !entry.cleared; focusAfter = '#ns'; }
     else if (go === 'cancel') entry = null;
     else if (go === 'undo') restore(undoStack, redoStack, 'Undo');
     else if (go === 'redo') restore(redoStack, undoStack, 'Redo');

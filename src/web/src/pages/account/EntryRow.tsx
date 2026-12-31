@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, errorText } from '../../api';
-import type { Account, AllocationMoves, CategoryGroup, EditTransactionRequest, Payee, TransactionBase } from '../../api/types';
+import type { Account, AllocationMoves, CategoryGroup, EditTransactionRequest, IsoDate, Payee, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
 import { ACCOUNT_GROUP_LABEL } from '../../labels';
 import { today } from '../../clock';
-import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
+import { DATE_ENTRY_HELP, numericDate, parseIso, toIsoMonth } from '../../dates';
 import {
   CHOOSE_TRANSFER_ACCOUNT, choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, reconciledPaymentNote, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions, loneLegNote,
   newLine, payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
@@ -20,6 +20,11 @@ import { appliedWords, paymentLearnedWords, ruleMadeWords, withWords } from './u
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
+import { StatePicture } from './StatePicture';
+import { holdRepeat } from '../../ui/heldKeys';
+
+/** Where the row that Save & Add opens starts: on the date, and in the account, of the one just saved. */
+export interface NextEntry { date: IsoDate; accountId: string }
 
 /** A split line's box, by its key: Category, Note, Out or In. */
 const lineBox = (key: number, field: LineField) =>
@@ -73,9 +78,13 @@ const wordsOf = (text: string) => <span className="words" title={text || undefin
  * change, and when the server refuses it because it changes a field the reconcile locks (`reconciled_locked`), `onLocked`
  * asks in the bar above the list whether to unlock and save; its yes sends the same change with `unlock: true`.
  */
-export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onLocked, onLockedGone, inert = false, inertNote }: {
+export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, startDate, onDone, layout = 'account', onLocked, onLockedGone, inert = false, inertNote }: {
   accountId: string; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: TransactionBase; template?: TransactionBase;
-  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: TransactionBase) => void;
+  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean;
+  /** The day a new row starts on: the row's before it, when Save & Add opened this one; otherwise today. */
+  startDate?: IsoDate;
+  /** The row is finished with: `saved` is what was written, if anything; `next` is where another new row starts (Save & Add). */
+  onDone: (saved?: TransactionBase, next?: NextEntry) => void;
   layout?: RegisterLayout;
   /**
    * Save was refused with `reconciled_locked`: `words` are the server's; `send` saves the same change with `unlock: true`;
@@ -124,7 +133,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // A stored transfer keeps needing an account or an existing payee in Payee; a lone leg is the ordinary row it is (owner, 5 December 2026).
   const storedTransfer = !!transaction && isWholeTransfer(transaction);
   const [f, setF] = useState<EntryForm>(() => {
-    if (!source) return { date: numericDate(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] };
+    if (!source) return { date: numericDate(startDate ? parseIso(startDate) : today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] };
     const form = formFromTransaction(source, (c) => labelFor([...options, ...extras], c), payeeTextFor(payeeOpts, source));
     if (openAsSplit && splitAnswer) {
       // The row's category (a line takes no Unallocated) goes on the first line with the whole amount.
@@ -154,6 +163,19 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     openAsSplit ? { line: 1, field: 'category' }
       : choosesAccount && !givenAccountId ? 'account' : focusField);
   const saving = useRef(false);
+  const [isSaving, showSaving] = useState(false);
+  const setSaving = (on: boolean) => { saving.current = on; showSaving(on); };
+  // A save can land after its row has closed (its wait includes the refresh). A closed row reports nothing back, or it would
+  // close or replace whatever row is open by then, or start the next one on its date.
+  const isOpen = useRef(true);
+  useEffect(() => { isOpen.current = true; return () => { isOpen.current = false; }; }, []);
+  const done = (saved: TransactionBase, next?: NextEntry) => { if (isOpen.current) onDone(saved, next); };
+  // A new row's circle: pressed, the row is saved cleared (owner, 1 January 2027).
+  const [cleared, setCleared] = useState(false);
+  // A row opened at the foot of the list brings its buttons into view. Before the focus is placed, which keeps the box it goes to in
+  // view however many lines a split has.
+  const actsRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => { actsRef.current?.scrollIntoView?.({ block: 'nearest' }); }, []);
   // The row's own category as the Category box holds it: none for a payment, whose category is fixed words (a loan payment's
   // cash leg stores the loan's payment category, which is never the box's).
   const boxCategoryId = source && !(source.transferAccountId && source.transferCategory?.fixed) ? source.categoryId : null;
@@ -238,7 +260,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     });
   }, [payees]);
   // Any edit to the row takes its refusal away.
-  const edit = (change: (prev: EntryForm) => EntryForm) => { setProblem(null); setF(change); };
+  // While a save is on its way the row takes no change: what is typed then would be lost with the row once the save lands.
+  const edit = (change: (prev: EntryForm) => EntryForm) => { if (saving.current) return; setProblem(null); setF(change); };
   const set = (k: 'date' | 'payee' | 'memo' | 'out' | 'in') => (v: string) => edit((prev) => ({ ...prev, [k]: v }));
 
   // Once, when the row opens: the box asked for, else the payee, which comes first (the date already says today, and a
@@ -310,6 +333,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // the payee search answers (a name typed whole or pasted before its search came back, or the row's own payee, seeded with
   // no suggestions), so it waits for the answer (`fillWaits`) while the box still holds that text.
   function fillFrom(value: string) {
+    if (saving.current) return;
     fillWaits.current = null;
     // A category the person typed or chose stays, whatever Payee says.
     const auto = untouched(f);
@@ -389,14 +413,17 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   useEffect(() => () => { if (lockedAsked.current) goneRef.current?.(); }, []);
   /** Asks Unlock and save in the bar above the list, in the server's words; its yes saves the form as it is when pressed. */
   function askUnlock(words: string) {
-    if (!onLocked) return false;
+    if (!onLocked || !isOpen.current) return false;
     lockedAsked.current = true;
     onLocked(words, () => saveRef.current(true), () => amountRef.current?.focus());
     return true;
   }
   const isLocked = (e: unknown) => e instanceof ApiError && e.code === RECONCILED_LOCKED;
-  /** Save; `unlock`: Unlock and save's yes, the same change with `unlock: true` (owner, 8 December 2026). */
-  async function save(unlock = false) {
+  /**
+   * Save; `unlock`: Unlock and save's yes, the same change with `unlock: true` (owner, 8 December 2026); `another`: Save & Add,
+   * which opens the next new row once this one is saved.
+   */
+  async function save(unlock = false, another = false) {
     if (inert) { setWaited(true); return; }
     // A fresh Save takes away an Unlock and save still asking, so its yes cannot be pressed while this Save is on its way.
     if (!unlock && lockedAsked.current) { lockedAsked.current = false; goneRef.current?.(); }
@@ -410,7 +437,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       { payees: payeeOpts, payeeMustExist: storedTransfer, today: today() });
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
-    saving.current = true;
+    setSaving(true);
     const refused = (text: string) => setProblem({ text });
     // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides), and
     // its answer says whether this request approved it (`approvedNow`): a row approved elsewhere first is only saved.
@@ -426,39 +453,41 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       try {
         moves = await actions.api.previewTransactionMoves(transaction.id, edited);
       } catch (e) {
-        saving.current = false;
+        setSaving(false);
+        if (!isOpen.current) return;
         // A change to a field the reconcile locks: asked in the bar above the list, in the server's words (owner, 8 December 2026).
         if (!unlock && isLocked(e) && askUnlock(errorText(e))) return;
         return refused(errorText(e));
       }
+      // Cancelled while the server was judging it: nothing has been written, and nothing is.
+      if (!isOpen.current) return;
       if (moves.months.length) {
-        saving.current = false;
+        setSaving(false);
         setMoveAsk({ moves, body: edited });
         return;
       }
       // Nothing to ask. A preview that names left-out months sends No, so the answer names them; one that names nothing sends no choice.
       return sendEdit(edited, moves.leftOut.length ? false : undefined);
     }
-    const saved = await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
+    const saved = await actions.run(() => actions.api.createTransaction(createBody(accountId, entry, cleared)), () => 'Saved', refused,
       actions.stepNamed((t) => UNDO_TEXT.added(actions.about(t))));
-    saving.current = false;
-    if (saved) onDone(saved);
+    setSaving(false);
+    if (saved) done(saved, another ? { date: entry.date, accountId } : undefined);
   }
   saveRef.current = save;
 
-  /** Sends the edit, with the allocations when `move` is the person's Yes (SPEC 4.4). */
   /** Sends the edit with the person's answer (`moveAllocations`), and words its toast from what the answer says it applied. */
   async function sendEdit(edited: EditTransactionRequest & { unlock?: true }, move: boolean | undefined) {
     if (!transaction) return;
-    saving.current = true;
+    setSaving(true);
     const approved = (t: TransactionBase) => t.approvedNow === true;
     const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move !== undefined && { moveAllocations: move }) }),
       (t) => withWords(approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne), ...ruleMadeWords(t.ruleMade), ...paymentLearnedWords(t.paymentLearned)),
       // The write itself refused as locked (a row reconciled since its preview): asked like the preview's refusal.
       (text, e) => { if (edited.unlock || !isLocked(e) || !askUnlock(text)) setProblem({ text }); },
       actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))));
-    saving.current = false;
-    if (saved) onDone(saved);
+    setSaving(false);
+    if (saved) done(saved);
   }
   /** Yes or No to the question beneath the row: sends what was asked about; a press while a save is on its way does nothing. */
   function answerMoves(move: boolean) {
@@ -538,6 +567,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   }));
   const accountNamed = (text: string) => findOption(openAccounts.map((a) => ({ label: a.name, id: a.id })), text)?.id ?? '';
   const typeAccount = (text: string) => {
+    if (saving.current) return;
     setProblem(null);
     setAccountText(text);
     setChosenAccount(accountNamed(text));
@@ -553,21 +583,33 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   }
   const accountCell = !all ? null : choosesAccount ? (
     <td>
-      <EntryCombo ref={accountRef} placeholder="Account" aria-label={`Account, ${label}`} listLabel="Accounts" minWidth={200}
+      <EntryCombo ref={accountRef} placeholder="Account" aria-label={`Account, ${label}`} listLabel="Accounts" minWidth={200} readOnly={isSaving}
         value={accountText} onType={typeAccount} onChoose={chooseAccount} onTake={typeAccount} sections={accountSections}
         aria-invalid={problem?.field === 'account' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
     </td>
   ) : <td>{wordsOf(accounts.find((a) => a.id === accountId)?.name ?? '')}</td>;
 
-  // One line (owner, 1 December 2026): Save and Cancel side by side; a refusal is a thin row beneath, so the row keeps its height.
-  const rowActions = (
-    <span className="acts">
-      <button type="button" className="btn" aria-disabled={inert || undefined} onClick={() => void save()}>Save</button>
-      <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
-      {inert && waited && inertNote && <small className="waitnote">{inertNote}</small>}
-    </span>
+  // The last cell: a stored row's state as a picture (it is ticked from the row itself); a new row's is pressed to save it cleared.
+  const circle = transaction ? <StatePicture t={transaction} /> : (
+    <button type="button" className={cleared ? 'st c' : 'st u'} aria-pressed={cleared} aria-label="Cleared, new transaction"
+      title={cleared ? 'Cleared. Press to mark not cleared' : 'Not cleared. Press to mark cleared'} onKeyDown={holdRepeat} onClick={(e) => { if (e.detail <= 1 && !saving.current) setCleared((c) => !c); }}>{cleared && '✓'}</button>
   );
   const wide = all || showNote ? 8 : 7;
+  // The buttons have a line of their own (owner, 1 January 2027), last, beneath a split's lines and any refusal, so they set the
+  // entry apart from the rows below. A held key presses none of them twice, nor the second click of a double click Save & Add,
+  // whose next row draws its buttons in the same place.
+  const actionsRow = (
+    <tr ref={actsRef} className="editing acting cur" onKeyDown={keys}>
+      <td colSpan={wide + 2}>
+        <span className="acts">
+          {isSaving ? <small className="waitnote" role="status">Saving…</small> : inert && waited && inertNote && <small className="waitnote">{inertNote}</small>}
+          <button type="button" className="btn" aria-disabled={inert || undefined} onKeyDown={holdRepeat} onClick={() => void save()}>Save</button>
+          {!transaction && <button type="button" className="btn ghost" aria-disabled={inert || undefined} onKeyDown={holdRepeat} onClick={(e) => { if (e.detail <= 1) void save(false, true); }}>Save &amp; Add</button>}
+          <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
+        </span>
+      </td>
+    </tr>
+  );
   const problemRow = moveRow || (problem ? (
     <tr className="editing problem cur">
       <td colSpan={2}></td>
@@ -579,12 +621,10 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       <td colSpan={wide}><small>{fixedNote ?? loneNote}</small></td>
     </tr>
   ));
-  // The last column: Save and Cancel; on the account register it spans the running total's column too.
-  const lastSpan = all ? 1 : 2;
   // Payments and transfers with no category show words in place of the Category box, cut short like an idle row's.
   const words = (text: string, small = false) => <span className="words" title={text}>{small ? <small>{text}</small> : text}</span>;
   const categoryBox = (
-    <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300}
+    <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300} readOnly={isSaving}
       value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory} onTake={takeCategory}
       sections={(q) => categorySections({ groups, options: categoryOpts, suggested, q, figure })}
       aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
@@ -594,12 +634,12 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     <>
       <tr className="editing cur" onKeyDown={keys}>
         <td></td><td className="mk"></td>
-        <td><DateBox ref={dateRef} aria-label={`Date, ${label}`} placeholder="dd/mm/yyyy" value={f.date} today={today()} onType={set('date')} onPicked={() => setFocusTo('payee')}
+        <td><DateBox ref={dateRef} aria-label={`Date, ${label}`} placeholder="dd/mm/yyyy" readOnly={isSaving} value={f.date} today={today()} onType={set('date')} onPicked={() => setFocusTo('payee')}
           onUnreadable={() => setProblem({ text: DATE_ENTRY_HELP, field: 'date' })}
           aria-invalid={problem?.field === 'date' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} /></td>
         {accountCell}
         <td>
-          <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees"
+          <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees" readOnly={isSaving}
             value={f.payee} onType={choosePayee} onChoose={pickPayee} onTake={choosePayee}
             sections={(q) => payeeSections(payeeOpts, q, { mustExist: storedTransfer })}
             aria-invalid={problem?.field === 'payee' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
@@ -607,17 +647,18 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
         <td>
           {fixedCategory !== null ? words(fixedCategory) : !categoryShown ? words('Transfer', true) : categoryBox}
         </td>
-        <td className="hide-s"><input ref={memoRef} type="text" className="ring" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
-        <td><input ref={amountRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => set('out')(e.target.value)} /></td>
-        <td><input ref={inRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => set('in')(e.target.value)} /></td>
-        <td colSpan={lastSpan}>{!isSplit && rowActions}</td>
+        <td className="hide-s"><input ref={memoRef} type="text" className="ring" placeholder="Note" aria-label={`Note, ${label}`} readOnly={isSaving} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
+        <td><input ref={amountRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount out, ${label}`} readOnly={isSaving} inputMode="decimal" value={f.out} onChange={(e) => set('out')(e.target.value)} /></td>
+        <td><input ref={inRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount in, ${label}`} readOnly={isSaving} inputMode="decimal" value={f.in} onChange={(e) => set('in')(e.target.value)} /></td>
+        {!all && <td></td>}<td className="circle">{circle}</td>
       </tr>
       {isSplit && (
         <SplitLines layout={layout} lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })} left={leftToSplit(f, existing)}
           invalidLine={problem?.line} problemId={`${id}-problem`}
-          onLine={setLine} onChooseLine={chooseLine} onTakeLine={(i, v) => setLine(i, 'category', v)} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
+          onLine={setLine} onChooseLine={chooseLine} onTakeLine={(i, v) => setLine(i, 'category', v)} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} readOnly={isSaving} />
       )}
       {problemRow}
+      {actionsRow}
     </>
   );
 }

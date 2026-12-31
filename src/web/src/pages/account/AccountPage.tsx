@@ -171,9 +171,9 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </thead>
             <tbody>
               {adding && mayEdit && (
-                <EntryRow accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote} inert={inert}
+                <EntryRow key={`new${list.next?.n ?? 0}`} startDate={list.next?.date} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote} inert={inert}
                   template={template ?? undefined} focusField={template ? 'date' : null}
-                  onDone={(created) => { list.setAdding(false); list.setTemplate(null); if (created) list.setCur(created.id); }} />
+                  onDone={list.added} />
               )}
               {rows.slice(0, drawn.count).map((t) => editing === t.id && mayEdit ? (
                 <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote} inert={inert}

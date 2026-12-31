@@ -46,8 +46,7 @@ export function CategoryPick({ groups, options, text, onText, onChoose, inert = 
   return (
     <EntryCombo ref={box} {...rest} placeholder="Choose a category" listLabel="Categories" minWidth={300} ownEnter aria-disabled={inert || undefined}
       value={text} onType={(t) => { chosen.current = false; onText(t); }} onChoose={choose} sections={(q) => categorySections({ groups, options, q })}
-      onClick={(e) => { if (findOption(options, text)) e.currentTarget.select(); }}
-      onKeyDown={(e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }} />
+      onClick={(e) => { if (findOption(options, text)) e.currentTarget.select(); }} />
   );
 }
 

@@ -311,9 +311,9 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             </thead>
             <tbody>
               {adding && mayEdit && (
-                <EntryRow layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={template?.accountId ?? openAccount} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
+                <EntryRow key={`new${reg.next?.n ?? 0}`} startDate={reg.next?.date} layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={reg.next?.accountId ?? template?.accountId ?? openAccount} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
                   template={template ?? undefined} focusField={template ? 'date' : null}
-                  onDone={(created) => { reg.setAdding(false); reg.setTemplate(null); if (created) reg.setCur(created.id); }} />
+                  onDone={reg.added} />
               )}
               {rows.map((t) => editing === t.id && mayEdit ? (
                 <EntryRow key={t.id} layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}

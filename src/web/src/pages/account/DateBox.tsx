@@ -53,11 +53,14 @@ export const DateBox = forwardRef<HTMLInputElement, DateBoxProps>(function DateB
   // + and - step only an empty box or a whole date; anything else is still being typed.
   const steps = (text: string) => !text.trim() || isCompleteDateEntry(text, today);
 
-  const start = () => { setAct(chosen ? parseIso(chosen) : today); setPointed(false); setOpen(true); };
+  // Read-only (its row is being saved), it neither opens nor takes a day.
+  const readOnly = !!rest.readOnly;
+  const start = () => { if (readOnly) return; setAct(chosen ? parseIso(chosen) : today); setPointed(false); setOpen(true); };
   const close = () => setOpen(false);
   const move = (d: Date) => { setAct(within(d)); setPointed(true); };
-  const pick = (d: Date) => { onType(numericDate(within(d))); close(); onPicked(); };
+  const pick = (d: Date) => { if (readOnly) return; onType(numericDate(within(d))); close(); onPicked(); };
   const step = (base: IsoDate | null, n: number) => {
+    if (readOnly) return;
     const next = stepDay(base ?? toIso(today), n);
     onType(numericDate(next));
     setAct(parseIso(next));
@@ -101,6 +104,7 @@ export const DateBox = forwardRef<HTMLInputElement, DateBoxProps>(function DateB
   }
 
   function typed(e: ChangeEvent<HTMLInputElement>) {
+    if (readOnly) return;
     // + or - that reached the box as text (an on-screen keyboard sends no key) steps the day, as the keys do, when the
     // text without it is empty or a whole date; otherwise it is a character typed (28-11-2026).
     const native = e.nativeEvent as InputEvent;

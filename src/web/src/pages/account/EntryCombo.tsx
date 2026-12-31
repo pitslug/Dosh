@@ -64,9 +64,11 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
   const hi = moved !== null && moved < options.length ? moved : usual;
   const optionId = (k: number) => `${id}-o${k}`;
 
-  const show = (typed: string | null) => { setOpen(true); setQ(typed); setMoved(null); };
+  // Read-only (its row is being saved), it neither opens nor chooses, so what it searches never leaves the box's text.
+  const readOnly = !!rest.readOnly;
+  const show = (typed: string | null) => { if (readOnly) return; setOpen(true); setQ(typed); setMoved(null); };
   const close = () => { setOpen(false); setQ(null); setMoved(null); };
-  const choose = (o: ListOption | undefined) => { if (!o) return; close(); onChoose(o.label); };
+  const choose = (o: ListOption | undefined) => { if (!o || readOnly) return; close(); onChoose(o.label); };
 
   useLayoutEffect(() => {
     if (!open || !box.current || !pop.current) return;
@@ -98,6 +100,8 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
       return;
     }
     if (e.key === 'Escape') { e.preventDefault(); close(); }
+    // Enter still held from the press that opened this list (a button, the box before) chooses nothing in it.
+    else if (e.key === 'Enter' && e.repeat) e.preventDefault();
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const n = options.length;
@@ -108,7 +112,7 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
       // Not marked handled: the row saves, with the answer taken.
       const o = hi >= 0 ? options[hi] : undefined;
       close();
-      if (o && onTake) onTake(o.label);
+      if (o && onTake && !readOnly) onTake(o.label);
     } else if (e.key === 'Enter') {
       if (hi >= 0) { e.preventDefault(); choose(options[hi]); } else close();
     } else if (e.key === 'Tab') {
@@ -161,7 +165,7 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
       <input ref={box} type="text" autoComplete="off" {...rest} className={className} role="combobox" aria-autocomplete="list"
         aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open && hi >= 0 ? optionId(hi) : undefined}
         value={value}
-        onChange={(e: ChangeEvent<HTMLInputElement>) => { onType(e.target.value); show(e.target.value); }}
+        onChange={(e: ChangeEvent<HTMLInputElement>) => { if (readOnly) return; onType(e.target.value); show(e.target.value); }}
         onFocus={(e) => { onFocus?.(e); show(null); }}
         onBlur={(e) => { onBlur?.(e); close(); }}
         onClick={(e) => { onClick?.(e); if (!open) show(null); }}
