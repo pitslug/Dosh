@@ -16,7 +16,7 @@ import { useBudgetId } from '../../budgets/scope';
 import { focusHome } from '../../shell/focusHome';
 import { AddIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
-import { categoryOptions } from '../account/categoryOptions';
+import { categoryOptions, pickOptions } from '../account/categoryOptions';
 import { ColumnGrip } from '../account/ColumnGrip';
 import { EntryRow } from '../account/EntryRow';
 import { KeysLegend, TransactionRow } from '../account/RegisterRows';
@@ -113,6 +113,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   const actions = useRegisterActions(writeBudget, undoPage, accountName, accountGroup);
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
+  const pickable = useMemo(() => pickOptions(options), [options]);
   const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);
   const nameOf = (id: string) => names.get(id);
 
@@ -296,7 +297,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
               {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
               {mayEdit && <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
                 onChecked={filters.category === 'assistant' ? (list) => void checked(list) : undefined}
-                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.unlockAsk || !!reg.moveAsk} />}
+                actions={actions} groups={categoryGroups} options={pickable} inert={inert} matching={matching} hidden={!!reg.unlockAsk || !!reg.moveAsk} />}
             </>}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
           <table className={['allacc', !mayEdit && 'viewing', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
@@ -319,7 +320,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                   focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }}
                   onLocked={(words, send, onKeep) => reg.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => reg.dropUnlockSave(t.id)} />
               ) : (
-                  <TransactionRow key={t.id} mayEdit={mayEdit} layout="all" inert={inert} t={reg.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow key={t.id} mayEdit={mayEdit} layout="all" inert={inert} t={reg.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} groups={categoryGroups} pickable={pickable} nameOf={nameOf}
                     onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => reg.tick(t)}
                     onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} onMatch={(e) => reg.matchMenu(t, e)} />
               ))}

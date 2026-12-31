@@ -26,6 +26,10 @@ export interface EntryComboProps extends Omit<InputHTMLAttributes<HTMLInputEleme
   listLabel: string;
   /** The list is at least this wide. */
   minWidth?: number;
+  /** Enter is this box's own even when it chooses nothing, so it never answers a question asked in the bar above the list. */
+  ownEnter?: boolean;
+  /** Choosing writes at once, so only Enter on an answer or a click chooses: Tab closes the list and moves on. */
+  atOnce?: boolean;
 }
 
 /**
@@ -33,13 +37,13 @@ export interface EntryComboProps extends Omit<InputHTMLAttributes<HTMLInputEleme
  * Category. A `combobox` whose `listbox` floats under it, fixed to the window so the register never clips it: compact
  * rows in normal weight, section headings that cannot be chosen. It opens when the box gets the focus, and as you type
  * it filters; Up and Down move the highlight (`aria-activedescendant`), Enter, Tab after typing, or a click chooses;
- * Escape closes it and Down opens it again. The box keeps the focus throughout, so typing always reaches it. A key it
+ * Escape closes it, and Down or a click in the box opens it again. The box keeps the focus throughout, so typing always reaches it. A key it
  * handles is marked handled (`preventDefault`), so the row's own keys leave it alone: a second Escape, with the list
  * closed, reaches the row and cancels it. It closes when the focus leaves the box or the page really scrolls. A pinned
  * answer (Split under the Category list) sits beneath the scrolling answers as the listbox's last option.
  */
 export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function EntryCombo(
-  { value, onType, onChoose, onTake, sections, listLabel, minWidth = 240, onFocus, onBlur, onKeyDown, className, ...rest }, ref,
+  { value, onType, onChoose, onTake, sections, listLabel, minWidth = 240, ownEnter = false, atOnce = false, onFocus, onBlur, onClick, onKeyDown, className, ...rest }, ref,
 ) {
   const id = useId();
   const listId = `${id}-list`;
@@ -88,6 +92,7 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
   function keys(e: KeyboardEvent<HTMLInputElement>) {
     onKeyDown?.(e);
     if (e.defaultPrevented) return;
+    if (ownEnter && e.key === 'Enter') e.preventDefault();
     if (!open) {
       if (e.key === 'ArrowDown' && !e.altKey) { e.preventDefault(); show(null); }
       return;
@@ -107,7 +112,7 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
     } else if (e.key === 'Enter') {
       if (hi >= 0) { e.preventDefault(); choose(options[hi]); } else close();
     } else if (e.key === 'Tab') {
-      if (!e.shiftKey && q !== null && hi >= 0) { e.preventDefault(); choose(options[hi]); } else close();
+      if (!atOnce && !e.shiftKey && q !== null && hi >= 0) { e.preventDefault(); choose(options[hi]); } else close();
     }
   }
 
@@ -159,6 +164,7 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
         onChange={(e: ChangeEvent<HTMLInputElement>) => { onType(e.target.value); show(e.target.value); }}
         onFocus={(e) => { onFocus?.(e); show(null); }}
         onBlur={(e) => { onBlur?.(e); close(); }}
+        onClick={(e) => { onClick?.(e); if (!open) show(null); }}
         onKeyDown={keys} />
       {list}
     </>

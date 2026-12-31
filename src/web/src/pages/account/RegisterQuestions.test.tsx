@@ -5,6 +5,7 @@ import type { Api } from '../../api/api';
 import type { Register } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 import { replacing } from '../../testApi';
+import { chooseFrom } from '../../testLists';
 
 // Questions in the bar above the list (owner, 8 December 2026: a category change on a reconciled row asks nothing because it is
 // reconciled): the allocations question a change of category on a past month's row asks, Delete's question, and the rules every
@@ -64,17 +65,17 @@ describe('the quick category pick on a reconciled row of a past month', () => {
 
   it('Cancel sends nothing and puts the pick back', async () => {
     open();
-    fireEvent.change(await pick(), { target: { value: 'household' } });
+    await chooseFrom(await pick(), 'Living: Household');
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(((await pick()) as HTMLSelectElement).value).toBe('');
+    expect(((await pick()) as HTMLInputElement).value).toBe('');
     await idle();
     expect(writes).toHaveLength(0);
   });
 
   it('follows Delete’s key rule: Escape keeps, a held Enter does nothing, other keys do nothing, Enter says yes once', async () => {
     open();
-    fireEvent.change(await pick(), { target: { value: 'household' } });
+    await chooseFrom(await pick(), 'Living: Household');
     await asked();
     (document.activeElement as HTMLElement | null)?.blur();
     expect(fireEvent.keyDown(document.body, { key: 'Enter', repeat: true })).toBe(false);
@@ -84,7 +85,7 @@ describe('the quick category pick on a reconciled row of a past month', () => {
     expect(writes).toHaveLength(0);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    fireEvent.change(await pick(), { target: { value: 'household' } });
+    await chooseFrom(await pick(), 'Living: Household');
     await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question });
     (document.activeElement as HTMLElement | null)?.blur();
     expect(fireEvent.keyDown(document.body, { key: 'Enter', repeat: true })).toBe(false);
@@ -96,7 +97,7 @@ describe('the quick category pick on a reconciled row of a past month', () => {
 
   it('ignores the second click of a double click on Yes, move them', async () => {
     open();
-    fireEvent.change(await pick(), { target: { value: 'household' } });
+    await chooseFrom(await pick(), 'Living: Household');
     fireEvent.click(within(await asked()).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }), { detail: 2 });
     await idle();
     expect(writes).toHaveLength(0);
@@ -105,10 +106,10 @@ describe('the quick category pick on a reconciled row of a past month', () => {
 
   it('while it asks, Undo waits for the answer and a right-click opens no row menu', async () => {
     open();
-    fireEvent.change(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), { target: { value: 'household' } });
+    await chooseFrom(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), 'Living: Household');
     const undo = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undo.getAttribute('aria-disabled')).not.toBe('true'));
-    fireEvent.change(await pick(), { target: { value: 'household' } });
+    await chooseFrom(await pick(), 'Living: Household');
     await asked();
     expect(undo.getAttribute('aria-disabled')).toBe('true');
     expect(undo.getAttribute('title')).toContain('Answer the question above the list first');
@@ -118,7 +119,7 @@ describe('the quick category pick on a reconciled row of a past month', () => {
 
   it('undo and redo of the change ask nothing', async () => {
     open();
-    fireEvent.change(await pick(), { target: { value: 'household' } });
+    await chooseFrom(await pick(), 'Living: Household');
     await onlyTheCategory();
     const undo = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undo.getAttribute('aria-disabled')).not.toBe('true'));
@@ -134,7 +135,7 @@ describe('the quick category pick on a reconciled row of a past month', () => {
 
   it('a row that is not reconciled changes at once, as before', async () => {
     open();
-    fireEvent.change(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), { target: { value: 'household' } });
+    await chooseFrom(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), 'Living: Household');
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
@@ -145,7 +146,6 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     shape = (l) => ({ ...l, transactions: l.transactions.map((t) => (t.amountCents === -18420 ? { ...t, needsCategory: true } : t)) });
     open();
     const pick = await within(await grocer()).findByRole('combobox', { name: 'Category for Harvest Lane Grocer' });
-    await waitFor(() => expect(within(pick).getAllByRole('option').length).toBeGreaterThan(2));
     return pick;
   };
 
@@ -154,7 +154,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'household' } });
+    await chooseFrom(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), 'Living: Household');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await asked();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'coastline' } });
@@ -173,7 +173,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
 
   it('opens no edit or add row while it asks, from a click, the Add button or the keyboard; Delete’s question too', async () => {
     const pick = await pickRec();
-    fireEvent.change(pick, { target: { value: 'household' } });
+    await chooseFrom(pick, 'Living: Household');
     await asked();
     clickTwice((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
@@ -190,7 +190,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
 
   it('is not answered by a key a control already handled (its default prevented)', async () => {
     const pick = await pickRec();
-    fireEvent.change(pick, { target: { value: 'household' } });
+    await chooseFrom(pick, 'Living: Household');
     await asked();
     const handled = () => { const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); ev.preventDefault(); document.body.dispatchEvent(ev); };
     handled();
@@ -210,7 +210,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     const pick = await pickRec();
     fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     const menu = screen.getByRole('menu');
-    fireEvent.change(pick, { target: { value: 'household' } });
+    await chooseFrom(pick, 'Living: Household');
     await asked();
     fireEvent.click(within(menu).getByRole('menuitem', { name: /Duplicate/ }));
     expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
@@ -236,12 +236,12 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     const pick = await pickRec();
     fireEvent.click((await rowOf(/^Select Pier Fish and Chips/)).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'Delete' });
-    fireEvent.change(pick, { target: { value: 'household' } });
+    await chooseFrom(pick, 'Living: Household');
     await idle();
     expect(ask().textContent).toContain('Delete Pier Fish and Chips');
     expect(writes).toHaveLength(0);
     // Nor does a row not reconciled change under it.
-    fireEvent.change(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), { target: { value: 'household' } });
+    await chooseFrom(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), 'Living: Household');
     await idle();
     expect(writes).toHaveLength(0);
   });
@@ -251,7 +251,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'household' } });
+    await chooseFrom(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), 'Living: Household');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await asked();
     let release = () => {};
@@ -268,7 +268,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
   it('after the quick pick’s question closes the focus is on that row’s tick box', async () => {
     const pick = await pickRec();
     fireEvent.click((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
-    fireEvent.change(pick, { target: { value: 'household' } });
+    await chooseFrom(pick, 'Living: Household');
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Select Harvest Lane Grocer, −\$184\.20/));
   });
@@ -278,11 +278,11 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'household' } });
+    await chooseFrom(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), 'Living: Household');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Cancel' }));
     await idle();
-    expect((screen.getByRole('combobox', { name: 'New category for the selected transactions' }) as HTMLSelectElement).value).toBe('household');
+    expect((screen.getByRole('combobox', { name: 'New category for the selected transactions' }) as HTMLInputElement).value).toBe('Living: Household');
     // An answer then leaves the bar's category step, as an Apply that did not ask does.
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await onlyTheCategory();
@@ -296,7 +296,7 @@ describe('the allocations question in the bar above the list', () => {
   const tick = async (name: RegExp) => fireEvent.click(await screen.findByRole('checkbox', { name }));
   const apply = async (category: string) => {
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: category } });
+    await chooseFrom(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), category);
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   };
   const moves = () => screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question });
@@ -305,7 +305,7 @@ describe('the allocations question in the bar above the list', () => {
     open();
     await tick(/^Select Harvest Lane Grocer, −\$184\.20/);
     await tick(/^Select Coastline Fuel/);
-    await apply('household');
+    await apply('Living: Household');
     const q = await moves();
     expect(q.textContent).toContain('November 2026: $184.20 from Groceries, $184.20 to Household.');
     expect(document.activeElement?.textContent).toBe(MOVE_ALLOCATIONS_TEXT.yes);
@@ -319,7 +319,7 @@ describe('the allocations question in the bar above the list', () => {
   it('Cancel and Escape send nothing; a double click on Yes answers nothing; Undo waits for the answer', async () => {
     open();
     await tick(/^Select Harvest Lane Grocer, −\$184\.20/);
-    await apply('household');
+    await apply('Living: Household');
     fireEvent.click(within(await moves()).getByRole('button', { name: 'Cancel' }));
     await idle();
     expect(writes).toHaveLength(0);
@@ -337,7 +337,7 @@ describe('the allocations question in the bar above the list', () => {
   it('asks nothing when the change reaches no past month', async () => {
     open();
     await tick(/^Select Coastline Fuel/);
-    await apply('household');
+    await apply('Living: Household');
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]?.args[0]).not.toHaveProperty('moveAllocations');
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -354,7 +354,7 @@ describe('what the toast says about past months\u2019 allocations', () => {
     const november = (await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ })).find((b) => b.closest('tr')?.querySelector('.st.r'));
     fireEvent.click(november as HTMLElement);
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'fuel' } });
+    await chooseFrom(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), 'Living: Fuel');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]?.args[0]).toMatchObject({ moveAllocations: false });
@@ -381,8 +381,7 @@ describe('the selection bar’s Change category to Unallocated', () => {
   const toUnallocated = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
     const pick = await screen.findByRole('combobox', { name: 'New category for the selected transactions' });
-    await within(pick).findByRole('option', { name: 'Unallocated' });
-    fireEvent.change(pick, { target: { value: '__unallocated__' } });
+    await chooseFrom(pick, 'Unallocated');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   };
 
@@ -405,8 +404,7 @@ describe('the selection bar’s Change category to Unallocated on reconciled row
   const toUnallocated = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
     const pick = await screen.findByRole('combobox', { name: 'New category for the selected transactions' });
-    await within(pick).findByRole('option', { name: 'Unallocated' });
-    fireEvent.change(pick, { target: { value: '__unallocated__' } });
+    await chooseFrom(pick, 'Unallocated');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   };
 

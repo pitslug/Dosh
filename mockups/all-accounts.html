@@ -711,12 +711,14 @@ function rowHtml(t) {
   const box = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
   const hint = t.fresh ? approvalHint(t) : '';
   const st = viewOnly() ? `<span class="st ${stateOf(t)}" role="img" title="${STATE_NAME[stateOf(t)]}" aria-label="${STATE_NAME[stateOf(t)]}">${t.state === 'r' ? PADLOCK : t.fresh || t.state === 'u' ? '' : '&#10003;'}</span>` : `<button class="st ${stateOf(t)}" data-st="${i}" title="${STATE_NAME[stateOf(t)]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[stateOf(t)]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : t.fresh ? '' : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
-  /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
-  const picks = needsCat(t) && isLoanPayment(t) ? `<option value="${esc(loanPayCat(t))}">Use ${esc(loanPayCat(t))}${HIDDEN_PAY.has(loanPayCat(t)) ? ' (hidden)' : ''}</option>`
-    : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
+  /* The register's searching list (owner, 1 January 2027): typing finds a category by any part of its name, and choosing saves at
+     once. A loan payment takes only the loan's payment category, so its box is a drop-down with that one answer (4 December 2026). */
+  const pickBox = () => isLoanPayment(t)
+    ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option><option value="${esc(loanPayCat(t))}">Use ${esc(loanPayCat(t))}${HIDDEN_PAY.has(loanPayCat(t)) ? ' (hidden)' : ''}</option></select>`
+    : `<input type="text" class="catpick" data-cat="${i}" ${LIST} placeholder="Choose a category" aria-label="Category for ${esc(t.payee)}" autocomplete="off">`;
   /* A transfer's category shows on both legs (the app's transferCategory): a payment's or a tracking transfer's, read from its cash leg. */
   const shownCat = wholeTransfer(t) && t.cat === 'Transfer' && pairShape(a, ACCT(pairOf(t).acct)) !== 'transfer' ? cashLegOf(t).cat || 'Transfer' : t.cat;
-  const cat = needsCat(t) && viewOnly() ? '<span class="nocat">Uncategorised</span>' : needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat)) + aiTag(t);
+  const cat = needsCat(t) && viewOnly() ? '<span class="nocat">Uncategorised</span>' : needsCat(t) ? `${pickBox()}` : esc(fullCat(shownCat)) + aiTag(t);
   let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
     <td>${viewOnly() ? '' : box}</td><td class="mk"></td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
     ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}<td>${st}</td></tr>`;
@@ -763,6 +765,7 @@ const WEEK = [['Mo', 'Monday'], ['Tu', 'Tuesday'], ['We', 'Wednesday'], ['Th', '
 const FILTER_KIND = { fcat: 'fcat', fpay: 'fpay', facct: 'facct', ffrom: 'fdate', fto: 'fdate', bcat: 'bcat' };
 function listKind(el) {
   if (!el.matches || !el.matches('input[type=text]')) return null;
+  if (el.dataset.cat) return 'rcat';
   if (FILTER_KIND[el.id]) return FILTER_KIND[el.id];
   if (!entry || !el.closest('tr.editing')) return null;
   return el.id === 'np' ? 'payee' : el.id === 'nc' ? 'cat' : el.id === 'nd' ? 'date' : el.id === 'nac' ? 'acct' : el.dataset.l !== undefined && el.dataset.f === 'cat' ? 'line' : null;
@@ -805,7 +808,7 @@ function acctSections(any, q) {
   return secs;
 }
 function sectionsFor(kind, q) {
-  return kind === 'payee' ? payeeSections(q) : kind === 'cat' ? catSections('row', q) : kind === 'line' ? catSections('line', q) : kind === 'bcat' ? catSections('bulk', q)
+  return kind === 'payee' ? payeeSections(q) : kind === 'cat' ? catSections('row', q) : kind === 'line' ? catSections('line', q) : kind === 'bcat' || kind === 'rcat' ? catSections('bulk', q)
     : kind === 'fcat' ? catSections('filter', q) : kind === 'acct' ? acctSections(false, q) : kind === 'facct' ? acctSections(true, q)
     : [{ head: 'Payees', items: allPayees().filter(n => matches(n, q)).map(n => ({ label: n, text: n, value: n })) }];
 }
@@ -864,7 +867,7 @@ function drawPop() {
   setHi(pop.q !== null ? defaultHi(pop.opts, pop.q) : pop.opts.findIndex(o => lc(o.label) === lc(el.value)), true);
 }
 function defaultHi(opts, q) {
-  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)], fits = o => !o.pinned || matches(o.label, q);
+  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)], fits = o => !o.pinned || matches(o.label, q); if (!t) return -1;
   let k = t ? opts.findIndex(o => o.pinned && lc(o.label) === t) : -1; if (k >= 0) return k;
   k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
   k = t ? opts.findIndex(o => words(o).some(w => w.startsWith(t))) : -1; if (k >= 0) return k;
@@ -929,6 +932,7 @@ function choose(o) {
   if (kind === 'cat' || kind === 'line') return chooseCat(o);
   if (kind === 'acct') return chooseAcct(o);
   closePop();
+  if (kind === 'rcat') { const t = byId(+el.dataset.cat); cur = t.id; pickCat(t, o.value); return render(); }
   if (kind === 'bcat') { bulkCat(o.value); focusAfter = '#bcat'; quiet = true; return render(); }
   F[{ fcat: 'cat', fpay: 'payee', facct: 'acct' }[kind]] = o.value; refilter();
   focusAfter = '#' + el.id; quiet = true; render();
@@ -986,7 +990,7 @@ function popKey(e) {
     e.preventDefault(); const id = pop.el.id; closePop(); clearFilter({ fcat: 'cat', fpay: 'payee', facct: 'acct' }[FILTER_KIND[id]]); focusAfter = '#' + id; quiet = true; render(); return true;
   }
   if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { if (pop.hi >= 0) { e.preventDefault(); if (!e.repeat) choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
-  if (e.key === 'Tab') { if (!e.shiftKey && pop.q !== null && pop.hi >= 0 && !FILTER_KIND[pop.el.id]) { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
+  if (e.key === 'Tab') { if (!e.shiftKey && pop.q !== null && pop.hi >= 0 && !FILTER_KIND[pop.el.id] && pop.kind !== 'rcat') { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
   return false;
 }
 const entryBoxes = () => [...document.querySelectorAll('.reg tr.editing input[type=text]')].filter(el => el.getClientRects().length);
@@ -1024,6 +1028,9 @@ document.addEventListener('focusin', e => {
   if (kind && !quiet) openPop(kind, el, q);
 });
 /* Leaving a filter box puts back the filter's own words: text it could not read is not a filter. */
+/* A click in a list's box whose list has closed (Escape, or an answer just chosen) opens it again. */
+document.addEventListener('click', e => { const kind = listKind(e.target); if (kind && !isDateKind(kind) && !pop && document.activeElement === e.target) openPop(kind, e.target); });
+document.addEventListener('focusout', e => { if (e.target.matches('input[data-cat]')) e.target.value = ''; });
 document.addEventListener('focusout', e => setTimeout(() => {
   if (pop && document.activeElement !== pop.el) closePop();
   const el = e.target; if (FILTER_KIND[el.id] && el.id !== 'bcat' && el.isConnected && document.activeElement !== el && !el.matches('[aria-invalid]')) {
@@ -1166,7 +1173,7 @@ document.addEventListener('click', e => {
   }
   if (bk) { if (bk.getAttribute('aria-disabled')) return toast(bk.title); bulk(bk.dataset.bulk); return render(); }
   if (p && p.dataset.pick === 'all') { const all = list(), every = all.every(t => picked.has(t)); all.forEach(t => every ? picked.delete(t) : picked.add(t)); return render(); }
-  if (e.target.closest('select')) return;
+  if (e.target.closest('select,[data-cat]')) return;
   /* Click a row to make it current; click the current row again to edit it, on the box under the clicked cell. A reconciled row
      opens only from its Category cell; anywhere else it says so, as the register does. */
   if (r) { const id = +r.dataset.row, td = e.target.closest('td'), line = r.dataset.line;
@@ -1177,11 +1184,12 @@ document.addEventListener('click', e => {
   if (p || s || r) render();
 });
 document.addEventListener('change', e => { if (e.target.matches('[data-notransfers]')) { F.noTransfers = e.target.checked; refilter(); return render(); } });
-document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = byId(+c.dataset.cat); cur = t.id;
+document.addEventListener('change', e => { const c = e.target.closest('select[data-cat]'); if (c && c.value) { const t = byId(+c.dataset.cat); cur = t.id;
   pickCat(t, c.value); render(); } });
 document.addEventListener('input', e => {
   const el = e.target;
   if (pop && el === pop.el && !isDateKind(pop.kind)) { pop.q = el.value; drawPop(); }
+  if (el.matches('input[data-cat]')) { if (!pop) openPop('rcat', el, el.value); return; }
   if (el.id === 'ffrom' || el.id === 'fto') { el.removeAttribute('aria-invalid'); const d = parseDate(el.value); if (pop && pop.kind === 'fdate') { pop.pointed = false; if (d) moveDay(d); } return; }
   if (FILTER_KIND[el.id] || !entry) return;
   const f = el.dataset.e, k = el.dataset.l;
@@ -1249,6 +1257,7 @@ document.addEventListener('keydown', e => {
   }
   /* Escape in a filter box or the selection bar's box leaves the box; elsewhere it cancels the row, the search and the selection. */
   if (e.key === 'Escape' && FILTER_KIND[e.target.id]) { e.target.blur(); return; }
+  if (e.target.matches('input[data-cat]')) { if (e.key === 'ArrowDown' && !pop) { e.preventDefault(); openPop('rcat', e.target); } return; }
   if (e.key === 'Escape') { entry = null; unlockAsk = null; query = ''; picked.clear(); render(); return; }
   if (e.target.matches('button') && (e.key === 'Enter' || e.key === ' ')) return;
   if (entry) return;

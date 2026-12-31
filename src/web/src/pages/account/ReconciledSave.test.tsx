@@ -5,6 +5,7 @@ import type { Api } from '../../api/api';
 import type { Register } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 import { replacing } from '../../testApi';
+import { chooseFrom } from '../../testLists';
 
 // A category change on a reconciled row never asks first; only saving a change to a locked field does (owner, 8 December
 // 2026; SPEC 4.4). Edit opens the edit row at once; Save sends a category change alone and the row stays reconciled; a change
@@ -245,7 +246,7 @@ describe('a category change on reconciled rows asks nothing', () => {
   it('the quick category pick saves at once', async () => {
     shape = (l) => ({ ...l, transactions: l.transactions.map((t) => (t.amountCents === -18420 ? { ...t, needsCategory: true } : t)) });
     open();
-    fireEvent.change(await within(await grocer()).findByRole('combobox', { name: 'Category for Harvest Lane Grocer' }), { target: { value: 'household' } });
+    await chooseFrom(await within(await grocer()).findByRole('combobox', { name: 'Category for Harvest Lane Grocer' }), 'Living: Household');
     await onlyTheCategory();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ method: 'updateTransaction', args: [expect.any(String), { categoryId: 'household' }] });
@@ -257,7 +258,7 @@ describe('a category change on reconciled rows asks nothing', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ }));
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'household' } });
+    await chooseFrom(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), 'Living: Household');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await onlyTheCategory();
     await waitFor(() => expect(writes).toHaveLength(1));

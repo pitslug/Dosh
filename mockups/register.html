@@ -573,6 +573,14 @@ function doDelete() {
   cur = next ? TXNS.indexOf(next) : 0; delAsk = null;
   toast(gone.length === 1 ? 'Deleted' : `Deleted ${gone.length}`); afterChange();
 }
+/* The box on a row with no category: the register's searching list, as in the edit row (owner, 1 January 2027), so typing finds a
+   category by any part of its name. Choosing saves at once; text left in it does nothing and goes when the box is left. A loan
+   payment takes only the loan's payment category, so its box is a drop-down with that one answer (owner, 4 December 2026). */
+const pickBox = (t, i) => loanRow(t)
+  ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option><option value="${esc(accountIn(t.payee).payCat)}">Use ${esc(accountIn(t.payee).payCat)}${accountIn(t.payee).hidden ? ' (hidden)' : ''}</option></select>`
+  : `<input type="text" class="catpick" data-cat="${i}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pop" placeholder="Choose a category" aria-label="Category for ${esc(t.payee)}" autocomplete="off">`;
+/* Change category in the selection bar: null while its buttons show, otherwise the box's text. Choosing fills the box; Apply sends. */
+let bulkCat = null;
 function selBar() {
   if (delAsk) return delBar();
   if (moveAsk) return moveBar();
@@ -580,10 +588,11 @@ function selBar() {
   if (!picked.size) return '';
   const list = [...picked], net = list.reduce((s, t) => s + t.amt, 0), fresh = list.filter(t => t.fresh).length;
   return `<div class="selbar" role="toolbar" aria-label="Actions for selected transactions"><b>${picked.size} selected</b><span>adds up to ${fmt(net)}</span>
-
+    ${bulkCat !== null ? `<span class="bcat wide"><input type="text" id="bcat" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pop" value="${esc(bulkCat)}" placeholder="Choose a category" aria-label="New category for the selected transactions" autocomplete="off"></span>
+    <button class="btn" data-bulk="apply" ${catNamed(bulkCat) ? '' : 'disabled'}>Apply</button><button class="btn ghost" data-bulk="keep">Cancel</button></div>` : `
     <button class="btn ghost" data-bulk="clear">Mark cleared</button><button class="btn ghost" data-bulk="unclear">Mark not cleared</button>
     <button class="btn ghost" data-bulk="category">Change category</button><button class="btn ghost" data-bulk="delete">Delete</button>
-    <button class="btn ghost" data-bulk="none">Clear selection</button></div>`;
+    <button class="btn ghost" data-bulk="none">Clear selection</button></div>`}`;
 }
 /* The keyboard tips: one line, for the register or for the row being edited (owner, 1 December 2026). Both are drawn in one
    grid cell and the one not in use is hidden but keeps its place, so the list never changes height when a row opens. */
@@ -741,10 +750,7 @@ function render() {
     const hint = t.fresh ? approvalHint(t) : '';
     const st = viewOnly() ? `<span class="st ${stateOf(t)}" role="img" title="${STATE_NAME[stateOf(t)]}" aria-label="${STATE_NAME[stateOf(t)]}">${t.state === 'r' ? PADLOCK : t.fresh || t.state === 'u' ? '' : '&#10003;'}</span>` : `<button class="st ${stateOf(t)}" data-st="${i}" title="${STATE_NAME[stateOf(t)]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[stateOf(t)]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : t.fresh ? '' : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
     const memo = esc(t.memo || '');
-    /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
-    const picks = loanRow(t) ? `<option value="${esc(accountIn(t.payee).payCat)}">Use ${esc(accountIn(t.payee).payCat)}${accountIn(t.payee).hidden ? ' (hidden)' : ''}</option>`
-      : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
-    const cat = needsCat(t) && viewOnly() ? '<span class="nocat">Uncategorised</span>' : needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(t.cat));
+    const cat = needsCat(t) && viewOnly() ? '<span class="nocat">Uncategorised</span>' : needsCat(t) ? `${pickBox(t, i)}` : esc(fullCat(t.cat));
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
       <td>${viewOnly() ? '' : pick}</td><td class="mk">${viewOnly() ? '' : linkButton(t, i)}</td><td>${numDate(t.d)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
@@ -815,7 +821,7 @@ function pick(i, shift) {
   lastPick = i;
 }
 function bulk(what, list = [...picked]) {
-  if (what === 'none') picked.clear();
+  if (what === 'none') { picked.clear(); bulkCat = null; }
   else if (what === 'approve') approve(list);
   else if (what === 'delete') askDelete(list);
   else if (what === 'clear' || what === 'unclear') {
@@ -823,7 +829,9 @@ function bulk(what, list = [...picked]) {
     const unlocked = list.filter(t => t.state !== 'r' && !(what === 'clear' && !t.cat)), skipped = list.length - unlocked.length - nocat;
     remember(`marked ${unlocked.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); unlocked.forEach(t => { setState(t, what === 'clear' ? 'c' : 'u'); });
     toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped || nocat ? `; skipped: ${[skipped ? `${skipped} reconciled` : '', nocat ? `${nocat} with no category` : ''].filter(Boolean).join(', ')}` : ''}`); afterChange();
-  } else toast('Not built in the mock-up');
+  } else if (what === 'category') { bulkCat = ''; focusAfter = '#bcat'; }
+  else if (what === 'keep') bulkCat = null;
+  else if (what === 'apply') { const name = catNamed(bulkCat); bulkCat = null; if (name) toast(`${list.length} moved to ${fullCat(name)}. The mock-up changes nothing.`); }
 }
 
 /* ---------- The lists and the calendar (owner, 1 December 2026) ----------
@@ -836,7 +844,7 @@ function bulk(what, list = [...picked]) {
 let pop = null;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEK = [['Mo', 'Monday'], ['Tu', 'Tuesday'], ['We', 'Wednesday'], ['Th', 'Thursday'], ['Fr', 'Friday'], ['Sa', 'Saturday'], ['Su', 'Sunday']];
-const listKind = el => !el.matches || !el.matches('tr.editing input[type=text]') ? null : el.id === 'np' ? 'payee' : el.id === 'nc' ? 'cat' : el.id === 'nd' ? 'date'
+const listKind = el => el.matches && el.matches('input[data-cat]') ? 'rcat' : el.id === 'bcat' ? 'bcat' : !el.matches || !el.matches('tr.editing input[type=text]') ? null : el.id === 'np' ? 'payee' : el.id === 'nc' ? 'cat' : el.id === 'nd' ? 'date'
   : el.dataset.l !== undefined && el.dataset.f === 'cat' ? 'line' : null;
 const matches = (label, q) => q === null || label.toLowerCase().includes(q.trim().toLowerCase());
 /* Payee: payments and transfers, then payees. A typed name that matches no answer is offered last as a new payee, except words
@@ -854,16 +862,17 @@ function payeeSections(q) {
 /* Category: Suggested (every category used with this payee before, most used first), Income, then each group with its categories,
    a category's line items indented beneath it, then Split where a split is allowed. Each shows what is Available in it this month.
    In Suggested the row has no group heading over it, so it shows the category in full. A split line is offered categories only. */
-function catSections(line, q) {
+/* bare: the box on a row with no category and the selection bar's, which offer Income and the groups, no Suggested. */
+function catSections(line, q, bare = false) {
   const secs = [], opt = (name, text, indent) => ({ label: boxCat(name), text, avail: availOf(name), indent });
   if (!line) {
-    const p = findPayee(entry.payee), sug = p && p.name && !transferOf(entry) ? suggestions(p.name) : [];
+    const p = bare ? null : findPayee(entry.payee), sug = p && p.name && !transferOf(entry) ? suggestions(p.name) : [];
     secs.push({ head: 'Suggested', items: sug.filter(n => matches(boxCat(n), q)).map(n => opt(n, boxCat(n))) });
     secs.push({ head: 'Income', items: matches(UNALLOC, q) ? [opt(UNALLOC, UNALLOC)] : [] });
   }
   for (const g of GROUPS) {
     const items = []; let parent = null;
-    for (const c of CAT_ROWS.filter(c => c.group === g.name && (!c.hidden || (!line && c.name === entry.own)) && matches(boxCat(c.name), q))) {
+    for (const c of CAT_ROWS.filter(c => c.group === g.name && (!c.hidden || (!line && !bare && c.name === entry.own)) && matches(boxCat(c.name), q))) {
       if (c.parent && c.parent !== parent) items.push({ sub: c.parent });
       parent = c.parent || null;
       items.push(opt(c.name, c.name + (c.hidden ? ' (hidden)' : ''), !!c.parent));
@@ -905,7 +914,7 @@ function drawPop() {
     p.className = 'pop cal'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Choose a date'); p.innerHTML = calHtml(); p.hidden = false;
     el.setAttribute('aria-activedescendant', 'cal-' + isoOf(pop.act)); return placePop();
   }
-  const secs = pop.kind === 'payee' ? payeeSections(pop.q) : catSections(pop.kind === 'line', pop.q);
+  const secs = pop.kind === 'payee' ? payeeSections(pop.q) : catSections(pop.kind === 'line', pop.q, pop.kind === 'rcat' || pop.kind === 'bcat');
   pop.opts = []; pop.pinned = -1; let h = '';
   secs.forEach((s, n) => {
     if (!s.items.length) return;
@@ -935,7 +944,7 @@ function drawPop() {
    case ignored; then one starting with it; then the first that matches. Add "…" is never an exact or starting match, and the
    pinned Split, shown whatever was typed, counts only when it matches what was typed. */
 function defaultHi(opts, q) {
-  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)], fits = o => !o.pinned || matches(o.label, q);
+  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)], fits = o => !o.pinned || matches(o.label, q); if (!t) return -1;
   /* Split typed whole is the pinned Split, ahead of a category of that own name (still reached by its full name or the arrows). */
   let k = t ? opts.findIndex(o => o.pinned && lc(o.label) === t) : -1; if (k >= 0) return k;
   k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
@@ -995,7 +1004,12 @@ function dateEnter() {
   refuseDate();
 }
 function refuseDate() { entry.problem = DATE_HELP; focusAfter = '#nd'; render(); }
-function choose(o) { if (o) (pop.kind === 'payee' ? choosePayee : chooseCat)(o); }
+function choose(o) {
+  if (!o) return;
+  if (pop.kind === 'rcat') { const i = +pop.el.dataset.cat; closePop(); cur = i; pickCat(TXNS[i], catNamed(o.label)); return render(); }
+  if (pop.kind === 'bcat') { const el = pop.el; closePop(); el.value = bulkCat = o.label; el.select(); $('[data-bulk="apply"]').disabled = false; return; }
+  (pop.kind === 'payee' ? choosePayee : chooseCat)(o);
+}
 /* Choosing a payee fills Category with its top Suggested category unless the person chose a category themselves, then moves to
    Category with its text selected and its list open on that suggestion. A payment, whose category is fixed (a card's or a loan's),
    or a transfer with none moves straight to Note. */
@@ -1037,7 +1051,7 @@ function popKey(e) {
     return true;
   }
   if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { if (pop.hi >= 0) { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
-  if (e.key === 'Tab') { if (!e.shiftKey && pop.q !== null && pop.hi >= 0) { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
+  if (e.key === 'Tab') { if (!e.shiftKey && pop.q !== null && pop.hi >= 0 && pop.kind !== 'rcat') { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
   return false;
 }
 /* The edit row's boxes in order: Date, Payee, Category, Note, Out, In, then a split's lines; Note is left out while notes are hidden. */
@@ -1076,13 +1090,16 @@ function entryKey(e) {
 }
 /* A focused box opens its list or calendar; a box drawn again (the row changed shape while typing) keeps what was typed. */
 document.addEventListener('focusin', e => {
-  const el = e.target, kind = entry ? listKind(el) : null;
+  const el = e.target, kind = listKind(el); if (el.id === 'bcat') el.select();
   if (pop && pop.el === el) return;
   const q = pop && kind === pop.kind && !pop.el.isConnected ? pop.q : null;
   closePop();
   if (kind) openPop(kind, el, q);
 });
-document.addEventListener('focusout', () => setTimeout(() => { if (pop && document.activeElement !== pop.el) closePop(); }));
+document.addEventListener('focusout', e => { if (e.target.matches('input[data-cat]')) e.target.value = '';
+  setTimeout(() => { if (pop && document.activeElement !== pop.el) closePop(); }); });
+/* A click in a list's box whose list has closed (Escape, or an answer just chosen) opens it again. */
+document.addEventListener('click', e => { const kind = listKind(e.target); if (kind && kind !== 'date' && !pop && document.activeElement === e.target) openPop(kind, e.target); });
 
 /* ---------- The row menu (owner, 1 December 2026) ----------
    Right-click a row, or press the Menu key or Shift+F10 on the current row. On one of several ticked rows it acts on all of them and
@@ -1246,7 +1263,7 @@ document.addEventListener('click', e => {
   if (bk) { bulk(bk.dataset.bulk); return render(); }
   if (a) return toast('Not built in the mock-up');
   if (p && p.dataset.pick === 'all') { const vis = rows(); const all = vis.every(x => picked.has(x.t)); vis.forEach(x => all ? picked.delete(x.t) : picked.add(x.t)); return render(); }
-  if (e.target.closest('select,[data-view]')) return;
+  if (e.target.closest('select,[data-view],[data-cat],#bcat')) return;
   /* Click a row to make it the current row; click the current row again to edit it, with the box under the clicked cell ready
      to type in (owner, 1 December 2026). Its box, tick and category chooser never count as either click. A double click is those two clicks. */
   /* On a split's line, the box is that line's (Category, Note, Out, In); its other cells open on Payee. */
@@ -1274,10 +1291,12 @@ document.addEventListener('drop', e => { const d = e.target.closest('[data-impdr
 document.addEventListener('change', e => { const v = e.target.closest('[data-view]'); if (!v) return;
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
-document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat];
+document.addEventListener('change', e => { const c = e.target.closest('select[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat];
   pickCat(t, c.value); render(); } });
 /* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, a transfer with or without a category). */
 document.addEventListener('input', e => {
+  if (e.target.id === 'bcat') { bulkCat = e.target.value; $('[data-bulk="apply"]').disabled = !catNamed(bulkCat); }
+  if (e.target.matches('#bcat, input[data-cat]')) { if (!pop) openPop(listKind(e.target), e.target, e.target.value); else { pop.q = e.target.value; drawPop(); } return; }
   if (!entry) return;
   if (entry.moveAsk) { entry.moveAsk = null; entry.moveAnswer = null; $('#emove-q')?.closest('tr')?.remove(); }
   if (pop && e.target === pop.el && pop.kind !== 'date') { pop.q = e.target.value; drawPop(); }
@@ -1341,6 +1360,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); moveAnswer('yes'); render(); }
     return;
   }
+  if (e.target.matches('#bcat, input[data-cat]')) { if (e.key === 'ArrowDown' && !pop) { e.preventDefault(); openPop(listKind(e.target), e.target); } return; }
   if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
   if (e.key === 'Escape') { entry = null; unlockAsk = null; query = ''; picked.clear(); render(); return; }
   /* Enter or Space on a button presses it (Add line, Remove, Save); they never save by themselves. */

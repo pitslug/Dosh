@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { Api, BudgetApi } from '../../api/api';
 import { recording } from '../../testApi';
+import { chooseFrom } from '../../testLists';
 
 // Save in the edit row on a row waiting for approval asks the server to approve it if it then has a category (owner,
 // 1 December 2026: "If I edit an import row then click save, it should clear"). The quick category pick and the bulk bar
@@ -103,9 +104,7 @@ describe('the quick category pick and the bulk bar', () => {
   it('give a waiting row a category without approving it', async () => {
     open();
     const pick = await screen.findByRole('combobox', { name: 'Category for Harvest Lane Grocer' });
-    // Rows draw before the categories query answers, and a change to a value the select does not offer yet sends nothing.
-    await waitFor(() => expect(pick.querySelector('option[value="groceries"]')).not.toBeNull());
-    fireEvent.change(pick, { target: { value: 'groceries' } });
+    await chooseFrom(pick, 'Living: Groceries');
 
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toEqual({ categoryId: 'groceries' });
@@ -114,7 +113,7 @@ describe('the quick category pick and the bulk bar', () => {
 
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select EFTPOS 4471 Bayside News/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'groceries' } });
+    await chooseFrom(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), 'Living: Groceries');
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => expect(writes).toHaveLength(2));

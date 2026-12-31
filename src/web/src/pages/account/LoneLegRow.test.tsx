@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import type { Api, BudgetApi } from '../../api/api';
 import type { FixtureOptions } from '../../api/fixtures';
 import { recording } from '../../testApi';
+import { chooseFrom } from '../../testLists';
 
 // A transfer arriving as one leg only (owner, 5 December 2026; SPEC 2.4, 4.4): the register flags it, says its other side is
 // missing, and offers choosing a category, which is simply its category; the invented server accepts the answer, as the real one
@@ -28,7 +29,6 @@ function open(account: string) {
 }
 const budget = () => unrecorded.forBudget(FIXTURE_BUDGET_ID);
 const at = <T,>(xs: readonly T[], i: number): T => { const v = xs[i]; if (v === undefined) throw new Error(`nothing at ${i}`); return v; };
-const optionsOf = (select: HTMLElement) => [...select.querySelectorAll('option')].map((o) => o.textContent);
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const listOf = (input: HTMLElement) => {
   if (input.getAttribute('aria-expanded') !== 'true') fireEvent.focus(input);
@@ -47,8 +47,7 @@ describe('a transfer arriving as one leg only', () => {
     open('everyday');
     expect(await screen.findByText('Transfer to Bills account (other side missing)')).toBeTruthy();
     const pick = await screen.findByRole('combobox', { name: /^Category for Transfer to Bills account/ });
-    await waitFor(() => expect(optionsOf(pick)).toContain('Living: Groceries'));
-    fireEvent.change(pick, { target: { value: 'groceries' } });
+    await chooseFrom(pick, 'Living: Groceries');
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toEqual({ categoryId: 'groceries' });
     expect(await loneRow()).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', loneLeg: true, needsCategory: false });
@@ -127,8 +126,7 @@ describe('a transfer arriving as one leg only', () => {
     serve([{ ...LONE, state: 'reconciled' }]);
     open('everyday');
     const pick = await screen.findByRole('combobox', { name: /^Category for Transfer to Bills account/ });
-    await waitFor(() => expect(optionsOf(pick)).toContain('Living: Groceries'));
-    fireEvent.change(pick, { target: { value: 'groceries' } });
+    await chooseFrom(pick, 'Living: Groceries');
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(screen.queryByRole('button', { name: 'Yes, change' })).toBeNull();
     expect(await loneRow()).toMatchObject({ state: 'reconciled', categoryId: 'groceries', transferAccountId: 'bills' });

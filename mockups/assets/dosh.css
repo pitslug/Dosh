@@ -300,6 +300,12 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .todo.done { background: var(--now-bg); color: var(--ok); }
 .todo .btn { padding: 4px 11px; background: #fff; }
 .catpick { font-size: calc(13px * var(--type-scale)); padding: 2px 4px; border: 1px solid var(--short); border-radius: 5px; background: #fff; max-width: 100%; }
+/* The box on a row with no category searches as you type (owner, 1 January 2027); its words read as the drop-down's did. */
+.reg input[type=text].catpick { display: block; width: 100%; padding: 0 20px 0 7px; border-color: var(--short); text-overflow: ellipsis; cursor: pointer;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%2314262d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 6px center; }
+.reg input[type=text].catpick::placeholder { color: var(--ink); opacity: 1; }
+.reg input[type=text].catpick:focus { border-color: var(--mode); cursor: text; }
+.reg input[type=text].catpick:focus::placeholder { color: var(--muted); }
 .reg tr.cur td { background: var(--now-bg); } .reg tr.cur td:first-child { box-shadow: inset 4px 0 0 var(--now); }
 .reg tr.fresh td { font-weight: 600; }
 .reg tr.picked td { background: #e9eef6; }
@@ -950,6 +956,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .selbar.many .btn { padding: 5px 9px; }
 .selbar.many span { margin-right: 0; font-size: calc(13.5px * var(--type-scale)); }
 .selbar .bcat { display: block; width: 172px; flex: none; margin-left: 4px; }
+.selbar .bcat.wide { width: 260px; }
 .selbar .bcat input[type=text] { height: 28px; border-color: #fff; border-radius: 6px; color: var(--ink); }
 .selbar .recnote { display: inline-flex; align-items: center; gap: 5px; margin-right: 0; font-size: calc(13px * var(--type-scale)); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .selbar .recnote > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: inherit; }
