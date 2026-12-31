@@ -32,7 +32,7 @@ public static class BudgetMonthShaper
                 parts.Sum(p => p.NeededCents), parts.Sum(p => p.MonthNeededCents), parts.Sum(p => p.PlanCents),
                 money.Allocated.Cents, money.Activity.Cents, money.Available.Cents, parts.Sum(p => p.UnderfundedCents),
                 money.CashOverspent.Cents, money.CreditOverspent.Cents, weeks,
-                parts.Count == 0 ? BudgetStatus.Covered : parts.Max(p => p.Status));
+                parts.Count == 0 ? BudgetStatus.Covered : parts.Max(p => p.Status)) { SnoozedCents = parts.Sum(p => p.SnoozedCents) };
         }
 
         BudgetCategoryView Node(Category cat)
@@ -194,7 +194,7 @@ public static class BudgetMonthShaper
     private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale)
     {
         var row = c.Row(id);
-        long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
+        long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0, snoozed = 0;
         if (c.Needs.GetValueOrDefault(id) is { } need)
         {
             // The month's own figure: the need as set up and figures from before the month (SPEC 2.2).
@@ -206,6 +206,8 @@ public static class BudgetMonthShaper
             // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is
             // never underfunded (docs/SPEC.md 2.2, "Underfunded"). Flexible savings asks for nothing: its need is a goal (4.46).
             underfunded = c.Snapshot.IsGoal(id) ? 0 : need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;
+            // Snoozed for the month, it asks for nothing; what it would have asked is said apart (4.47).
+            if (c.Snapshot.IsSnoozed(id, c.Month)) (underfunded, snoozed) = (0, underfunded);
         }
         var status = row.Available.IsNegative ? BudgetStatus.Overspent
             : underfunded > 0 ? BudgetStatus.Short
@@ -213,7 +215,7 @@ public static class BudgetMonthShaper
         return new FiguresView(
             needed, monthNeeded, plan, row.Allocated.Cents, row.Activity.Cents, row.Available.Cents, underfunded,
             row.CashOverspent.Cents, row.CreditOverspent.Cents,
-            c.FundedWeeks.TryGetValue(id, out var weeks) ? weeks : null, status);
+            c.FundedWeeks.TryGetValue(id, out var weeks) ? weeks : null, status) { SnoozedCents = snoozed };
     }
 
     /// <summary>The allocation each quick funding option would set, from this month's figures and the months before it.</summary>

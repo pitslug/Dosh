@@ -50,6 +50,10 @@ export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
 /** "Due 19 January": the viewed month's due date from the server (SPEC 4.15), or nothing. */
 export const dueText = (c: BudgetCategory): string => (c.bill?.dueDate ? `Due ${dayMonth(c.bill.dueDate)}` : '');
 
+/** What a snooze does not change for a need by a date (SPEC 4.47); nothing for any other need. */
+export const snoozeNote = (c: BudgetCategory, month: IsoMonth): string =>
+  !c.bill?.dueDate ? '' : c.bill.dueDate.startsWith(month) ? `It is still due ${dayMonth(c.bill.dueDate)}.` : 'The months left will ask for more.';
+
 /**
  * The explain panel's sentence for a need by a date, built only from the server's fields (SPEC 4.15): "$280.00 of $420.00
  * counted towards 19 January; 2 months left, this one included." No arithmetic here.

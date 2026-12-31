@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
-import type { Account, AccountGroup, BankLinkMoved, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
+import type { Account, BankLinkMoved, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { formatMoney, parseAmountEntry } from '../money';
 import { keys, moneyKeys, refreshAfterWrite, useAccounts, useBankAccounts, useMe } from '../queries';
@@ -12,11 +12,12 @@ import { today } from '../clock';
 import { longDate, toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
 import { InfoTip } from '../ui/InfoTip';
-import { loanFields, loanTermsBody, openingCents, type LoanFields } from './accountForm';
+import { changedFields, groupOf, loanFields, loanTermsBody, openingCents, withChanged, type Form, type Kind } from './accountForm';
 import { LoanDetails } from '../loan/LoanDetails';
 import { loanLine } from '../loan/rates';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
+import { keepForm, type KeptForm } from '../bankFeed/keptForm';
 import { canPull, choiceKey, FEED_NONE, FEED_OWN, takesBankFeed } from '../bankFeed/logic';
 
 /**
@@ -25,15 +26,7 @@ import { canPull, choiceKey, FEED_NONE, FEED_OWN, takesBankFeed } from '../bankF
  */
 export type DialogTarget = { mode: 'add'; budgetId: string; kind?: 'cash' | 'credit' | 'loan' } | { mode: 'edit'; id: string };
 
-type Kind = (typeof ACCOUNT_KIND_OPTIONS)[number]['value'];
-const TRACKING: readonly string[] = ['property', 'super', 'investment', 'other'];
-const groupOf = (k: Kind): AccountGroup => (TRACKING.includes(k) ? 'tracking' : (k as AccountGroup));
 const kindOf = (a: Account): Kind => (a.group === 'tracking' ? a.trackingKind ?? 'property' : a.group);
-
-interface Form extends LoanFields {
-  name: string; kind: Kind; amount: string; asAt: string;
-  inCredit: boolean;
-}
 
 function initialForm(account: Account | undefined, kind?: 'cash' | 'credit' | 'loan'): Form {
   return {
@@ -61,7 +54,8 @@ const movedText = (moved: BankLinkMoved): string => moved.added === 0
   : `${moved.added} ${moved.added === 1 ? 'transaction' : 'transactions'} brought in from ${longDate(moved.link.startDate)}.`;
 
 /**
- * `feedReturn`: what a return from openfeed said, when this dialog was reopened by it (docs/SPEC.md 4.18, "Connect").
+ * `feedReturn`: what a return from openfeed said, when this dialog was reopened by it (docs/SPEC.md 4.18, "Connect"), with
+ * what was typed here before leaving, which is laid over the account as it is now.
  */
 export function AccountDialog({ target, onClose, feedReturn }: { target: DialogTarget; onClose: () => void; feedReturn?: FeedReturn }) {
   const scope = useBudgetId();
@@ -70,8 +64,9 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const budgetId = account?.budgetId ?? (target.mode === 'add' ? target.budgetId : '');
   const b = api.forBudget(budgetId);
   const addKind = target.mode === 'add' ? target.kind : undefined;
-  const [f, setF] = useState<Form>(() => initialForm(account, addKind));
+  const kept = feedReturn?.kept;
   const [initial] = useState<Form>(() => initialForm(account, addKind));
+  const [f, setF] = useState<Form>(() => withChanged(initial, kept?.form, account));
   const isAdmin = useMe().data?.isAdmin ?? false;
   // The Bank feed box's choice and start date (docs/SPEC.md 4.18), saved with the rest of the form.
   // Untouched (null), it is the account's own link when it has one.
@@ -79,9 +74,18 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
   // A loan that has rows starts from today: an earlier start would bring in what its balance already counts (SPEC 4.22).
   // Today (owner, 19 December 2026): start from what is there now; Move the start date earlier brings history in.
-  const [feedStart, setFeedStart] = useState(() => toIso(today()));
+  const [initialFeedStart] = useState(() => toIso(today()));
+  const [feedStart, setFeedStart] = useState(kept?.feedStart ?? initialFeedStart);
   // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
-  const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
+  const [initialOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
+  const [ownStart, setOwnStart] = useState((account?.bankFeed && kept?.ownStart) ?? initialOwnStart);
+  // What was typed as it is now, for the moment the page leaves for openfeed: that comes after Connect has answered, and the
+  // person may have typed on meanwhile.
+  const typed = useRef<KeptForm>({ form: {} });
+  typed.current = {
+    form: changedFields(initial, f),
+    ...(feedStart !== initialFeedStart ? { feedStart } : {}), ...(ownStart !== initialOwnStart ? { ownStart } : {}),
+  };
   const [feedError, setFeedError] = useState('');
   // The bank accounts are read live from openfeed, so only when wanted: at once for a new account or on return from
   // openfeed, otherwise once the Bank account box is used. Renaming an account reads nothing.
@@ -105,6 +109,9 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
   const group = groupOf(f.kind);
+  const offsets = accounts.filter((a) => a.group === 'cash' && !a.isClosed);
+  // What the offset box shows is what is sent: an account chosen before a trip to openfeed may not be listed yet, or any more.
+  const offset = offsets.some((a) => a.id === f.offset) ? f.offset : '';
   // Admins only, open accounts that take a feed (docs/SPEC.md 4.18, 4.22).
   const takesFeed = isAdmin && takesBankFeed(group) && !account?.isClosed && !(target.mode === 'edit' && !account);
   const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
@@ -135,7 +142,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
    * edited in Loan details (docs/SPEC.md 4.25).
    */
   function loanTerms(): LoanTermsRequest | null | 'invalid' {
-    return group !== 'loan' || account?.group === 'loan' ? null : loanTermsBody(initial, f, false);
+    return group !== 'loan' || account?.group === 'loan' ? null : loanTermsBody(initial, { ...f, offset }, false);
   }
 
   async function run(action: () => Promise<Account>, done: (a: Account) => string) {
@@ -231,7 +238,6 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   }
 
   const amountLabel = group === 'cash' ? 'Balance today' : group === 'credit' ? (f.inCredit ? 'Amount in credit' : 'Amount owing') : group === 'loan' ? 'Amount owing today' : 'Value today';
-  const offsets = accounts.filter((a) => a.group === 'cash' && !a.isClosed);
 
   return (
     <>
@@ -293,7 +299,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
               <Input id="af-nextDue" label="Next repayment" type="date" value={f.nextDue} onChange={set('nextDue')} />
               <div className="field sm">
                 <label htmlFor="af-offset">Linked offset account</label>
-                <select id="af-offset" value={f.offset} onChange={(e) => set('offset')(e.target.value)}>
+                <select id="af-offset" value={offset} onChange={(e) => set('offset')(e.target.value)}>
                   <option value="">None</option>
                   {offsets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>
@@ -306,7 +312,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         {takesFeed && (
           <BankFeedBox budgetId={budgetId} choices={choices} loading={listLoading} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' || group === 'loan' ? group : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
-            feedReturn={feedReturn} chosen={chosen} waiting={waiting} ownStart={ownStart} onOwnStart={setOwnStart} />
+            feedReturn={feedReturn} chosen={chosen} waiting={waiting} ownStart={ownStart} onOwnStart={setOwnStart}
+            onLeave={(leftFor) => keepForm(budgetId, leftFor, typed.current)} />
         )}
 
         {!isNew && group !== 'tracking' && account.balanceCents !== 0 && !account.isClosed && (

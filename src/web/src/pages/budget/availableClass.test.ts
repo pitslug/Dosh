@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Figures } from '../../api/types';
 import { availableClass } from '../../budget/logic';
 
-const fig = (availableCents: number, status: Figures['status']) => ({ availableCents, status }) as Figures;
+const fig = (availableCents: number, status: Figures['status'], snoozedCents = 0, items: unknown[] = []) => ({ figures: { availableCents, status, snoozedCents }, items });
 
 describe('the Available box', () => {
   it('is the quiet pill when a category holds nothing and nothing is wrong: $0.00 is not good news (owner, 3 December 2026)', () => {
@@ -17,6 +17,14 @@ describe('the Available box', () => {
     expect(availableClass(fig(1, 'covered'))).toBe('ok');
     expect(availableClass(fig(5000, 'short'))).toBe('short');
     expect(availableClass(fig(-1, 'overspent'))).toBe('over');
+  });
+
+  it('is grey while the need is snoozed, whatever it holds, but still says overspent; a category of line items has its own status', () => {
+    expect(availableClass(fig(0, 'covered', 500))).toBe('snoozed');
+    expect(availableClass(fig(300, 'covered', 500))).toBe('snoozed');
+    expect(availableClass(fig(-1, 'overspent', 500))).toBe('over');
+    expect(availableClass(fig(300, 'covered', 500, [{}]))).toBe('ok');
+    expect(availableClass(fig(300, 'short', 500, [{}]))).toBe('short');
   });
 
   it('is a quiet outline with muted, regular-weight words, clearly apart from the coloured pills, in the app and the mock-up alike', async () => {

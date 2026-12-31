@@ -250,6 +250,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       getBudget: (month, scale, mode) => get(`/budget/${enc(month)}` + qs({ scale, mode })),
       setAllocation: (month, id, allocatedCents, scale, mode) =>
         put(`/budget/${enc(month)}/categories/${enc(id)}` + qs({ scale, mode }), { allocatedCents }),
+      snoozeNeed: (month, id, snoozed, scale, mode) => put(`/budget/${enc(month)}/categories/${enc(id)}/snooze` + qs({ scale, mode }), { snoozed }),
       moveMoney: (month, body, scale, mode) => post(`/budget/${enc(month)}/moves` + qs({ scale, mode }), body),
       hideCategory: (month, categoryId, scale, mode) => post(`/budget/${enc(month)}/hide` + qs({ scale, mode }), { categoryId }),
       hideCategoryGroup: (month, groupId, scale, mode) => post(`/budget/${enc(month)}/hide-group` + qs({ scale, mode }), { groupId }),

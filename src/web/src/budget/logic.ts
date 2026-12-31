@@ -328,6 +328,19 @@ export function bufferInEffect(data: BudgetMonth, c: BudgetCategory): BudgetBuff
 }
 
 export const PILL = { covered: 'ok', short: 'short', overspent: 'over' } as const;
-/** The Available box's colour: its status, except that a category holding exactly nothing with nothing wrong is grey. */
-export const availableClass = (f: Pick<Figures, 'availableCents' | 'status'>): string =>
-  f.availableCents === 0 && f.status === 'covered' ? 'zero' : PILL[f.status];
+type Drawn = { figures: Pick<Figures, 'availableCents' | 'status' | 'snoozedCents'>; items: readonly unknown[] };
+/** Whether a category's own need is snoozed for the month and asks for something (SPEC 4.47); never a category holding line items. */
+export const isSnoozed = (c: Drawn): boolean => c.items.length === 0 && c.figures.snoozedCents > 0;
+/** A category's colour: its status, or grey while its need is snoozed. Overspent says so either way. */
+export const pillClass = (c: Drawn): string => (isSnoozed(c) && c.figures.status === 'covered' ? 'snoozed' : PILL[c.figures.status]);
+/** The Available box's colour: the category's, except that one holding exactly nothing with nothing wrong is an outline. */
+export const availableClass = (c: Drawn): string => {
+  const pill = pillClass(c);
+  return c.figures.availableCents === 0 && pill === 'ok' ? 'zero' : pill;
+};
+/**
+ * Whether Snooze (or Unsnooze) is offered: a category without line items that is short this month, or is snoozed. Not the
+ * monthly buffer in effect, which is never snoozed.
+ */
+export const maySnooze = (data: BudgetMonth, c: BudgetCategory): boolean =>
+  c.items.length === 0 && !bufferInEffect(data, c) && (c.figures.underfundedCents > 0 || isSnoozed(c));

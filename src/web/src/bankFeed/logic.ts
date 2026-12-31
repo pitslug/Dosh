@@ -65,15 +65,20 @@ export const canPull = (view: BankFeedLinkView): boolean => view.state === 'work
 /** Which account dialog to reopen on return: an account's, or a new account of a kind that takes a feed. */
 export type FeedFor = { mode: 'edit'; id: string } | { mode: 'add'; kind: 'cash' | 'credit' | 'loan' };
 
-/** The query parameter, kept in `returnTo`, that names the dialog to reopen. Nothing else is kept: no name, no token. */
+/**
+ * The query parameter, kept in `returnTo`, that names the dialog to reopen. The address carries nothing else, no name and no
+ * token: what was typed stays in the browser (`keptForm.ts`).
+ */
 export const FEED_FOR_PARAM = 'bankFeedFor';
 const RETURN_PARAMS = [FEED_FOR_PARAM, 'bankFeed', 'bankFeedError'];
 const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
 
+/** Which dialog to reopen, as `FEED_FOR_PARAM` writes it. */
+export const feedForValue = (target: FeedFor): string => (target.mode === 'add' ? `new-${target.kind}` : target.id);
+
 /** Connect's `returnTo`: the page's path in this budget, with which dialog to reopen. */
 export function connectReturnTo(pathname: string, target: FeedFor): string {
-  const value = target.mode === 'add' ? `new-${target.kind}` : target.id;
-  return `${pathname}?${FEED_FOR_PARAM}=${encodeURIComponent(value)}`;
+  return `${pathname}?${FEED_FOR_PARAM}=${encodeURIComponent(feedForValue(target))}`;
 }
 
 /** What a page address says about a return from openfeed, or null when it says nothing. */

@@ -9,7 +9,7 @@ import { formatMoney } from '../../money';
 import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
-import { PILL } from '../../budget/logic';
+import { pillClass } from '../../budget/logic';
 import { holdRepeat } from '../../ui/heldKeys';
 import type { OnPress } from './rowPress';
 
@@ -47,7 +47,7 @@ function Tile({ c, ctx, selected, onPress, rowMenu }: {
   // List alone (owner, 21 December 2026).
   const line = `${formatMoney(f.allocatedCents, true)} of ${formatMoney(f.monthNeededCents, true)} ${L.needed.toLowerCase()}`;
   return (
-    <Tag type={Tag === 'button' ? 'button' : undefined} className={'tile ' + PILL[f.status] + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
+    <Tag type={Tag === 'button' ? 'button' : undefined} className={'tile ' + pillClass(c) + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
       aria-current={selected ? 'true' : undefined} {...menu} onClick={(e: MouseEvent<HTMLElement>) => onPress(c.id, e.detail > 1)} onKeyDown={onKeyDown}>
       <span>{rowMenu.name(c)}</span>
       <span className="big">{formatMoney(f.availableCents, true)}</span>

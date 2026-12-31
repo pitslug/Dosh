@@ -575,4 +575,19 @@ public class PeriodFundingTests
         var history = new NeedHistory(Dec, Dec, new[] { Money.Zero }, new[] { Money.Zero });
         Assert.Throws<InvalidOperationException>(() => history.WithAllocationAdded(Dec, Cents(100)));
     }
+
+    // ---- A snoozed month (SPEC 4.47) ----
+
+    [Fact]
+    public void A_snoozed_month_is_given_nothing_and_the_next_reads_the_history_without_it()
+    {
+        // 90.00 by 15 February, saved over three months from December: 30.00 a month.
+        var bill = new BillNeed(Cents(9_000), new Schedule(new MonthlyOnDay(15, 3, Nov)), D(2026, 11, 15), D(2026, 12, 10));
+        var history = History(Budget());
+        Assert.Equal([(Dec, Cents(3_000)), (Jan, Cents(3_000))],
+            PeriodFunding.Through(bill, history, Dec, D(2027, 1, 31), Friday).Select(p => (p.Month, p.Add)));
+        // With December snoozed January asks for half of what is left, not for the share it had when December was funded.
+        Assert.Equal([(Dec, Money.Zero), (Jan, Cents(4_500))],
+            PeriodFunding.Through(bill, history, Dec, D(2027, 1, 31), Friday, month => month == Dec).Select(p => (p.Month, p.Add)));
+    }
 }

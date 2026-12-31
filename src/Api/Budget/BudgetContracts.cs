@@ -24,7 +24,14 @@ public sealed record FiguresView(
     long CashOverspentCents,
     long CreditOverspentCents,
     int? FundedWeeks,
-    BudgetStatus Status);
+    BudgetStatus Status)
+{
+    /// <summary>
+    /// What the category would be underfunded by in the month were it not snoozed (SPEC 4.47): zero when it is not snoozed or asks
+    /// for nothing. A category or group adds up what is shown in it, as every figure here does.
+    /// </summary>
+    public long SnoozedCents { get; init; }
+}
 
 /// <summary>
 /// A category's need by a date (SPEC 4.9). <c>NextDue</c> is its first date on or after today. The rest describe the
@@ -247,6 +254,9 @@ public sealed record BufferPartView(Guid CategoryId, long PlanCents, long BaseCe
 public sealed record BufferOutlookView(string Month, long ChangeCents, long HoldsAfterCents, bool IsLong);
 
 public sealed record AllocationInput(long? AllocatedCents);
+
+/// <summary>Snoozes the category's need for the month, or ends the snooze (SPEC 4.47).</summary>
+public sealed record SnoozeInput(bool? Snoozed);
 
 /// <summary>
 /// Fund underfunded (SPEC 4.6): <c>categoryIds</c> narrows it; <c>belowZero</c> (default false) funds every target in full

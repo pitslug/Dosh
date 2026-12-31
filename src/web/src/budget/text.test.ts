@@ -4,7 +4,7 @@ import type { Account, BudgetBill, BudgetCategory, Figures, ScheduledItem } from
 
 const fig = (over: Partial<Figures> = {}): Figures => ({
   neededCents: 0, monthNeededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0,
-  cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
+  snoozedCents: 0, cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
 const cat = (over: Partial<BudgetCategory>): BudgetCategory => ({
   id: 'c', name: 'C', kind: 'normal', isHidden: false, priority: 'important', need: null, bill: null, figures: fig(), funding: null, items: [], ...over,

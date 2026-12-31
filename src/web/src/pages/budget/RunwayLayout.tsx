@@ -64,7 +64,7 @@ function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: bool
           )}
           {rowMenu.name(c, selectedId === c.id)}
         </td>
-        <td className="num"><span className={'pill ' + availableClass(f)}>{formatMoney(f.availableCents, true)}</span></td>
+        <td className="num"><span className={'pill ' + availableClass(c)}>{formatMoney(f.availableCents, true)}</span></td>
         <Cells c={c} {...shared} />
       </tr>
       {open && c.items.map((item) => <Row key={item.id} c={item} child {...shared} />)}

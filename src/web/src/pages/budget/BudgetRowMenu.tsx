@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Mous
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { beginHide, endHide, isHideSending, useHidesSending } from '../../budget/hideSending';
-import { findCategory, hiddenEntries, hideAsk, hideReturnedWords } from '../../budget/logic';
-import { BUFFER_TEXT, HIDE_TEXT } from '../../labels';
+import { findCategory, hiddenEntries, hideAsk, hideReturnedWords, isSnoozed, maySnooze } from '../../budget/logic';
+import { monthName } from '../../dates';
+import { BUFFER_TEXT, HIDE_TEXT, SNOOZE_TEXT } from '../../labels';
 import { useInvalidatePlan } from '../../queries';
 import { useMayEdit } from '../../budgets/access';
 import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
@@ -14,13 +15,14 @@ import { RenameBox, type Renaming } from './RenameBox';
 import { HideBox } from './HideBox';
 import { NamePanel, type NamePanelState } from './NamePanel';
 import { useHide } from './useHide';
+import { useSnooze } from './useSnooze';
 
 /** The rows of someone who may not change the budget (SPEC 4.39): no menu, no Rename and no name panel. */
 const VIEW_ONLY: RowMenuHooks = {
   props: (c) => ({ 'data-cat': c.id, onContextMenu: () => undefined, onKeyDown: () => undefined }), name: (c) => c.name, renaming: () => false,
 };
 
-type Go = 'needs' | 'move' | 'rename' | 'hide' | 'cats';
+type Go = 'needs' | 'move' | 'snooze' | 'rename' | 'hide' | 'cats';
 
 /**
  * What the menu offers for a category (mockups/budget.html, rmenuItems). A choice that cannot act says why, in the
@@ -29,7 +31,7 @@ type Go = 'needs' | 'move' | 'rename' | 'hide' | 'cats';
  * Delete: that stays in the Categories window. The page shows no hidden category, so there is no Show (owner, 4 December
  * 2026: Hidden, under the table, shows one again).
  */
-function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean): MenuEntry<Go>[] {
+function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean, data: BudgetMonth): MenuEntry<Go>[] {
   const card = c.kind === 'cardPayment';
   return [
     {
@@ -40,6 +42,8 @@ function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean): M
         : isBuffer ? BUFFER_TEXT.takesNoNeed(c.name) : '',
     },
     { go: 'move', label: c.figures.availableCents < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: holdsItems ? `${c.name} holds line items. Move money from one of its line items.` : '' },
+    // Only where there is something to snooze, or a snooze to end (SPEC 4.47).
+    ...(!holdsItems && maySnooze(data, c) ? [{ go: 'snooze' as const, label: isSnoozed(c) ? SNOOZE_TEXT.unsnooze : SNOOZE_TEXT.menu(monthName(data.month)), key: 'S', off: '' }] : []),
     { go: 'rename', label: 'Rename', key: 'R', off: '' },
     { go: 'hide', label: 'Hide', key: 'H', off: '' },
     { go: 'cats', label: 'Edit categories', key: 'E', off: '', separatorBefore: true },
@@ -89,6 +93,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   const toast = useToast();
   const invalidate = useInvalidatePlan();
   const hide = useHide();
+  const snooze = useSnooze(mover.target);
   const openWindow = useOpenWindow();
   // The newest budget on screen, read when an answer lands (a rename's refresh), never the one a handler was made with.
   const dataRef = useRef(data);
@@ -236,8 +241,9 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     const c = o && category(o.id);
     if (!o || !c || !data) return close(false);
     const ask = go === 'hide' ? hideAsk(c, data.buffer?.categoryId === c.id) : null;
-    close(go === 'needs' || (ask?.kind === 'now'));
+    close(go === 'needs' || go === 'snooze' || (ask?.kind === 'now'));
     if (go === 'needs') onNeed(c.id);
+    else if (go === 'snooze') snooze(c);
     else if (go === 'move') mover.toggle(c, moveAnchor(o.back));
     else if (go === 'rename') setRenaming({ id: c.id, draft: c.name, err: '', select: true });
     else if (go === 'hide') startHide(c, o.back, false);
@@ -351,8 +357,8 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   const panelRow = panel ? rowOf(panel.id) : null;
   const menu = mayEdit && (
     <>
-      {shown && open && (
-        <ContextMenu items={menuItems(shown, !mayAllocate(shown), !!data?.buffer?.inEffect && data.buffer.categoryId === shown.id)} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
+      {shown && open && data && (
+        <ContextMenu items={menuItems(shown, !mayAllocate(shown), !!data.buffer?.inEffect && data.buffer.categoryId === shown.id, data)} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
           onAction={act} onRefused={(why) => toast(why)} onClose={close} />
       )}
       {panel && panelCat && panelRow && (

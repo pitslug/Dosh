@@ -764,6 +764,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { checked };
     };
     const hidden = new Set<string>(seed.hiddenIds ?? []);
+    /** Needs snoozed for a month (SPEC 4.47), as "month|category". */
+    const snoozes = new Set<string>();
     options.hideHoldingMoney?.(budgetId, (categoryId) => { hidden.add(categoryId); });
     // Priority of each category; anything not listed is important (the default).
     const priorities = new Map<string, Priority>(seed.priorities);
@@ -1864,6 +1866,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // The budget table is the month only (owner, 3 December 2026): every Now figure the read gives is the month's, whatever
     // scale is asked for. Plan figures follow the scale (planDivisor), for the Runway's week columns in Plan. Only
     // fund-period still takes another scale for what it adds, as the server does.
+    /** As the server's BudgetSnapshot.IsSnoozed: never the buffer in effect. */
+    const isSnoozed = (l: SeedLeaf, month: string) => snoozes.has(`${month}|${l.id}`) && bufferInEffect() !== l.id;
     const leafFigures = (l: SeedLeaf, month = FIXTURE_MONTH, planDivisor = 12): Figures => {
       const isBuffer = bufferInEffect() === l.id;
       const allocated = allocIn(l, month), available = availableIn(l, month);
@@ -1871,8 +1875,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // The buffer's allocation target is BufferFor, signed: below zero in a long month, which is never underfunded. Any
       // other need is judged on what it holds for the month, so its target is Needed less the surplus carried in.
       // A leaf with no need is never underfunded, whatever is allocated (the server reads it only from a need's target).
-      const underfunded = isBuffer ? (bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated))
+      const short = isBuffer ? (bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated))
         : needOf(l) && !isGoal(l.id) ? Math.max(0, targetOf(l, month) - allocated) : 0;
+      const [underfunded, snoozedCents] = isSnoozed(l, month) ? [0, short] : [short, 0];
       return {
         neededCents: monthNeed,
         monthNeededCents: monthNeed,
@@ -1881,6 +1886,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         activityCents: -l.spent,
         availableCents: available,
         underfundedCents: underfunded,
+        snoozedCents,
         cashOverspentCents: Math.max(0, -available),
         creditOverspentCents: 0,
         fundedWeeks: needOf(l) && !isGoal(l.id) ? l.cover : null,
@@ -1917,13 +1923,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         releaseCents, releaseSetToCents: allocated - releaseCents, holdsCents: holds, outlook, lowestCents: lowest.holdsAfterCents, lowestMonth: lowest.month,
       };
     };
-    type SumKey = 'neededCents' | 'monthNeededCents' | 'planCents' | 'allocatedCents' | 'activityCents' | 'availableCents' | 'underfundedCents' | 'cashOverspentCents' | 'creditOverspentCents';
+    type SumKey = 'neededCents' | 'monthNeededCents' | 'planCents' | 'allocatedCents' | 'activityCents' | 'availableCents' | 'underfundedCents' | 'snoozedCents' | 'cashOverspentCents' | 'creditOverspentCents';
     const sumFigures = (list: Figures[]): Figures => {
       const sum = (k: SumKey) => list.reduce((t, f) => t + f[k], 0);
       const weeks = list.map((f) => f.fundedWeeks).filter((w): w is number => w !== null);
       return {
         neededCents: sum('neededCents'), monthNeededCents: sum('monthNeededCents'), planCents: sum('planCents'), allocatedCents: sum('allocatedCents'),
-        activityCents: sum('activityCents'), availableCents: sum('availableCents'), underfundedCents: sum('underfundedCents'),
+        activityCents: sum('activityCents'), availableCents: sum('availableCents'), underfundedCents: sum('underfundedCents'), snoozedCents: sum('snoozedCents'),
         cashOverspentCents: sum('cashOverspentCents'), creditOverspentCents: sum('creditOverspentCents'),
         fundedWeeks: weeks.length ? Math.min(...weeks) : null,
         status: list.some((x) => x.status === 'overspent') ? 'overspent' : list.some((x) => x.status === 'short') ? 'short' : 'covered',
@@ -2046,6 +2052,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const undo: (() => void)[] = [];
       try {
         for (let m = month; m <= throughDate.slice(0, 7); m = nextMonthOf(m)) {
+          if (isSnoozed(l, m)) continue;
           const last = new Date(parseIso(m + '-01').getFullYear(), parseIso(m + '-01').getMonth() + 1, 0);
           const add = periodAddThrough(l, m, end < last ? end : last, 'needed');
           if (add <= 0) continue;
@@ -4253,6 +4260,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           writeAlloc(leaf, month, allocatedCents);
         }
         return { ...budget(month, scale, mode), undoStepId };
+      }),
+      snoozeNeed: (month, id, snoozed, scale = 'month', mode = 'now') => requireSignIn(() => {
+        readScale(scale);
+        if (!leafById(id)) {
+          const found = findCat(id);
+          throw found ? new ApiError(409, `${found.c.name} holds line items. Snooze its line items instead.`) : new ApiError(404, `There is no category with id ${id}.`);
+        }
+        if (snoozed) snoozes.add(`${month}|${id}`);
+        else snoozes.delete(`${month}|${id}`);
+        return budget(month, scale, mode);
       }),
       moveMoney: (month, body, scale = 'month', mode = 'now') => requireSignIn(() => {
         readScale(scale);

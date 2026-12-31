@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { loanChanged, loanTermsBody, openingCents, type LoanFields } from './accountForm';
+import type { Account } from '../api/types';
+import { changedFields, loanChanged, loanFields, loanTermsBody, openingCents, withChanged, type Form, type LoanFields } from './accountForm';
 
 describe('openingCents', () => {
   it('records what a card owes as negative, unless the card is in credit', () => {
@@ -64,5 +65,30 @@ describe('loanTermsBody', () => {
   it('refuses a rate or repayment it cannot read', () => {
     expect(loanTermsBody(shown, { ...shown, rate: 'abc' }, true)).toBe('invalid');
     expect(loanTermsBody(shown, { ...shown, repay: '0' }, true)).toBe('invalid');
+  });
+});
+
+describe('the fields changed before a trip to openfeed', () => {
+  const start: Form = { ...loanFields(null), name: 'Everyday', kind: 'cash', amount: '', asAt: '2026-12-10', inCredit: false };
+  const account = (hasTransactions: boolean) => ({ hasTransactions }) as Account;
+
+  it('are the ones that differ from how the form started, one put back to how it was not among them', () => {
+    expect(changedFields(start, start)).toEqual({});
+    expect(changedFields(start, { ...start, name: 'Bills', inCredit: true, rate: '5' })).toEqual({ name: 'Bills', inCredit: true, rate: '5' });
+    expect(changedFields({ ...start, name: 'Bills' }, { ...start, name: '' })).toEqual({ name: '' });
+  });
+
+  it('are laid over the form as it starts now, everything else staying as it is now', () => {
+    const now: Form = { ...start, name: 'Renamed', asAt: '2026-12-11' };
+    expect(withChanged(now, { amount: '5' }, undefined)).toEqual({ ...now, amount: '5' });
+    expect(withChanged(now, undefined, undefined)).toEqual(now);
+  });
+
+  it('include the kind only of an account whose kind may still change, to one that takes a feed', () => {
+    expect(withChanged(start, { kind: 'loan' }, account(false)).kind).toBe('loan');
+    expect(withChanged(start, { kind: 'loan' }, account(true)).kind).toBe('cash');
+    expect(withChanged(start, { kind: 'super' }, account(false)).kind).toBe('cash');
+    // A new account's kind is the return address's, which the form already starts with.
+    expect(withChanged(start, { kind: 'loan' }, undefined).kind).toBe('cash');
   });
 });

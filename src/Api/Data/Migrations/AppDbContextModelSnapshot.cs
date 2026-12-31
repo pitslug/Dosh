@@ -1087,6 +1087,31 @@ namespace Budgeting.Api.Data.Migrations
                     b.ToTable("Needs", (string)null);
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Categories.NeedSnooze", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
+
+                    b.HasIndex("CategoryId", "Month")
+                        .IsUnique();
+
+                    b.ToTable("NeedSnoozes", (string)null);
+                });
+
             modelBuilder.Entity("Budgeting.Api.Data.Setting", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1879,6 +1904,21 @@ namespace Budgeting.Api.Data.Migrations
                 });
 
             modelBuilder.Entity("Budgeting.Api.Categories.Need", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Categories.Category", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Categories.NeedSnooze", b =>
                 {
                     b.HasOne("Budgeting.Api.Budgets.Budget", null)
                         .WithMany()

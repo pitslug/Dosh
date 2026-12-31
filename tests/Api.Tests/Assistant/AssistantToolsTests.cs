@@ -156,8 +156,19 @@ public class AssistantToolsTests
                 Same(categories[c]!, given, "id", "name");
                 Same(categories[c]!["figures"]!, given, "allocatedCents", "activityCents", "availableCents", "underfundedCents", "status");
                 Assert.Equal((long)categories[c]!["figures"]!["monthNeededCents"]!, (long)given["neededCents"]!);
+                Assert.Null(given["snoozedCents"]);
             }
         }
+
+        // A category snoozed for the month says what it would be underfunded by (4.47).
+        var leaf = pageGroups.SelectMany(g => g!["categories"]!.AsArray()).First(c => c!["items"]!.AsArray().Count == 0 && (string)c["kind"]! == "normal" && !(bool)c["isHidden"]!)!;
+        var id = (string)leaf["id"]!;
+        await h.Api.Ok(h.Api.Put($"/api/categories/{id}/need", new { kind = "monthly", amountCents = 90_000_000 }));
+        await h.Api.Ok(h.Api.Put($"/api/budget/{Month}/categories/{id}/snooze", new { snoozed = true }));
+        var figures = (await Page($"/api/budget/{Month}"))["groups"]!.AsArray().SelectMany(g => g!["categories"]!.AsArray()).Single(c => (string)c!["id"]! == id)!["figures"]!;
+        var told = (await ReadAsync(client, key, "get_budget", new { month = Month }))["groups"]!.AsArray().SelectMany(g => g!["categories"]!.AsArray()).Single(c => (string)c!["id"]! == id)!;
+        Assert.True((long)figures["snoozedCents"]! > 0);
+        Same(figures, told, "snoozedCents", "underfundedCents");
 
         var accounts = (await Page("/api/accounts")).AsArray();
         var listed = (await ReadAsync(client, key, "list_accounts"))["accounts"]!.AsArray();

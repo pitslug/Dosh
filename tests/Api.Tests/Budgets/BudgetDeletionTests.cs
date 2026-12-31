@@ -130,6 +130,7 @@ public class BudgetDeletionTests
             await Check<Budgeting.Api.Undo.UndoStep>();
             await Check<Budgeting.Api.Budget.AllocationChange>();
             await Check<CategoryAlias>();
+            await Check<NeedSnooze>();
             await Check<Budgeting.Api.BankFeed.BankConnection>();
             await Check<Budgeting.Api.BankFeed.BankLink>();
             await Check<Budgeting.Api.BankFeed.BankFeedStart>();
@@ -163,6 +164,8 @@ public class BudgetDeletionTests
         await app.WithDbAsync(async db =>
         {
             db.Add(new CategoryAlias { CategoryId = (await db.Set<Category>().FirstAsync()).Id, ExternalId = "del-alias" });
+            // And a need snoozed for a month (4.47).
+            db.Add(new NeedSnooze { CategoryId = (await db.Set<Category>().FirstAsync()).Id, Month = Budgeting.Engine.YearMonth.Parse("2026-12").Key });
             await db.SaveChangesAsync();
         }, doomed);
         // A bank connection, a link to the doomed budget's first account and a connect attempt (docs/SPEC.md 4.18): the connect

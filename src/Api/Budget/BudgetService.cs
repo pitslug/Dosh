@@ -52,6 +52,28 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>
+    /// Snoozes a category's need for the month, or ends the snooze (owner, 1 January 2027; SPEC 4.47). It moves no money, so it is
+    /// no undo step and no row of the moves list; already as asked, it changes nothing. Any leaf may be snoozed, whatever its need,
+    /// so nothing has to follow a need that changes afterwards.
+    /// </summary>
+    public Task SnoozeAsync(YearMonth month, Guid categoryId, SnoozeInput input)
+    {
+        var snooze = input.Snoozed ?? throw ApiProblem.BadInput("snoozed is required.");
+        return SerialisableAsync(async () =>
+        {
+            var category = await db.Set<Category>().FindAsync(categoryId) ?? throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
+            if (await db.Set<Category>().AnyAsync(c => c.ParentId == categoryId))
+                throw ApiProblem.Conflict($"{category.Name} holds line items. Snooze its line items instead.");
+            var row = await db.Set<NeedSnooze>().FirstOrDefaultAsync(s => s.CategoryId == categoryId && s.Month == month.Key);
+            if (snooze == row is not null) return true;
+            if (row is null) db.Add(new NeedSnooze { CategoryId = categoryId, Month = month.Key });
+            else db.Remove(row);
+            await db.SaveChangesAsync();
+            return true;
+        });
+    }
+
+    /// <summary>
     /// Moves money between two categories, or between one and Unallocated (a null side), in the month named, any month
     /// (SPEC 4.6). It is two ordinary allocation changes in one save and one undo step, inside the serialisable
     /// transaction, so a move is never half done. Never refused for want of money; an allocation may go below zero as a
