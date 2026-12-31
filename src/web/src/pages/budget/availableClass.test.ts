@@ -38,6 +38,9 @@ describe('the Available box', () => {
       // The coloured pills keep their fill and their bold.
       expect(css).toContain('.pill { display: inline-block; min-width: 92px; text-align: right; padding: 3px 10px; border-radius: 999px; font-weight: 600; }');
       expect(css).toContain('.pill.ok { background: var(--now-bg); color: var(--ok); }');
+      // A snoozed category is grey, on the Board's tile as in the list.
+      expect(css).toMatch(/^\.pill\.snoozed \{/m);
+      expect(css).toContain('.tile.snoozed .big { color: var(--muted); } .tile.snoozed .meter i { background: var(--muted); }');
     }
   });
 });

@@ -41,7 +41,7 @@ describe('the account form kept across a trip to openfeed', () => {
       { ...good, form: { offset: {} } }, { ...good, form: { inCredit: 'true' } }, { ...good, form: { kind: 'made-up' } }, { ...good, form: { every: 'yearly' } },
       { ...good, form: { every: 'constructor' } }, { ...good, form: { asAt: 'yesterday' } }, { ...good, form: { nextDue: 20261221 } },
       { ...good, form: { name: 'Car loan', bankAccountId: 'ba-1' } }, { ...good, form: { constructor: 'x' } },
-      { ...good, feedStart: 5 }, { ...good, feedStart: 'soon' },
+      { ...good, feedStart: 5 }, { ...good, feedStart: 'soon' }, { ...good, ownStart: false },
     ];
     for (const value of bad) expect(read(value), JSON.stringify(value)).toBeNull();
   });

@@ -12,10 +12,10 @@ const VERSION = 1;
 const KEPT_FOR_MS = 60 * 60_000;
 
 /**
- * The form's changed fields, and the start date chosen for a new feed where it was changed. A linked account's own start date
- * is never here: its box shows only while the feed works, when nothing in the dialog leaves for openfeed.
+ * The form's changed fields, and the Bank feed box's two start dates where they were changed: a new feed's, and a linked
+ * account's own, whose feed can stop working (a Sync now, a refresh) after its date was changed and before Reconnect.
  */
-export interface KeptForm { form: ChangedForm; feedStart?: string }
+export interface KeptForm { form: ChangedForm; feedStart?: string; ownStart?: string }
 
 function storage(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
@@ -60,7 +60,7 @@ export function keptForm(budgetId: string, target: FeedFor | null, now = Date.no
   try { stored = JSON.parse(storage()?.getItem(PREFIX + budgetId) ?? 'null'); } catch { return null; }
   if (!isObject(stored) || stored.v !== VERSION || stored.target !== feedForValue(target) || typeof stored.savedAt !== 'number') return null;
   const age = now - stored.savedAt;
-  const { form, feedStart } = stored;
-  if (age < 0 || age > KEPT_FOR_MS || !isChangedForm(form) || !isDayOrAbsent(feedStart)) return null;
-  return { form, ...(feedStart !== undefined ? { feedStart } : {}) };
+  const { form, feedStart, ownStart } = stored;
+  if (age < 0 || age > KEPT_FOR_MS || !isChangedForm(form) || !isDayOrAbsent(feedStart) || !isDayOrAbsent(ownStart)) return null;
+  return { form, ...(feedStart !== undefined ? { feedStart } : {}), ...(ownStart !== undefined ? { ownStart } : {}) };
 }

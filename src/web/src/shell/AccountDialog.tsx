@@ -17,7 +17,7 @@ import { LoanDetails } from '../loan/LoanDetails';
 import { loanLine } from '../loan/rates';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
-import { keepForm, type KeptForm } from '../bankFeed/keptForm';
+import { dropKeptForms, keepForm, type KeptForm } from '../bankFeed/keptForm';
 import { canPull, choiceKey, FEED_NONE, FEED_OWN, takesBankFeed } from '../bankFeed/logic';
 
 /**
@@ -77,13 +77,14 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const [initialFeedStart] = useState(() => toIso(today()));
   const [feedStart, setFeedStart] = useState(kept?.feedStart ?? initialFeedStart);
   // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
-  const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
+  const [initialOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
+  const [ownStart, setOwnStart] = useState((account?.bankFeed && kept?.ownStart) ?? initialOwnStart);
   // What was typed as it is now, for the moment the page leaves for openfeed: that comes after Connect has answered, and the
   // person may have typed on meanwhile.
   const typed = useRef<KeptForm>({ form: {} });
   typed.current = {
     form: changedFields(initial, f),
-    ...(feedStart !== initialFeedStart ? { feedStart } : {}),
+    ...(feedStart !== initialFeedStart ? { feedStart } : {}), ...(ownStart !== initialOwnStart ? { ownStart } : {}),
   };
   const [feedError, setFeedError] = useState('');
   // The bank accounts are read live from openfeed, so only when wanted: at once for a new account or on return from
@@ -106,7 +107,14 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const navigate = useNavigate();
   // A save that answers after the dialog has gone (the person switched budget meanwhile) must not move the page.
   const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    // Leaving for openfeed only begins the move: the dialog stays usable until the bank's page arrives, and one closed or
+    // saved in that time is finished with, so its copy goes. The page itself leaving never runs this.
+    return () => { mounted.current = false; dropKeptForms(); };
+  }, []);
+  /** A write from this dialog is on its way: what was kept for a return is what it is saving. */
+  const begin = () => { dropKeptForms(); setBusy(true); };
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
   const group = groupOf(f.kind);
@@ -147,7 +155,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   }
 
   async function run(action: () => Promise<Account>, done: (a: Account) => string) {
-    setBusy(true);
+    begin();
     // With Getting started on the page, adding an account leaves the person there, at the next step (owner, 19 December 2026;
     // SPEC 4.38), however the dialog was opened: its button, the side panel, or the return from openfeed. Judged before the
     // write, which may be the step that puts the card away.
@@ -201,7 +209,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
    * dialog stays open with the choice, so Save can be pressed again.
    */
   async function saveEdit(acc: Account, body: UpdateAccountRequest) {
-    setBusy(true);
+    begin();
     setFeedError('');
     const stopping = takesFeed && !!acc.bankFeed && feedPick !== FEED_OWN;
     // The link's start date, moved earlier after the account's own change when the box was changed.

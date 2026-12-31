@@ -67,12 +67,18 @@ async function edit(name: RegExp, dialog: string) {
   await screen.findByRole('dialog', { name: dialog });
   await screen.findByRole('group', { name: 'Bank feed' });
 }
+/** The page goes as a browser takes one away: whole, with nothing in it told, so what it kept stays. */
+function gone() {
+  const copy = Object.entries(sessionStorage) as [string, string][];
+  cleanup();
+  for (const [key, value] of copy) sessionStorage.setItem(key, value);
+}
 /** Connect a bank…, and the page is gone. */
 async function leave() {
   const before = server.left.length;
   choose('Connect a bank…');
   await waitFor(() => expect(server.left).toHaveLength(before + 1));
-  cleanup();
+  gone();
 }
 /** The page openfeed sends the browser back to. */
 async function comeBack(said = 'bankFeed=connected', dialog = 'Add an account') {
@@ -196,6 +202,25 @@ describe('what was typed in the account dialog, after connecting a bank from it'
     expect(box('Start date').value).toBe('2026-12-05');
   });
 
+  it('keeps a linked account’s own changed start date when its feed stops while the dialog is open', async () => {
+    server.api = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: READY, bankFeedLinks: { syncStops: 'reconnectNeeded' } });
+    openApp(PAGE);
+    await edit(/^Everyday/, 'Edit Everyday');
+    const was = box('Start date').value;
+    expect(was).not.toBe('2026-10-01');
+    enter('Start date', '2026-10-01');
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    const reconnect = await screen.findByRole('button', { name: 'Reconnect' });
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+    fireEvent.click(reconnect);
+    await waitFor(() => expect(server.left).toHaveLength(1));
+    gone();
+    // The bank is connected again, so the feed works when the browser comes back.
+    server.api = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: READY });
+    await comeBack('bankFeed=connected', 'Edit Everyday');
+    expect(box('Start date').value).toBe('2026-10-01');
+  });
+
   it('never sends a name changed elsewhere meanwhile back to what it was, when only another field was changed here', async () => {
     const spare = await home().createAccount({ name: 'Spare cash', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     for (const t of (await home().getRegister(spare.id, { includeReconciled: true })).transactions) await home().deleteTransaction(t.id);
@@ -268,7 +293,7 @@ describe('what was typed in the account dialog, after connecting a bank from it'
       enter('Kind of account', 'loan');
     } finally { release(); }
     await waitFor(() => expect(server.left).toHaveLength(1));
-    cleanup();
+    gone();
     await comeBack();
     expect(box('Name').value).toBe('Typed late');
     expect(box('Kind of account').value).toBe('credit');
@@ -290,6 +315,20 @@ describe('what was typed in the account dialog, after connecting a bank from it'
     expect(server.left).toEqual([]);
     expect(sessionStorage.getItem(KEY)).toBeNull();
     expect(created).toHaveLength(press === 'Cancel' ? 0 : 1);
+  });
+
+  it.each(['Add account', 'Cancel'])('is dropped when %s is pressed after Connect answered, before the page has gone', async (press) => {
+    openApp(PAGE);
+    await add();
+    enter('Name', 'Holiday money');
+    enter('Balance today', '120.50');
+    choose('Connect a bank…');
+    await waitFor(() => expect(server.left).toHaveLength(1));
+    expect(sessionStorage.getItem(KEY)).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: press }));
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sessionStorage.getItem(KEY)).toBeNull();
   });
 
   it('is not kept while a save is on its way, and a refused save leaves the dialog able to connect', async () => {
