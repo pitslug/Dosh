@@ -511,7 +511,7 @@ const LEVELS = [['critical', 'Critical'], ['important', 'Important'], ['flexible
 const levelOf = l => LEVEL[l.id] === 'savings' ? 'savings' : !l.need ? 'none' : LEVEL[l.id] || 'critical';
 const REAL = { groceries: 1.08, eating: 1.7, fuel: 0.94, household: 1.2, power: 1.05, gifts: 0.8 };
 const INCOME_SO_FAR = 1035000;
-state.levels = { flexible: Q0.has('over') };
+state.levels = {};   /* every level starts closed (owner, 1 January 2027) */
 function budgetPanel() {
   if (!allItems().length) return '';
   const ls = GROUPS.flatMap(g => shownOf(g.items)).flatMap(i => i.children ? shownOf(i.children) : [i]).filter(l => l.id !== 'cardpay');
@@ -932,6 +932,17 @@ document.addEventListener('click', e => {
   /* A second click on the chosen row puts the whole budget back; the second click of a double click does not. */
   else if (d.sel) { if (state.sel !== d.sel) state.sel = d.sel; else if (e.detail <= 1) state.sel = null; state.refocus = `[data-sel="${d.sel}"]`; }
   save(); render();
+});
+/* Up and Down with a category chosen choose the one before or after it as drawn, and the page does not scroll (owner,
+   1 January 2027). Not in a box typed in, nor with a menu, a box or a window open. */
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !state.sel) return;
+  if (rmenu || mpick || e.target.closest?.('input,select,textarea,.accounts,.budgetpick') || document.querySelector('.veil,[aria-modal="true"],[role="dialog"],.budgetmenu')) return;
+  const rows = [...document.querySelectorAll('[data-sel]')], at = rows.findIndex(r => r.dataset.sel === state.sel);
+  if (at < 0) return;
+  e.preventDefault();
+  const next = rows[at + (e.key === 'ArrowDown' ? 1 : -1)]; if (!next) return;
+  state.sel = next.dataset.sel; state.refocus = `[data-sel="${state.sel}"]`; save(); render();
 });
 document.addEventListener('keydown', e => {
   if (rmenu) return rmenuKey(e);

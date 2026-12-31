@@ -82,6 +82,8 @@ th.num { text-align: right; }
 td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 tr:last-child td { border-bottom: 0; }
 tr.group td { background: var(--paper); font: 700 calc(14px * var(--type-scale)) var(--display); padding-top: 12px; }
+/* A row the arrow keys bring into view stops clear of the heading row, which stays at the top (the tallest is the Runway's, two lines). */
+tbody tr { scroll-margin-top: 50px; }
 tr.row { cursor: pointer; } tr.row:hover td { background: #f6f9f8; }
 tr.row.sel td { background: var(--mode-bg); } tr.row.sel td:first-child { box-shadow: inset 4px 0 0 var(--mode); }
 tr.child td:first-child { padding-left: 40px; }

@@ -182,22 +182,23 @@ describe('the figures', () => {
     expect(document.activeElement).toBe(within(await about(item.name)).getByRole('button', { name: '‹ Whole budget' }));
   });
 
-  it('says how far the plan is over, with Flexible open at first; a plan that fits says nothing and opens nothing', async () => {
+  it('says how far the plan is over; a plan that fits says nothing; every level starts closed either way (owner, 1 January 2027)', async () => {
     const read = await home().getBudget('2026-12', 'month', 'now');
     expect(read.wholeBudget.leftOver.planCents).toBeGreaterThan(0);
     open();
     let panel = await whole();
     expect(panel.textContent).not.toContain('Plan is over');
-    expect(within(panel).getByRole('button', { name: 'Flexible' }).getAttribute('aria-expanded')).toBe('false');
+    const openOnes = () => panel.querySelectorAll('.makes [aria-expanded="true"]').length;
+    expect(openOnes()).toBe(0);
     cleanup();
     serveWhole({ leftOver: { monthCents: null, planCents: -151_00, averageCents: 0 } });
     open();
     panel = await whole();
     expect(panel.textContent).toContain('Plan is over by $151 a month.');
     const flexible = within(panel).getByRole('button', { name: 'Flexible' });
-    expect(flexible.getAttribute('aria-expanded')).toBe('true');
+    expect(openOnes()).toBe(0);
     fireEvent.click(flexible);
-    expect(flexible.getAttribute('aria-expanded')).toBe('false');
+    expect(flexible.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('with no pay the plan has no make and Set up pay opens the Income window', async () => {

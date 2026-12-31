@@ -37,7 +37,7 @@ function Level({ level, name, className, open, onToggle, onPick }: {
   );
 }
 
-/** Which levels a person has opened or closed. One they have not touched is closed, but for Flexible while the plan is over: the first place to cut. */
+/** Which levels a person has opened. Every one starts closed (owner, 1 January 2027), and one opened stays open while the page does. */
 export type OpenLevels = Partial<Record<WholeBudgetLevelName, boolean>>;
 
 /**
@@ -56,7 +56,7 @@ export function WholeBudgetPanel({ data, month, until, currentMonth, open, onOpe
   // A press that funds everything takes its button away: the focus goes to the panel's heading.
   const goneTo = () => heading.current;
   const planOver = (w.leftOver.planCents ?? 0) < 0;
-  const isOpen = (level: WholeBudgetLevelName) => open[level] ?? (level === 'flexible' && planOver);
+  const isOpen = (level: WholeBudgetLevelName) => open[level] ?? false;
   const status = w.overspentCount ? 'over' : w.shortCount ? 'short' : 'ok';
   const words = w.overspentCount ? WHOLE_BUDGET_TEXT.overspent(w.overspentCount) : w.shortCount ? WHOLE_BUDGET_TEXT.short(w.shortCount) : WHOLE_BUDGET_TEXT.met;
   const isCurrent = data.month === currentMonth;
