@@ -3507,24 +3507,37 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // ---------- 4.2 ----------
       listAccounts: () => requireSignIn(() => accounts.map((a) => accountView(a.id))),
       createAccount: (body) => requireSignIn(() => {
-        // As AccountService: a card's or loan's name is its payment category's, held to one name, one category (owner,
-        // 3 December 2026).
-        // As AccountService.CreateLinkedAsync: admins only, a cash account or a card (never a loan, 4.22), no opening figure; the bank is read
-        // before anything is added.
-        const linkNew = body.bankLink ? feeds.prepareNewAccount(body.group, body.openingCents ?? 0, body.bankLink) : null;
+        // As AccountService's RequireTermsForLoan, CheckNameAsync and AccountCreation.CheckFirstTermsAsync, in their order: a card's
+        // or loan's name is its payment category's, held to one name, one category (owner, 3 December 2026), and a loan's first
+        // terms need its rate and the date its repayment need starts from.
+        const judgeTerms = () => {
+          if (body.group === 'loan' && !body.loan) throw new ApiError(400, 'A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.');
+          if (body.group !== 'loan' && body.loan) throw new ApiError(400, 'Only a loan account takes loan terms.');
+        };
+        const judge = () => {
+          if (paymentKindFor(body.group)) refuseUsedName(body.name);
+          if (!body.loan) return;
+          if (body.loan.rateBasisPoints === undefined) throw new ApiError(400, 'loan.rateBasisPoints is required.');
+          refuseRate(body.loan.rateBasisPoints);
+          if (!body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
+          const offset = body.loan.offsetAccountId;
+          if (offset && !accounts.some((a) => a.id === offset)) throw new ApiError(400, `There is no account with id ${offset}.`);
+        };
+        // As AccountService.CreateLinkedAsync: admins only, a cash account, a card or a loan, no opening figure, and everything
+        // that can be judged here refused before the bank is read; the bank is read before anything is added.
+        const linkNew = body.bankLink ? feeds.prepareNewAccount(body.group, body.openingCents ?? 0, body.bankLink, judgeTerms, judge) : null;
         // As AccountService.CreateAsync: a tracking account's opening figure is its first valuation, held to a valuation's rules.
-        if (!body.bankLink && body.group === 'tracking') valuations.checkFirst(body.asAt, body.openingCents ?? 0);
-        if (paymentKindFor(body.group)) refuseUsedName(body.name);
-        // As AccountCreation.AddAsync and ApplyLoanTermsAsync: a loan's first terms need its rate and the date its repayment need starts from.
-        if (body.loan && body.loan.rateBasisPoints === undefined) throw new ApiError(400, 'loan.rateBasisPoints is required.');
-        refuseRate(body.loan?.rateBasisPoints);
-        if (body.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
+        if (!body.bankLink) {
+          judgeTerms();
+          if (body.group === 'tracking') valuations.checkFirst(body.asAt, body.openingCents ?? 0);
+          judge();
+        }
         const id = newId('acct');
         const paymentCategoryId = paymentKindFor(body.group) ? addPaymentCategory(body.name, body.group) : null;
         accounts.push({
           id, name: body.name, group: body.group, trackingKind: body.trackingKind ?? null, isClosed: false, paymentCategoryId,
           lastReconciledAt: null, loan: body.loan ? loanFrom(body.loan, null) : null,
-          ...(body.loan?.rateBasisPoints !== undefined ? { pastRates: [{ fromDate: body.asAt, rateBasisPoints: body.loan.rateBasisPoints }] } : {}),
+          ...(body.loan?.rateBasisPoints !== undefined ? { pastRates: [{ fromDate: body.bankLink ? toIso(addDays(parseIso(body.bankLink.startDate), -1)) : body.asAt, rateBasisPoints: body.loan.rateBasisPoints }] } : {}),
         });
         if (body.group === 'loan' && paymentCategoryId) {
           // As CategoryRules: a loan's payment category starts Critical.

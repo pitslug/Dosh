@@ -54,9 +54,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
             Valuations.ValuationService.CheckAmount(opening, "The opening figure");
         }
         // Only an import may add a loan without its terms (SPEC 4.8); by hand they come with the loan.
-        if (group == AccountGroup.Loan && input.Loan is null)
-            throw ApiProblem.BadInput("A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.");
-        if (group != AccountGroup.Loan && input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
+        RequireTermsForLoan(group, input.Loan);
         // A card's or loan's name is its payment category's, so it is held to one name, one category (owner, 3 December 2026).
         if (PaymentCategories.KindFor(group) is not null) await CategoryService.RequireNameFreeAsync(db, name, selfId: null);
 
@@ -67,7 +65,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     }
 
     /// <summary>
-    /// A new account with its bank feed, in one save (docs/SPEC.md 4.18 "Link"): admins only, a cash account or a card (a loan is added first, then linked: 4.22). The
+    /// A new account with its bank feed, in one save (docs/SPEC.md 4.18 "Link"): admins only, a cash account, a card or a loan. The
     /// bank is read before anything is staged; the account then gets no opening figure of its own, because its starting
     /// balance is the bank's current balance less the rows the link brings in.
     /// </summary>
@@ -75,18 +73,28 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     {
         if (!await IsAdminAsync()) throw ApiProblem.Forbidden(BankLinking.ForbiddenText);
         if (!BankLinking.TakesFeed(group)) throw ApiProblem.BadInput(BankLinking.KindText, BankLinking.KindCode);
-        // A loan is linked from its own dialog once it is there (docs/SPEC.md 4.22).
-        if (group == AccountGroup.Loan) throw ApiProblem.BadInput(BankLinking.NewLoanText, BankLinking.KindCode);
         var trackingKind = RequireTrackingKind(group, input.TrackingKind);
-        if (input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
+        RequireTermsForLoan(group, input.Loan);
         if ((input.OpeningCents ?? 0) != 0) throw ApiProblem.BadInput(BankLinking.OpeningText);
         if (PaymentCategories.KindFor(group) is not null) await CategoryService.RequireNameFreeAsync(db, name, selfId: null);
+        // Judged before the bank is asked: that renews the connection's token, whatever is refused afterwards.
+        if (input.Loan is LoanInput loan) await AccountCreation.CheckFirstTermsAsync(db, loan);
 
         var linking = services.GetRequiredService<BankLinking>();
         using var prepared = await linking.PrepareAsync(bankLink, needsBalance: true, newAccount: true, ct);
-        var account = await AccountCreation.AddAsync(db, new NewAccount(name, group, trackingKind), Today());
+        var account = await AccountCreation.AddAsync(db,
+            // A loan's first rate holds from the day its starting balance is dated.
+            new NewAccount(name, group, trackingKind) { Loan = input.Loan, RateFrom = prepared.StartDate.AddDays(-1) }, Today());
         await linking.CommitAsync(prepared, account, accountIsNew: true, ct);
         return account.Id;
+    }
+
+    /// <summary>A loan added by hand comes with its terms (only an import may leave them out, SPEC 4.8), and nothing else takes any.</summary>
+    private static void RequireTermsForLoan(AccountGroup group, LoanInput? loan)
+    {
+        if (group == AccountGroup.Loan && loan is null)
+            throw ApiProblem.BadInput("A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.");
+        if (group != AccountGroup.Loan && loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
     }
 
     /// <summary>

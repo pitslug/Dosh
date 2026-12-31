@@ -23,7 +23,7 @@ import { canPull, choiceKey, FEED_NONE, FEED_OWN, takesBankFeed } from '../bankF
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
  * account's own budget, from the server's answer (SPEC 4.10).
  */
-export type DialogTarget = { mode: 'add'; budgetId: string; kind?: 'cash' | 'credit' } | { mode: 'edit'; id: string };
+export type DialogTarget = { mode: 'add'; budgetId: string; kind?: 'cash' | 'credit' | 'loan' } | { mode: 'edit'; id: string };
 
 type Kind = (typeof ACCOUNT_KIND_OPTIONS)[number]['value'];
 const TRACKING: readonly string[] = ['property', 'super', 'investment', 'other'];
@@ -35,7 +35,7 @@ interface Form extends LoanFields {
   inCredit: boolean;
 }
 
-function initialForm(account: Account | undefined, kind?: 'cash' | 'credit'): Form {
+function initialForm(account: Account | undefined, kind?: 'cash' | 'credit' | 'loan'): Form {
   return {
     name: account?.name ?? '', kind: account ? kindOf(account) : kind ?? 'cash', amount: '', asAt: toIso(today()),
     ...loanFields(null), inCredit: false,
@@ -105,8 +105,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
   const group = groupOf(f.kind);
-  // Admins only, open accounts that take a feed; a loan only once it exists (docs/SPEC.md 4.18, 4.22).
-  const takesFeed = isAdmin && takesBankFeed(group) && !(target.mode === 'add' && group === 'loan') && !account?.isClosed && !(target.mode === 'edit' && !account);
+  // Admins only, open accounts that take a feed (docs/SPEC.md 4.18, 4.22).
+  const takesFeed = isAdmin && takesBankFeed(group) && !account?.isClosed && !(target.mode === 'edit' && !account);
   const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
   const { data: choices, error: listError, isLoading: firstRead, isFetching } = useBankAccounts(budgetId || scope, listsChoices && wantList, waitingForBank);
   const waiting = waitingForBank && !listError && choices?.length === 0;
@@ -169,7 +169,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     const trackingKind = group === 'tracking' ? (f.kind as TrackingKind) : undefined;
     if (isNew && bankLink) {
       // The account and its feed in one write; the starting balance comes from the bank, so no figure is sent.
-      const body: CreateAccountRequest = { name, group, openingCents: 0, asAt: f.asAt || toIso(today()), bankLink };
+      const body: CreateAccountRequest = { name, group, openingCents: 0, asAt: f.asAt || toIso(today()), bankLink, ...(loan ? { loan } : {}) };
       void run(() => b.createAccount(body), (a) => `${a.name} added with its bank feed`);
     } else if (isNew) {
       const cents = parseAmountEntry(f.amount || '0', 0);
@@ -304,7 +304,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         )}
 
         {takesFeed && (
-          <BankFeedBox budgetId={budgetId} choices={choices} loading={listLoading} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
+          <BankFeedBox budgetId={budgetId} choices={choices} loading={listLoading} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' || group === 'loan' ? group : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
             feedReturn={feedReturn} chosen={chosen} waiting={waiting} ownStart={ownStart} onOwnStart={setOwnStart} />
         )}

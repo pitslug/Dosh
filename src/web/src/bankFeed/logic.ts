@@ -63,7 +63,7 @@ export const choiceKey = (c: BankAccountChoice) => `${c.connectionId}|${c.bankAc
 export const canPull = (view: BankFeedLinkView): boolean => view.state === 'working' || view.state === 'notUpdating';
 
 /** Which account dialog to reopen on return: an account's, or a new account of a kind that takes a feed. */
-export type FeedFor = { mode: 'edit'; id: string } | { mode: 'add'; kind: 'cash' | 'credit' };
+export type FeedFor = { mode: 'edit'; id: string } | { mode: 'add'; kind: 'cash' | 'credit' | 'loan' };
 
 /** The query parameter, kept in `returnTo`, that names the dialog to reopen. Nothing else is kept: no name, no token. */
 export const FEED_FOR_PARAM = 'bankFeedFor';
@@ -81,7 +81,8 @@ export function readFeedReturn(search: string): { target: FeedFor | null; connec
   const q = new URLSearchParams(search);
   if (!RETURN_PARAMS.some((p) => q.has(p))) return null;
   const value = q.get(FEED_FOR_PARAM);
-  const target: FeedFor | null = value === 'new-cash' || value === 'new-credit' ? { mode: 'add', kind: value === 'new-cash' ? 'cash' : 'credit' }
+  const added = (['cash', 'credit', 'loan'] as const).find((kind) => value === `new-${kind}`);
+  const target: FeedFor | null = added ? { mode: 'add', kind: added }
     : value !== null && ACCOUNT_ID.test(value) && !value.startsWith('new-') ? { mode: 'edit', id: value } : null;
   return { target, connected: q.get('bankFeed') === 'connected', error: q.get('bankFeedError') };
 }

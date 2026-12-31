@@ -20,7 +20,7 @@ export interface FeedReturn { connected: boolean; error: string | null }
 
 /**
  * The account dialog's Bank feed box (docs/SPEC.md 4.18, "Web client"; mockups/assets/common.js `feedBoxHtml`): an admin's,
- * on an open account that takes a feed (a loan only once it exists, 4.22). The dialog holds the choice, the start date and the bank accounts list (read only when
+ * on an open account that takes a feed. The dialog holds the choice, the start date and the bank accounts list (read only when
  * needed, `onWantList`) and saves them with the rest of the form; the box's own actions (Connect a bank…, Reconnect, Sync now)
  * act at once. Every state's words and figures are the server's. `budgetId` is the dialog's, from the data on screen.
  */

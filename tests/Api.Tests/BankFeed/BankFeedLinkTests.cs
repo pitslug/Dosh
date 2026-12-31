@@ -223,23 +223,6 @@ public class BankFeedLinkTests
     }
 
     [Fact]
-    public async Task A_new_loan_with_a_bank_link_is_refused_before_anything_is_sent_and_nothing_is_saved()
-    {
-        await using var app = BankFeedApp.Start();
-        var connection = await PullKit.SeedConnectionAsync(app);
-        PullKit.List(app, "acct-kind-2");
-        var name = BudgetKit.Name("New loan");
-
-        var response = await CreateLinked(app, app.Client(), name, connection, "acct-kind-2", group: "loan");
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("bank_feed_account_kind", await BankFeedApp.Code(response));
-        Assert.Equal("Add the loan first, then connect its bank account.", await BankFeedApp.Detail(response));
-        Assert.Empty(app.Openfeed.Requests);
-        Assert.False(await AccountNamedAsync(app, name));
-    }
-
-    [Fact]
     public async Task A_closed_account_cannot_take_a_bank_feed()
     {
         await using var app = BankFeedApp.Start();

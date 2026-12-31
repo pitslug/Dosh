@@ -70,7 +70,74 @@ public class BankFeedLoanTests
 
     private static async Task<int> AttentionAsync(TestApi api, Guid account) => (await api.Account(account)).GetProperty("attentionCount").GetInt32();
 
+    /// <summary>Adds a loan with its bank feed in one request; <paramref name="loan"/> null leaves the terms out.</summary>
+    private static Task<HttpResponseMessage> CreateLinked(BankFeedApp app, string name, Guid connection, object? loan) =>
+        app.Keep(app.Client().PostAsJsonAsync($"/api/budgets/{TestHost.DefaultBudgetId}/accounts",
+            new { name, group = "loan", loan, bankLink = new { connectionId = connection, bankAccountId = LoanBank, startDate = "2026-11-01" } }));
+
     // ---------------------------------------------------------------- linking
+
+    [Theory]
+    [InlineData("1000.00")]
+    [InlineData("-1000.00")]
+    public async Task A_new_loan_is_added_with_its_bank_feed_its_terms_and_the_banks_balance_as_money_owed(string bankBalance)
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, LoanBank);
+        Balance(app, bankBalance);
+        Pages(app, (LoanBank, [Row("tx-1", "2026-11-02", "-12.34"), Row("tx-2", "2026-11-03", "50.00", "INVENTED REPAYMENT")]));
+
+        // The bank feed tests run on the real clock, and an account reports its next repayment from today on.
+        var nextDue = DateOnly.FromDateTime(DateTime.Today).AddDays(10).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var made = await BankFeedApp.Json(await CreateLinked(app, BudgetKit.Name("Invented Loan"), connection,
+            new { rateBasisPoints = 500, repaymentCents = 80000, frequency = "monthly", nextDue }));
+
+        var loan = Guid.Parse((string)made["id"]!);
+        var rows = await MatchKit.AllOnAsync(app, loan);
+        var opening = Assert.Single(rows, r => r.IsStartingBalance);
+        Assert.Equal((new DateOnly(2026, 10, 31), -100000 + 1234 - 5000), (opening.Date, opening.AmountCents));
+        Assert.Equal(2, rows.Count(r => r.ImportId is not null && r.NeedsApproval && r.CategoryId is null));
+        var account = await api.Account(loan);
+        Assert.Equal(-100000, account.Cents("balanceCents"));
+        Assert.Equal("working", account.GetProperty("bankFeed").GetProperty("state").GetString());
+        var terms = account.GetProperty("loan");
+        Assert.Equal((500, 80000L, "monthly", nextDue), (terms.GetProperty("rateBasisPoints").GetInt32(), terms.Cents("repaymentCents"),
+            terms.GetProperty("frequency").GetString(), terms.GetProperty("nextDue").GetString()));
+        await app.Db(async db =>
+        {
+            // The first rate holds from the starting balance's day, as a loan added with a typed figure has it from its date.
+            Assert.Equal(new DateOnly(2026, 10, 31), Assert.Single(await db.Set<Budgeting.Api.Accounts.LoanRate>().IgnoreQueryFilters().Where(r => r.AccountId == loan).ToListAsync()).FromDate);
+        });
+        var need = await api.Get($"/api/categories/{await PaymentCategoryAsync(api, loan)}/need");
+        Assert.Equal("byDate", need.GetProperty("kind").GetString());
+    }
+
+    public static TheoryData<string, string> BadTerms => new()
+    {
+        { "null", "A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue." },
+        { """{"repaymentCents":80000,"frequency":"monthly","nextDue":"2026-12-21"}""", "loan.rateBasisPoints is required." },
+        { """{"rateBasisPoints":500,"frequency":"monthly","nextDue":"2026-12-21"}""", "loan.repaymentCents is required." },
+        { """{"rateBasisPoints":500,"repaymentCents":80000,"frequency":"monthly"}""", "loan.nextDue is required." },
+    };
+
+    [Theory]
+    [MemberData(nameof(BadTerms))]
+    public async Task A_new_loan_whose_terms_are_refused_sends_nothing_to_the_bank_and_adds_nothing(string terms, string words)
+    {
+        await using var app = BankFeedApp.Start();
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, LoanBank);
+        var name = BudgetKit.Name("Invented Loan");
+
+        var response = await CreateLinked(app, name, connection, JsonNode.Parse(terms));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(words, await BankFeedApp.Detail(response));
+        Assert.Empty(app.Openfeed.Requests);
+        await app.Db(async db => Assert.False(await db.Set<Budgeting.Api.Accounts.Account>().IgnoreQueryFilters().AnyAsync(a => a.Name == name)));
+    }
 
     [Fact]
     public async Task A_loan_that_has_rows_is_linked_with_no_starting_balance()

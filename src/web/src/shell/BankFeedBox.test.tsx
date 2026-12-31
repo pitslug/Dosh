@@ -257,7 +257,7 @@ describe('the Bank feed box on a new account', () => {
     expect(box().queryByRole('status')).toBeNull();
   });
 
-  it('is not shown to a member, or for a new loan or a tracking account', async () => {
+  it('is not shown to a member, or for a tracking account', async () => {
     start({}, 'member');
     await open({ mode: 'add', budgetId: B });
     expect(await screen.findByLabelText('Name')).toBeTruthy();
@@ -267,8 +267,6 @@ describe('the Bank feed box on a new account', () => {
     start();
     await open({ mode: 'add', budgetId: B });
     await screen.findByRole('group', { name: 'Bank feed' });
-    fireEvent.change(screen.getByLabelText('Kind of account'), { target: { value: 'loan' } });
-    expect(screen.queryByRole('group', { name: 'Bank feed' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Kind of account'), { target: { value: 'super' } });
     expect(screen.queryByRole('group', { name: 'Bank feed' })).toBeNull();
   });
@@ -474,6 +472,47 @@ describe('the Bank feed box on a loan', () => {
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(sent).toEqual([{ name: 'Home loan' }]);
     expect(await account('mortgage')).toMatchObject({ bankFeed: { state: 'working' }, loan: before });
+  });
+
+  /** Add an account, its kind changed to a loan, a bank account chosen for it. */
+  const addLoan = async () => {
+    const closed = await open({ mode: 'add', budgetId: B });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Car loan' } });
+    fireEvent.change(screen.getByLabelText('Kind of account'), { target: { value: 'loan' } });
+    await waitFor(() => expect(optionTexts()).toContain(WAIT_LIST));
+    choose(WAIT_LIST);
+    return closed;
+  };
+  const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it('is there while a loan is being added, and adds it with its terms and its feed in one request', async () => {
+    const closed = await addLoan();
+    expect(box().getByText(/^The starting balance comes from the bank/)).toBeTruthy();
+    expect(screen.queryByLabelText('Amount owing today')).toBeNull();
+    enter('Interest rate, % a year', '5.50'); enter('Repayment', '500'); enter('Next repayment', '2026-12-21');
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(server.calls.filter((c) => ['createAccount', 'updateAccount', 'linkBank'].includes(c))).toEqual(['createAccount']);
+    const made = (await server.api.forBudget(B).listAccounts()).find((a) => a.name === 'Car loan');
+    expect(made).toMatchObject({ group: 'loan', bankFeed: { state: 'working' }, loan: { rateBasisPoints: 550, repaymentCents: 50000, nextDue: '2026-12-21' } });
+    expect(made?.balanceCents).toBeLessThan(0);
+  });
+
+  it('asks for the loan’s terms before adding it with a feed', async () => {
+    await addLoan();
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+    expect(await screen.findByText('Enter the rate, the repayment and the next repayment date')).toBeTruthy();
+    expect(server.calls).not.toContain('createAccount');
+  });
+
+  it('comes back to adding a loan after connecting a bank from it', async () => {
+    await open({ mode: 'add', budgetId: B });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(screen.getByLabelText('Kind of account'), { target: { value: 'loan' } });
+    await waitFor(() => expect(optionTexts()).toContain('Connect a bank…'));
+    choose('Connect a bank…');
+    await waitFor(() => expect(server.left).toEqual([`/b/${B}/budget?bankFeedFor=new-loan&bankFeed=connected`]));
   });
 
   it('keeps the words for rows entered by hand on a cash account', async () => {

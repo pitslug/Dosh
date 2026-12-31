@@ -414,7 +414,7 @@ export interface CreateAccountRequest {
   openingCents: Cents;
   asAt: IsoDate;
   loan?: LoanTermsRequest;
-  /** Admins only, a cash account or a card: the account and its bank feed in one write; the starting balance comes from the bank. */
+  /** Admins only, a cash account, a card or a loan: the account and its bank feed in one write; the starting balance comes from the bank. */
   bankLink?: BankLinkRequest;
 }
 
