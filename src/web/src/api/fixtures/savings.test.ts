@@ -117,15 +117,15 @@ describe('a savings category in the fixtures', () => {
     await expect(h.updateCategory('buffer', { priority: 'criticalSavings' })).rejects.toThrow(NO_AMOUNT);
 
     // Any month where the buffer asks for something.
-    const read = async (month: string) => (await h.getBudget(month, 'month', 'now')).groups.flatMap((g) => g.categories).find((c) => c.id === 'monthly-buffer')!;
+    const read = async (month: string) => (await h.getBudget(month, 'month', 'now')).groups.flatMap((g) => g.categories).find((c) => c.id === 'monthly-buffer');
     const month = '2026-12';
     await h.setAllocation(month, 'monthly-buffer', 0, 'month', 'now');
     const before = await read(month);
-    expect(before.figures).toMatchObject({ status: 'short' });
+    expect(before?.figures).toMatchObject({ status: 'short' });
     await h.updateCategory('monthly-buffer', { priority: 'savings' });
     const after = await read(month);
-    expect(after.figures).toEqual(before.figures);
-    expect(after.funding).toMatchObject({ restCents: null, restToCents: null });
+    expect(after?.figures).toEqual(before?.figures);
+    expect(after?.funding).toMatchObject({ restCents: null, restToCents: null });
     expect((await h.fundUnderfunded(month, ['monthly-buffer'], 'month', 'now', true)).funded.map((f) => f.categoryId)).toEqual(['monthly-buffer']);
   });
 
