@@ -837,6 +837,8 @@ describe('splitting', () => {
     expect(amount('Groceries')).toHaveAccessibleName('Amount for Groceries, $137.30');
     expect(screen.queryByText(/left to split$/)).toBeNull();
     expect(button('Done')).toBeEnabled();
+    await fireEvent.press(button('5')); // starts the amount again
+    expect(amount('Groceries')).toHaveAccessibleName('Amount for Groceries, $0.05');
   });
   it('says when the others come to too much', async () => {
     await fromList();

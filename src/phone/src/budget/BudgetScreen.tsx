@@ -8,7 +8,7 @@ import { formatMoney } from '../../../web/src/money';
 import { STILL_SAVING, useLast, useMonth, useSigned } from '../data';
 import { Heading, Icon, Pill, Row, Rows, Stale, T } from '../ui/parts';
 import { C } from '../ui/theme';
-import { aimed, AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, type FundKind, type Move } from './sheets';
+import { AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, withEnds, type FundKind, type Move } from './sheets';
 import { categoryOf, holdsMoney, startOfMove, UNALLOCATED } from './sides';
 import { monthBeside, underName } from './words';
 
@@ -106,14 +106,14 @@ function Over({ data, open, setOpen, close, toMove }: { data: BudgetMonth; open:
       return c ? <CategoryCard data={data} category={c} onClose={close} onMove={() => toMove('Move money', c)} /> : <Gone then={close} />;
     }
     case 'allocate':
-      return <AllocateSheet data={data} onClose={close} onAsk={(kind) => setOpen({ at: 'fund', kind })} onOne={() => setOpen({ at: 'move', move: moveOf('Allocate', { from: UNALLOCATED, to: null, cents: 0 }) })} />;
+      return <AllocateSheet data={data} onClose={close} onAsk={(kind) => setOpen({ at: 'fund', kind })} onOne={() => setOpen({ at: 'move', move: moveOf('Allocate', { from: UNALLOCATED, to: null }) })} />;
     case 'fund':
       return <FundSheet data={data} kind={open.kind} onClose={close} />;
     case 'move':
       return <MoveSheet data={data} move={open.move} onClose={close} onChange={(move) => setOpen({ at: 'move', move })} onPick={(end) => setOpen({ at: 'pick', end, move: open.move })} />;
     case 'pick': {
       const { end, move } = open;
-      return <PickSheet data={data} title={end === 'from' ? 'From' : 'To'} not={move[end === 'from' ? 'to' : 'from']} onClose={() => setOpen({ at: 'move', move })} onPick={(side) => setOpen({ at: 'move', move: aimed(data, { ...move, [end]: side }) })} />;
+      return <PickSheet data={data} title={end === 'from' ? 'From' : 'To'} not={move[end === 'from' ? 'to' : 'from']} onClose={() => setOpen({ at: 'move', move })} onPick={(side) => setOpen({ at: 'move', move: withEnds(move, { [end]: side }) })} />;
     }
   }
 }

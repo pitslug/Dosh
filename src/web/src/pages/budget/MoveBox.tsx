@@ -107,7 +107,8 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   const id = useId();
   const amountRef = useRef<HTMLInputElement>(null);
   const chooserRef = useRef<HTMLInputElement>(null);
-  // What the person typed, and the figure it was typed over: a sum ("+10") goes on from that one, whatever is chosen after.
+  // What the person typed, and the figure it was typed over: a sum ("+10") goes on from that one, whatever is chosen after,
+  // until the box is emptied.
   const [typed, setTyped] = useState<{ text: string; over: number } | null>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -153,7 +154,7 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
       <p className="sub">{c.name}, {monthName(data.month)}</p>
       <label htmlFor={`${id}-a`}>Amount</label>
       <input id={`${id}-a`} ref={amountRef} className="move-amt" inputMode="decimal" value={amount}
-        onChange={(e) => { const text = e.target.value; setTyped((was) => ({ text, over: was?.over ?? prefill })); setError(null); }}
+        onChange={(e) => { const text = e.target.value; setTyped((was) => ({ text, over: was?.text ? was.over : prefill })); setError(null); }}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); chooserRef.current?.focus(); } }} />
       <label htmlFor={`${id}-c`}>{side}</label>
       <input id={`${id}-c`} ref={chooserRef} role="combobox" aria-expanded="true" aria-controls={`${id}-l`} aria-autocomplete="list"

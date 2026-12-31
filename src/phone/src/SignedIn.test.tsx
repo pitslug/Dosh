@@ -194,6 +194,16 @@ describe('moving money', () => {
     expect(ask).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole('button', { name: 'To Eating out, $0.00 available' })).toBeTruthy()); // it had been saved
+    expect(screen.getByRole('button', { name: 'Move' })).toBeDisabled(); // nothing is short now, so nothing is filled in
+  });
+  it('keeps a typed amount when the figures are read again', async () => {
+    await open();
+    const real = home.moveMoney.bind(home);
+    home.moveMoney = async (...a) => { await real(...a); throw new TypeError('Network request failed'); };
+    await press('Cover it'); await type('5'); await press('Move $5.00');
+    await screen.findByText('No answer from your server. Check your budget before trying again.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'To Eating out, −$40.50 available' })).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Move $5.00' })).toBeEnabled();
   });
 });
 

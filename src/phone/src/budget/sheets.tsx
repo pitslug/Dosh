@@ -55,23 +55,26 @@ export function CategoryCard({ data, category: c, onClose, onMove }: { data: Bud
 
 // ---------- moving money ----------
 
-/** `typed`: the person has pressed a key, so the amount is theirs. */
-export interface Move { title: string; from: Side | null; to: Side | null; text: string; typed: boolean }
-export const moveOf = (title: string, start: { from: Side | null; to: Side | null; cents: number }): Move => ({ title, from: start.from, to: start.to, text: start.cents ? centsToEntry(start.cents) : '', typed: false });
+type Ends = { from: Side | null; to: Side | null };
+/** `typed`: what the person typed, or null while the amount is the one filled in, which is never kept (`amountText`). */
+export interface Move extends Ends { title: string; typed: string | null }
+export const moveOf = (title: string, ends: Ends): Move => ({ title, ...ends, typed: null });
+/** A move with its ends changed: a typed amount stays, and one taken off again gives way to the amount filled in. */
+export const withEnds = (move: Move, ends: Partial<Ends>): Move => ({ ...move, ...ends, typed: move.typed || null });
 /**
- * A move with its ends changed (owner, 31 December 2026). Until an amount is typed it is what the category the money goes to is
- * overspent by, whatever the other holds, or nothing; one that was typed stays, unless it was taken off again.
+ * The amount of a move (owner, 31 December 2026): what was typed, or what the category the money goes to is overspent by on the
+ * figures on screen, whatever the other end holds. Worked out on every render, so an overspend covered meanwhile is not covered twice.
  */
-export function aimed(data: BudgetMonth, move: Move): Move {
-  if (move.typed && move.text) return move;
-  const short = move.to ? -(categoryOf(data, move.to)?.figures.availableCents ?? 0) : 0;
-  return { ...move, typed: false, text: short > 0 ? centsToEntry(short) : '' };
+function amountText(data: BudgetMonth, move: Move): string {
+  if (move.typed !== null) return move.typed;
+  const short = move.to && move.to.id !== null ? -sideCents(data, move.to) : 0;
+  return short > 0 ? centsToEntry(short) : '';
 }
 
 export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: BudgetMonth; move: Move; onChange: (m: Move) => void; onPick: (end: 'from' | 'to') => void; onClose: () => void }) {
   const { api, month } = useSigned();
   const { send, busy, problem } = useWrite(data.budgetId);
-  const cents = amountOf(move.text);
+  const text = amountText(data, move), cents = amountOf(text);
   const { from, to } = move;
   const names = { from: from && sideName(data, from), to: to && sideName(data, to) };
   const ready = cents > 0 && from && to && names.from && names.to;
@@ -99,11 +102,11 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled"><View style={busy && { opacity: 0.6 }}>
       <View style={s.flow}>
         <View style={{ flex: 1 }}>{end('from')}{end('to')}</View>
-        <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel="Swap From and To" onPress={() => onChange(aimed(data, { ...move, from: to, to: from }))} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel="Swap From and To" onPress={() => onChange(withEnds(move, { from: to, to: from }))} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
       </View>
-      <Amount text={move.text} />
+      <Amount text={text} />
       <Problem text={problem} />
-      <Keypad off={busy} stored={!move.typed} text={move.text} onChange={(text) => onChange({ ...move, text, typed: true })} />
+      <Keypad off={busy} stored={move.typed === null} text={text} onChange={(typed) => onChange({ ...move, typed })} />
       </View></ScrollView>
       <View style={s.foot}><Button label={cents ? `Move ${formatMoney(cents)}` : 'Move'} off={!ready} busy={busy} onPress={() => void go()} /></View>
     </Sheet>
