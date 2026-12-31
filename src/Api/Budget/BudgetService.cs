@@ -496,7 +496,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>
-    /// Tops up each underfunded leaf category in <see cref="UnderfundedFunding"/>'s order (critical first, then important,
+    /// Tops up each underfunded leaf category in <see cref="UnderfundedFunding"/>'s order (critical first, then critical savings, important,
     /// then flexible, within a priority in display order). By default the purse is Unallocated: it stops when that
     /// reaches zero, the last one may be partly funded and Unallocated never goes below zero. With <c>belowZero</c> the
     /// purse is unlimited, by the person's choice: every target is funded in full and Unallocated may go below zero.

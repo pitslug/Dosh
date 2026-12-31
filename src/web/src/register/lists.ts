@@ -131,10 +131,12 @@ export const optionsOf = (sections: ListSection[]): ListOption[] => {
  * answer whose label or own name starts with it; then the first match. `Add "…"` is never an exact or starting match, so
  * an existing payee's exact name is chosen over adding it again. A pinned answer, listed whatever was typed, comes first
  * when its whole label is typed and otherwise counts only where the typed text is in its words, so it is never the
- * highlight for text that names nothing. -1 when nothing is.
+ * highlight for text that names nothing. -1 when nothing is, and while nothing but
+ * spaces is typed: text typed and then erased names no answer, so leaving or Enter chooses none.
  */
 export function defaultHighlight(options: ListOption[], q: string): number {
   const t = lower(q.trim());
+  if (!t) return -1;
   // A pinned answer's whole label typed (Split) is that answer, ahead of a category of the same own name, which is still
   // reached by its full name or the arrows: the box's text "Split" already reads as the split answer (`findOption`).
   const pinned = t ? options.findIndex((o) => o.pinned && lower(o.label) === t) : -1;

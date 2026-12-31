@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Api } from '../../api/api';
+import { answersOf, chooseFrom } from '../../testLists';
 
 // The register's own lists (owner, 1 December 2026; mockups/register.html): Payee and Category open one accessible list
 // instead of the browser's, with section headings, filtering as you type, Up and Down, Enter or a click to choose, and
@@ -287,8 +288,9 @@ describe('the register', () => {
   it('the quick category pick and the bulk bar name categories in full', async () => {
     open();
     const pick = await screen.findByRole('combobox', { name: 'Category for Harvest Lane Grocer' });
-    await waitFor(() => expect([...pick.querySelectorAll('option')].map((o) => o.textContent)).toContain('Bills: Utilities: Gas')); // the row draws before the categories arrive
-    fireEvent.change(pick, { target: { value: 'groceries' } });
+    fireEvent.focus(pick);
+    await waitFor(() => expect(answersOf(pick)).toContain('Bills: Utilities: Gas')); // the row draws before the categories arrive
+    await chooseFrom(pick, 'Living: Groceries');
     expect(await screen.findByText('Harvest Lane Grocer is now Living: Groceries')).toBeTruthy();
   });
 

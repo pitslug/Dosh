@@ -522,12 +522,12 @@ let acctForm = null;
 const KIND_OPTS = [['cash', 'Everyday, savings or offset', 'In the budget'], ['credit', 'Credit card', 'In the budget'], ['loan', 'Home loan or personal loan', 'In the budget'],
   ['Property', 'Property', 'Tracking only'], ['Super', 'Super', 'Tracking only'], ['Investment', 'Shares or investments', 'Tracking only'], ['Other', 'Other', 'Tracking only']];
 const kindOf = a => a.group === 'tracking' ? a.sub : a.group;
-/* The Bank feed box (SPEC 4.18, 4.22): administrators only, open accounts only: cash accounts, cards, and a loan that already
-   exists (a new loan is added first, then linked from its own dialog). Never a tracking account.
+/* The Bank feed box (SPEC 4.18, 4.22): administrators only, open accounts only: cash accounts, cards and loans, new
+   ones included. Never a tracking account.
    f.feedPick: '' (None) or a bank account id. f.feedMock picks what the invented server answers (mock only):
    list (two bank accounts), loading (the list is still on its way), empty (none yet), connected (back from openfeed, connected), declined (back from openfeed,
    refused), notsetup (Connect a bank… refused) or nobalance (the chosen account's balance not given). */
-const takesFeed = f => mockViewer() === 'admin' && (f.group === 'cash' || f.group === 'credit' || (f.group === 'loan' && !!f.id)) && !f.closed;
+const takesFeed = f => mockViewer() === 'admin' && (f.group === 'cash' || f.group === 'credit' || f.group === 'loan') && !f.closed;
 const feedChosen = f => takesFeed(f) && f.feedPick && f.feedPick !== f.feedLink ? BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedPick) : null;
 const isoDay = s => iso(s).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
 function feedBoxHtml(f) {
@@ -686,7 +686,7 @@ function acctGo(what) {
     if (chosen && !f.id && f.feedMock === 'nobalance') { f.feedErr = BANK_FEED_NO_BALANCE; return drawAcctForm(); }
     if (chosen) { f.feed = 'working'; f.feedLink = chosen.bankAccountId; if (f.id === 'everyday') setMockFeed('working'); }
     else if (f.feedLink && takesFeed(f) && !f.feedPick) { f.feed = null; f.feedLink = null; if (f.id === 'everyday') setMockFeed('none'); }
-    if (chosen && !f.id) { f.id = 'new' + Date.now(); f.balance = chosen.currentCents; f.hasTxns = true; ACCOUNTS.push(f); acctOpen[f.group] = true; toast(f.name + ' added with its bank feed'); }
+    if (chosen && !f.id) { f.id = 'new' + Date.now(); f.balance = f.group === 'loan' ? -Math.abs(chosen.currentCents) : chosen.currentCents; f.hasTxns = true; ACCOUNTS.push(f); acctOpen[f.group] = true; toast(f.name + ' added with its bank feed'); }
     else if (!f.id) {
       const cents = applyEntry(f.amount || '0', 0); if (cents === null) return toast('Could not read that amount');
       f.id = 'new' + Date.now(); f.balance = f.group === 'credit' || f.group === 'loan' ? -Math.abs(cents) : cents; f.hasTxns = f.group !== 'tracking' && cents !== 0;

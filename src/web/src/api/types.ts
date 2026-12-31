@@ -414,7 +414,7 @@ export interface CreateAccountRequest {
   openingCents: Cents;
   asAt: IsoDate;
   loan?: LoanTermsRequest;
-  /** Admins only, a cash account or a card: the account and its bank feed in one write; the starting balance comes from the bank. */
+  /** Admins only, a cash account, a card or a loan: the account and its bank feed in one write; the starting balance comes from the bank. */
   bankLink?: BankLinkRequest;
 }
 
@@ -455,10 +455,11 @@ export interface ValuationHistory {
 
 export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
 
-/** What is funded first when money is short (SPEC 4.6), in this order. `important` is the default; `savings` is money put away (4.46). */
-export type Priority = 'critical' | 'important' | 'flexible' | 'savings';
+/** What is funded first when money is short (SPEC 4.6), in this order. `important` is the default. Money put away (4.46) is `criticalSavings`, or `savings`: flexible, a goal nothing funds unasked. */
+export type Priority = 'critical' | 'criticalSavings' | 'important' | 'flexible' | 'savings';
+export type SavingsPriority = Extract<Priority, 'criticalSavings' | 'savings'>;
 /** The priorities of a category for spending: savings is its own side of the need window (SPEC 4.46). */
-export type SpendingPriority = Exclude<Priority, 'savings'>;
+export type SpendingPriority = Exclude<Priority, SavingsPriority>;
 /** `buffer` is a word of the budget read only (SPEC 4.9): the monthly buffer's synthesised need, never stored. */
 export type NeedKind = 'weekly' | 'fortnightly' | 'monthly' | 'bill' | 'buffer';
 
@@ -1066,6 +1067,12 @@ export interface Funding {
    * zero still count, and a hide still clears them.
    */
   hasLaterAllocations: boolean;
+  /**
+   * "Put what's left here" (SPEC 4.46), on flexible savings alone, null on anything else: what it adds, all that Unallocated can
+   * give (0 with nothing left), and the allocation it sets.
+   */
+  restCents: Cents | null;
+  restToCents: Cents | null;
 }
 
 /** What funding a period adds to one month. */

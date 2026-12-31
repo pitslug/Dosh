@@ -95,7 +95,7 @@ public static class WholeBudget
         figures[BudgetCalculator.UncategorisedId] = new Exact();
         foreach (var shown in view.Groups.SelectMany(g => g.Categories).SelectMany(c => c.Items.Count > 0 ? c.Items : [c])) figures[shown.Id].Plan = shown.Figures.PlanCents;
 
-        var savings = leaves.Where(l => l.Leaf.Priority == CategoryPriority.Savings).Select(l => l.Leaf.Id).ToHashSet();
+        var savings = leaves.Where(l => SavingsRule.IsSavings(l.Leaf.Priority)).Select(l => l.Leaf.Id).ToHashSet();
         long made = 0, madePast = 0;
         foreach (var line in lines)
         {
@@ -125,7 +125,7 @@ public static class WholeBudget
         // Each level's rows as shown: the named categories by plan, then average, then name; Uncategorised; the hidden ones as one.
         WholeBudgetLevel LevelOf(Category c) => c.Priority switch
         {
-            CategoryPriority.Savings => WholeBudgetLevel.Savings,
+            _ when SavingsRule.IsSavings(c.Priority) => WholeBudgetLevel.Savings,
             _ when s.Needs.GetValueOrDefault(c.Id) is null or BufferNeed => WholeBudgetLevel.NoNeed,
             CategoryPriority.Critical => WholeBudgetLevel.Critical,
             CategoryPriority.Important => WholeBudgetLevel.Important,

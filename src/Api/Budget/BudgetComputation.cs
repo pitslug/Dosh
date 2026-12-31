@@ -114,7 +114,7 @@ public sealed class BudgetComputation
         var funded = FundedAhead.Calculate(
             snapshot.Today,
             snapshot.Weekday,
-            leaves.Select(id => new FundedAheadCategory(computation.Covering(id), snapshot.Needs.GetValueOrDefault(id))).ToList(),
+            leaves.Select(id => new FundedAheadCategory(computation.Covering(id), snapshot.IsGoal(id) ? null : snapshot.Needs.GetValueOrDefault(id))).ToList(),
             currentResult.Unallocated + currentResult.FutureDraw);
         var fundedWeeks = new Dictionary<Guid, int>();
         for (var i = 0; i < leaves.Count; i++)
@@ -178,11 +178,11 @@ public sealed class BudgetComputation
     /// <summary>
     /// What Fund until next pay adds to each month for the category (SPEC 2.3): exactly what Fund this week adds
     /// (<see cref="PeriodFunding.Through"/> to Needed from the viewed month), through the day before the next pay instead,
-    /// only the months it adds to, earliest first. None with no next pay or no need.
+    /// only the months it adds to, earliest first. None with no next pay or no need, nor for flexible savings, whose need is a goal.
     /// </summary>
     public IReadOnlyList<PeriodPart> UntilPayParts(Guid categoryId)
     {
-        if (UntilPay is not { } period || Needs.GetValueOrDefault(categoryId) is not { } need) return [];
+        if (UntilPay is not { } period || Snapshot.IsGoal(categoryId) || Needs.GetValueOrDefault(categoryId) is not { } need) return [];
         return PeriodFunding.Through(need, History(categoryId), Month, period.Through, Weekday).Where(p => !p.Add.IsZero).ToList();
     }
 

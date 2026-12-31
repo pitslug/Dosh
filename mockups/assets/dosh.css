@@ -82,6 +82,8 @@ th.num { text-align: right; }
 td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 tr:last-child td { border-bottom: 0; }
 tr.group td { background: var(--paper); font: 700 calc(14px * var(--type-scale)) var(--display); padding-top: 12px; }
+/* A row the arrow keys bring into view stops clear of the heading row, which stays at the top (the tallest is the Runway's, two lines). */
+tbody tr { scroll-margin-top: 50px; }
 tr.row { cursor: pointer; } tr.row:hover td { background: #f6f9f8; }
 tr.row.sel td { background: var(--mode-bg); } tr.row.sel td:first-child { box-shadow: inset 4px 0 0 var(--mode); }
 tr.child td:first-child { padding-left: 40px; }
@@ -273,7 +275,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg table.no-note td:nth-child(6), .reg table.no-note th:nth-child(6), .reg table.no-run tr:not(.editing) td:nth-child(9), .reg table.no-run th:nth-child(9) { display: none; }
 /* column handles in the register's header: drawn only where its columns are fixed (below), each column's width the person's (--col-*) or the usual one */
 .colgrip { display: none; }
-/* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so an edit row's buttons always span the same two columns */
+/* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so a split line's Remove always spans the same two columns */
 @media (min-width: 761px) {
   .reg table { table-layout: fixed; min-width: var(--reg-min, 960px); }
   .reg thead th:nth-child(1), .reg thead th:nth-child(10) { width: 40px; }
@@ -300,6 +302,12 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .todo.done { background: var(--now-bg); color: var(--ok); }
 .todo .btn { padding: 4px 11px; background: #fff; }
 .catpick { font-size: calc(13px * var(--type-scale)); padding: 2px 4px; border: 1px solid var(--short); border-radius: 5px; background: #fff; max-width: 100%; }
+/* The box on a row with no category searches as you type (owner, 1 January 2027); its words read as the drop-down's did. */
+.reg input[type=text].catpick { display: block; width: 100%; padding: 0 20px 0 7px; border-color: var(--short); text-overflow: ellipsis; cursor: pointer;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%2314262d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 6px center; }
+.reg input[type=text].catpick::placeholder { color: var(--ink); opacity: 1; }
+.reg input[type=text].catpick:focus { border-color: var(--mode); cursor: text; }
+.reg input[type=text].catpick:focus::placeholder { color: var(--muted); }
 .reg tr.cur td { background: var(--now-bg); } .reg tr.cur td:first-child { box-shadow: inset 4px 0 0 var(--now); }
 .reg tr.fresh td { font-weight: 600; }
 .reg tr.picked td { background: #e9eef6; }
@@ -324,7 +332,10 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg tr.editing td { padding: 3px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .reg tr.editing td:first-child { padding: 3px 10px; }
 .reg tr.editing .words { padding-left: 6px; }
-/* One line: Save and Cancel side by side under the running total and state; a refusal is a thin row beneath. */
+/* The buttons' own line under the row (owner, 1 January 2027), which sets the entry apart from the rows below. */
+.reg tr.editing:not(.acting) td { border-bottom: 0; }
+.reg tr.editing td.circle { padding-left: 10px; }
+.reg tr.editing.acting td { padding: 4px 10px 8px; border-bottom: 2px solid var(--line); }
 .reg tr.editing .acts { display: flex; gap: 6px; justify-content: flex-end; }
 .reg tr.editing .btn { padding: 2px 10px; font-size: calc(13px * var(--type-scale)); line-height: 20px; }
 .reg tr.editing.problem td { padding: 2px 10px 6px; white-space: normal; }
@@ -911,8 +922,8 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 
 /* All accounts (owner, 2 December 2026): the register across every open account. Its row in the side panel sits under the
    heading, above the groups, set apart by a line. The page is the register with an Account column after Date and no running
-   total, so its columns are fixed here (the last column holds the state mark, or Save and Cancel, as the register's does with
-   its running total hidden). The filter bar keeps its boxes on one line at 1440 px, the Hide transfers tick wrapping beneath
+   total, so its columns are fixed here (the last column holds the state mark, or a split line's Remove, as the
+   register's does with its running total hidden). The filter bar keeps its boxes on one line at 1440 px, the Hide transfers tick wrapping beneath
    when there is no room: each box is the register's list box at a fixed width,
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
@@ -950,6 +961,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .selbar.many .btn { padding: 5px 9px; }
 .selbar.many span { margin-right: 0; font-size: calc(13.5px * var(--type-scale)); }
 .selbar .bcat { display: block; width: 172px; flex: none; margin-left: 4px; }
+.selbar .bcat.wide { width: 260px; }
 .selbar .bcat input[type=text] { height: 28px; border-color: #fff; border-radius: 6px; color: var(--ink); }
 .selbar .recnote { display: inline-flex; align-items: center; gap: 5px; margin-right: 0; font-size: calc(13px * var(--type-scale)); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .selbar .recnote > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: inherit; }

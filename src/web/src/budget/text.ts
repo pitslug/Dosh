@@ -3,7 +3,7 @@ import type { Account, BudgetBill, BudgetBuffer, BudgetCategory, Cents, IsoMonth
 import { BUFFER_TEXT } from '../labels';
 import { dayMonth, monthName, weekdayPlural } from '../dates';
 import { formatMoney } from '../money';
-import { aboutDollars, scheduleText, splitRepayment } from './logic';
+import { aboutDollars, isSavings, scheduleText, splitRepayment } from './logic';
 
 export interface TextContext {
   month: IsoMonth;
@@ -32,7 +32,7 @@ export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
   if (c.items.length) return c.items.length === 1 ? '1 line item' : `${c.items.length} line items`;
   const need = c.need;
   // Savings (SPEC 4.46): what is put away and how often.
-  const saves = !!ctx.savings && c.priority === 'savings';
+  const saves = !!ctx.savings && isSavings(c.priority);
   if (!need) return c.kind === 'cardPayment' ? 'Fills from card spending' : saves ? 'Savings' : 'No need set';
   if (need.kind === 'buffer') {
     // In a long month, what Release would take back; otherwise what the buffer is for.

@@ -2,14 +2,15 @@ import { forwardRef, useEffect, useState, type ForwardedRef, type MouseEvent, ty
 import type { AllocationMoves, CategoryGroup, TransactionBase } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
-import { findOption, type EntryOption } from '../../register/entry';
+import type { EntryOption } from '../../register/entry';
 import { movesWords } from '../../register/allocationMoves';
 import { categorySections } from '../../register/lists';
 import { isWholeTransfer } from '../../register/logic';
 import { CloseIcon, PadlockIcon } from '../../ui/icons';
-import type { CategoryOption } from './categoryOptions';
+import { pickedValue } from './categoryOptions';
+import { CategoryPick } from './CategoryPick';
 import { EntryCombo } from './EntryCombo';
-import { UNALLOCATED_OPTION, type useRegisterActions } from './useRegisterActions';
+import type { useRegisterActions } from './useRegisterActions';
 import { KEPT } from './useRegisterList';
 
 type Mode = 'idle' | 'category';
@@ -19,8 +20,10 @@ type Mode = 'idle' | 'category';
  * and so does Change category when a ticked row it reaches is reconciled (`onSetCategory`, `useRegisterList`'s
  * `changeCategoryOf`; owner, 4 December 2026).
  */
-export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, categories, inert = false, hidden = false }: {
-  picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>; categories: CategoryOption[];
+export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, groups, options, inert = false, hidden = false }: {
+  picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
+  /** What Change category offers (`pickOptions`), in its groups. */
+  groups: CategoryGroup[]; options: EntryOption[];
   /** Change category on the ticked rows: sends at once, or asks first; resolves truthy once a change was sent and accepted. */
   onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
   /** The rows on screen are borrowed while a new read loads: its actions do nothing until they land (`aria-disabled`). */
@@ -29,11 +32,13 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
   hidden?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('idle');
-  const [categoryId, setCategoryId] = useState('');
+  // Change category's box: its words, which are the choice only while they name an answer.
+  const [text, setText] = useState('');
   // A selection emptied (cleared, or a new search or filter) starts the next one on the bar's buttons.
   const none = !picked.length;
   useEffect(() => { if (none) setMode('idle'); }, [none]);
   if (none) return null;
+  const categoryId = pickedValue(options, text);
   const ids = picked.map((t) => t.id);
   const net = picked.reduce((s, t) => s + t.amountCents, 0);
   // Back to its buttons once a change was sent and accepted; after Keep the chosen category stays.
@@ -46,23 +51,21 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
         <>
           <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'clear', undefined, picked); }}>Mark cleared</button>
           <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'unclear', undefined, picked); }}>Mark not cleared</button>
-          <button type="button" className="btn ghost" onClick={() => setMode('category')}>Change category</button>
+          <button type="button" className="btn ghost" onClick={() => { setText(''); setMode('category'); }}>Change category</button>
           <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) onDelete(picked); }}>Delete</button>
           <button type="button" className="btn ghost" onClick={onClear}>Clear selection</button>
         </>
       )}
       {mode === 'category' && (
         <>
-          <select className="catpick" aria-label="New category for the selected transactions" value={categoryId} autoFocus
-            onChange={(e) => setCategoryId(e.target.value)}>
-            <option value="">Choose a category</option>
-            {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-          </select>
-          <button type="button" className="btn" disabled={!categoryId}
+          <span className="bcat wide">
+            <CategoryPick aria-label="New category for the selected transactions" autoFocus groups={groups} options={options}
+              text={text} onText={setText} onChoose={(_, label) => setText(label)} />
+          </span>
+          <button type="button" className="btn" disabled={categoryId === null}
             aria-disabled={inert || undefined} onClick={() => {
-              if (inert) return;
-              const label = categories.find((c) => c.value === categoryId)?.label ?? '';
-              void onSetCategory(picked, categoryId, label).then(done);
+              if (inert || categoryId === null) return;
+              void onSetCategory(picked, categoryId, text).then(done);
             }}>Apply</button>
           <button type="button" className="btn ghost" onClick={() => setMode('idle')}>Cancel</button>
         </>
@@ -89,7 +92,7 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
   /** Checked (SPEC 4.42): offered only under the filter of what the AI assistant changed; takes the ticked rows' marks off. */
   onChecked?: (list: T[]) => void;
   actions: ReturnType<typeof useRegisterActions>; groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection;
-  /** Out of sight while a question about its change of category is asked, so the chosen category survives Keep. */
+  /** Out of sight while a question about its change of category is asked, so the chosen category survives Keep. `options`: `pickOptions`. */
   hidden?: boolean;
 }, ref: ForwardedRef<HTMLInputElement>) {
   const [text, setText] = useState('');
@@ -99,13 +102,10 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
   const rec = picked.filter((t) => t.state === 'reconciled').length;
   const waiting = picked.some((t) => t.needsApproval);
   const leave = rec ? `Leaves the ${rec} reconciled alone` : undefined;
-  // Categories and Unallocated (income), as the row's Category box offers them; never Split.
-  const categories = options.filter((o) => o.choice.kind === 'category' || o.choice.kind === 'income');
   async function choose(label: string) {
     if (inert) return;
     setText(label);
-    const o = findOption(categories, label);
-    const value = o?.choice.kind === 'category' ? o.choice.id : o?.choice.kind === 'income' ? UNALLOCATED_OPTION : null;
+    const value = pickedValue(options, label);
     if (value === null) return;
     if (all) { all.onChooseMatching(value, label); setText(''); return; }
     // Asks first, in the bar above the list, when a ticked row it reaches is reconciled (owner, 4 December 2026).
@@ -127,8 +127,8 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
           onClick={() => { if (!inert) matching.onSelectAll(); }}>Select all {matching.total.toLocaleString('en-AU')} that match</button>
       )}
       <span className="bcat">
-        <EntryCombo ref={ref} placeholder="Change category to…" aria-label="Change the category of the selected transactions" listLabel="Categories" minWidth={300}
-          value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options: categories, q })} />
+        <EntryCombo ref={ref} placeholder="Change category to…" aria-label="Change the category of the selected transactions" listLabel="Categories" minWidth={300} ownEnter atOnce
+          value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options, q })} />
       </span>
       {onChecked && (
         <button type="button" className="btn ghost" title={held ?? 'These are right: take the AI mark off'} aria-disabled={inert || !!held || undefined}

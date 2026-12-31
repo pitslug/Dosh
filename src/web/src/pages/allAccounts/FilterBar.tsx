@@ -38,7 +38,7 @@ function FilterBox({ label, width, shown, placeholder, sections, onChoose, onCle
   };
   return (
     <span className={`fbox ${width}${on ? ' on' : ''}`}>
-      <EntryCombo aria-label={label} placeholder={placeholder} title={on ? `${label}: ${shown}` : undefined} listLabel={listLabel} minWidth={minWidth}
+      <EntryCombo ownEnter aria-label={label} placeholder={placeholder} title={on ? `${label}: ${shown}` : undefined} listLabel={listLabel} minWidth={minWidth}
         value={typing ?? shown} onType={setTyping} onChoose={(v) => { setTyping(null); onChoose(v); }} sections={sections}
         onKeyDown={keys} onBlur={() => setTyping(null)} />
       {on && <button type="button" className="fx" aria-label={`Clear the ${label.toLowerCase()} filter`} onClick={onClear}><CloseIcon /></button>}
@@ -57,7 +57,7 @@ function DateFilter({ label, value, onSet, onClear, onRefused }: {
   const shown = value ? numericDate(value) : '';
   return (
     <span className={`fbox w-date${on ? ' on' : ''}`}>
-      <DateBox aria-label={label} placeholder={label} value={typing ?? shown} today={today()} aria-invalid={invalid || undefined}
+      <DateBox ownEnter aria-label={label} placeholder={label} value={typing ?? shown} today={today()} aria-invalid={invalid || undefined}
         title={on ? `${label}: ${shown}` : undefined}
         onType={(v) => { typed.current = v; setInvalid(false); setTyping(v); }}
         onPicked={() => { const iso = parseDateEntry(typed.current, today()); setTyping(null); if (iso) onSet(iso); }}

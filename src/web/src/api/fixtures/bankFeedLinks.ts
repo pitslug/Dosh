@@ -41,7 +41,6 @@ const WORDS: Record<FixtureConnectionState | 'noLongerShared', string> = {
 };
 const NO_CONNECTION = 'There is no bank connection with that id.';
 const KIND = 'Only cash accounts, cards and loans can take a bank feed.';
-const NEW_LOAN = 'Add the loan first, then connect its bank account.';
 const CLOSED = 'Only an open account can take a bank feed. Reopen it first.';
 const ACCOUNT_LINKED = 'This account already has a bank feed.';
 const BANK_LINKED = 'That bank account already feeds an account in this budget.';
@@ -241,11 +240,13 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     },
 
     /** POST /accounts with `bankLink`, before the account is added: the refusals, then a function that links it. */
-    prepareNewAccount(group: AccountGroup, openingCents: number, body: BankLinkRequest): (accountId: string) => void {
+    prepareNewAccount(group: AccountGroup, openingCents: number, body: BankLinkRequest,
+      judgeTerms: () => void, judge: () => void): (accountId: string) => void {
       requireAdmin();
       if (!takesBankFeed(group)) throw new ApiError(400, KIND, null, 'bank_feed_account_kind');
-      if (group === 'loan') throw new ApiError(400, NEW_LOAN, null, 'bank_feed_account_kind');
+      judgeTerms();
       if (openingCents !== 0) throw new ApiError(400, OPENING);
+      judge();
       const p = prepare(body, true, true);
       return (accountId) => { commit(accountId, p, true); };
     },

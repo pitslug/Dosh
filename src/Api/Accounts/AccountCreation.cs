@@ -22,6 +22,9 @@ public sealed record NewAccount(string? Name, AccountGroup Group, TrackingKind? 
     public long OpeningCents { get; init; }
     public LoanInput? Loan { get; init; }
 
+    /// <summary>The day a loan's first rate holds from, when there is no <see cref="AsAt"/>: a loan added with its bank feed (docs/SPEC.md 4.22).</summary>
+    public DateOnly? RateFrom { get; init; }
+
     /// <summary>Only an import sets it: the source category the owner chose, kept as the payment category's <c>ExternalId</c>.</summary>
     public string? PaymentCategoryExternalId { get; init; }
 }
@@ -39,7 +42,8 @@ public static class AccountCreation
         var trackingKind = RequireTrackingKind(spec.Group, spec.TrackingKind);
         if (spec.Group != AccountGroup.Loan && spec.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
         if (spec.Group == AccountGroup.Tracking && spec.AsAt is null) throw ApiProblem.BadInput("A tracking account needs its first valuation: asAt.");
-        if (spec.Loan is not null && spec.AsAt is null) throw ApiProblem.BadInput("asAt is required: the date of the opening figure.");
+        var rateFrom = spec.RateFrom ?? spec.AsAt;
+        if (spec.Loan is not null && rateFrom is null) throw ApiProblem.BadInput("asAt is required: the date of the opening figure.");
         // A starting balance or a first valuation: bounded as every amount from outside is (AmountBounds).
         AmountBounds.Require(spec.OpeningCents, "The opening figure");
         var externalId = await RequireFreeExternalIdAsync(db, spec.ExternalId);
@@ -70,12 +74,11 @@ public static class AccountCreation
 
         if (spec.Loan is LoanInput loan)
         {
-            var rate = loan.RateBasisPoints ?? throw ApiProblem.BadInput("loan.rateBasisPoints is required.");
-            LoanRate.Check(rate);
+            var rate = RequireFirstRate(loan);
             var terms = new LoanTerms { AccountId = account.Id };
             var nextDue = await ApplyLoanTermsAsync(db, account, terms, loan, firstTerms: true);
             db.Add(terms);
-            db.Add(new LoanRate { AccountId = account.Id, FromDate = spec.AsAt!.Value, RateBasisPoints = rate });
+            db.Add(new LoanRate { AccountId = account.Id, FromDate = rateFrom!.Value, RateBasisPoints = rate });
             await LoanRepaymentBill.SyncAsync(db, account, before: null, terms, nextDue, today);
         }
 
@@ -114,6 +117,20 @@ public static class AccountCreation
         await PaymentCategories.HideOnCloseAsync(db, account, money);
     }
 
+    /// <summary>A new loan's rate: sent, and within its range.</summary>
+    private static int RequireFirstRate(LoanInput loan) =>
+        LoanRate.Check(loan.RateBasisPoints ?? throw ApiProblem.BadInput("loan.rateBasisPoints is required."));
+
+    /// <summary>
+    /// Every refusal of a new loan's terms, changing nothing: a loan added with its bank feed is judged before the bank is asked
+    /// anything (docs/SPEC.md 4.22). <see cref="AddAsync"/> judges them again.
+    /// </summary>
+    internal static async Task CheckFirstTermsAsync(AppDbContext db, LoanInput loan)
+    {
+        RequireFirstRate(loan);
+        await CheckLoanTermsAsync(db, accountId: null, loan, firstTerms: true);
+    }
+
     /// <summary>
     /// Writes the terms (rate history aside) and answers the next-due date sent, range-checked, or null when none was sent.
     /// The terms hold no date: the date only builds or moves the repayment need (<see cref="LoanRepaymentBill.SyncAsync"/>).
@@ -121,21 +138,28 @@ public static class AccountCreation
     /// </summary>
     internal static async Task<DateOnly?> ApplyLoanTermsAsync(AppDbContext db, Account account, LoanTerms terms, LoanInput loan, bool firstTerms)
     {
-        terms.RepaymentCents = loan.RepaymentCents ?? throw ApiProblem.BadInput("loan.repaymentCents is required.");
-        if (terms.RepaymentCents < 0) throw ApiProblem.BadInput("A repayment cannot be negative.");
+        (terms.RepaymentCents, terms.Frequency, var nextDue) = await CheckLoanTermsAsync(db, account.Id, loan, firstTerms);
+        terms.OffsetAccountId = loan.OffsetAccountId;
+        return nextDue;
+    }
+
+    /// <summary>The terms' refusals, and what they read as; <paramref name="accountId"/> is null for a loan not added yet.</summary>
+    private static async Task<(long RepaymentCents, LoanFrequency Frequency, DateOnly? NextDue)> CheckLoanTermsAsync(AppDbContext db, Guid? accountId, LoanInput loan, bool firstTerms)
+    {
+        var repayment = loan.RepaymentCents ?? throw ApiProblem.BadInput("loan.repaymentCents is required.");
+        if (repayment < 0) throw ApiProblem.BadInput("A repayment cannot be negative.");
         // It becomes the repayment need's amount, which the engine reads (AmountBounds).
-        AmountBounds.Require(terms.RepaymentCents, "The repayment");
-        terms.Frequency = loan.Frequency ?? throw ApiProblem.BadInput("loan.frequency is required: weekly, fortnightly or monthly.");
+        AmountBounds.Require(repayment, "The repayment");
+        var frequency = loan.Frequency ?? throw ApiProblem.BadInput("loan.frequency is required: weekly, fortnightly or monthly.");
         if (firstTerms && loan.NextDue is null) throw ApiProblem.BadInput("loan.nextDue is required.");
         DateOnly? nextDue = loan.NextDue is DateOnly given ? DateBounds.Check(given, "loan.nextDue") : null;
         if (loan.OffsetAccountId is Guid offsetId)
         {
             var offset = await db.Set<Account>().FindAsync(offsetId) ?? throw ApiProblem.BadInput($"There is no account with id {offsetId}.");
-            if (offset.Group != AccountGroup.Cash || offset.Id == account.Id)
+            if (offset.Group != AccountGroup.Cash || offset.Id == accountId)
                 throw ApiProblem.BadInput($"{offset.Name} cannot offset this loan; an offset must be a cash account.");
         }
-        terms.OffsetAccountId = loan.OffsetAccountId;
-        return nextDue;
+        return (repayment, frequency, nextDue);
     }
 
     internal static TrackingKind? RequireTrackingKind(AccountGroup group, TrackingKind? kind) => group switch

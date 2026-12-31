@@ -25,6 +25,7 @@ import { RunwayLayout } from './RunwayLayout';
 import { ExplainPanel } from './ExplainPanel';
 import { WholeBudgetPanel, type OpenLevels } from './WholeBudgetPanel';
 import { afterPress, type OnPress } from './rowPress';
+import { useRowArrows } from './useRowArrows';
 import { NeedDialog } from './NeedDialog';
 import { useAllocate } from './useAllocate';
 import { useFundPress } from './useFundPress';
@@ -112,6 +113,9 @@ export function BudgetPage() {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
     scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts, buffer: data.buffer, mayEdit, savings: true,
   } : null, [data, scheduledItems, accounts, mayEdit]);
+
+  // Up and Down choose the next category, or the one before, while one is chosen (owner, 1 January 2027; SPEC 4.46).
+  useRowArrows(shownData?.groups, selected, setSelected);
 
   // The need window gives the focus back to what opened it; when that has gone (Getting started's step, done meanwhile), the page's own place takes it.
   const needOpen = useRef(false);

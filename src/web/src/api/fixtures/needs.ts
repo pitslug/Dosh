@@ -5,6 +5,7 @@
 // refusal (refuseUnreadable); anything else that will not bind is not checked.
 import { ApiError } from '../api';
 import type { CategoryNeed, CategoryKind, IsoDate, LoanFrequency, NeedByDate, NeedMode, NeedPreview, NeedPreviewRepeat, NeedRequest, Priority, Schedule, ScheduledItem } from '../types';
+import { isSavings } from '../../budget/logic';
 import { addDays, parseIso, toIso } from '../../dates';
 
 const INVALID = 'need_invalid';
@@ -12,16 +13,17 @@ const STALE = 'need_by_date_stale';
 const CHANGED = 'need_changed';
 const MAX_CENTS = 1_000_000_000_000;
 const MAX_MONTHS = 120;
-const PRIORITIES = ['critical', 'important', 'flexible', 'savings'] as const;
+const PRIORITIES = ['critical', 'criticalSavings', 'important', 'flexible', 'savings'] as const;
 const KINDS = ['none', 'weekly', 'fortnightly', 'monthly', 'byDate'] as const;
 
 /** As the server's SavingsRule (SPEC 4.46), its code and words: why a category may not be savings with the need it would hold, or null. */
 export const SAVINGS_NEED = 'savings_need';
-export function savingsRefusal(priority: Priority, kind: CategoryKind, byDate: boolean, mode: NeedMode | null): string | null {
-  if (priority !== 'savings') return null;
+export function savingsRefusal(priority: Priority, kind: CategoryKind, byDate: boolean, mode: NeedMode | null, amountCents: number): string | null {
+  if (!isSavings(priority)) return null;
   if (kind !== 'normal') return 'Only an ordinary category can be savings.';
   if (byDate) return 'Savings takes an amount each week, fortnight or month, not an amount by a date.';
-  return mode === 'topUp' ? 'Savings is always set aside, never topped up.' : null;
+  if (mode === 'topUp') return 'Savings is always set aside, never topped up.';
+  return priority === 'criticalSavings' && (mode === null || amountCents === 0) ? 'Critical savings needs an amount each week, fortnight or month.' : null;
 }
 
 /** What the fixtures' need endpoints read and change in their budget. */
@@ -289,9 +291,9 @@ export function needEndpoints(store: NeedStore) {
     if (!KINDS.includes(input.kind)) throw invalid('Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.');
     // Judged on what the write leaves: the priority sent, or the stored one, with the need as wanted.
     const after = input.priority ?? store.priorityOf(id);
-    const mode = input.mode ?? (input.kind !== 'byDate' && after === 'savings' ? 'setAside' : 'topUp');
+    const mode = input.mode ?? (input.kind !== 'byDate' && isSavings(after) ? 'setAside' : 'topUp');
     const refuseSavings = () => {
-      const why = savingsRefusal(after, c.kind, input.kind === 'byDate', input.kind === 'none' ? null : mode);
+      const why = savingsRefusal(after, c.kind, input.kind === 'byDate', input.kind === 'none' ? null : mode, input.amountCents ?? 0);
       if (why) throw invalid(why);
     };
     if (input.kind === 'none') { current(); refuseSavings(); return none(input.priority); }

@@ -20,6 +20,8 @@ export interface DateBoxProps extends Omit<InputHTMLAttributes<HTMLInputElement>
   onPicked: () => void;
   /** Enter met text the box cannot read: the row says so, and the focus and the text stay. */
   onUnreadable: () => void;
+  /** Outside the edit row: Enter is this box's own, so it never answers a question in the bar above the list, and takes the date typed. */
+  ownEnter?: boolean;
   /** Today, for a day typed without its year and the calendar's mark. */
   today: Date;
 }
@@ -36,7 +38,7 @@ export interface DateBoxProps extends Omit<InputHTMLAttributes<HTMLInputElement>
  * arithmetic; the row reads the text with `parseDateEntry`.
  */
 export const DateBox = forwardRef<HTMLInputElement, DateBoxProps>(function DateBox(
-  { value, onType, onPicked, onUnreadable, today, onFocus, onBlur, onKeyDown, ...rest }, ref,
+  { value, onType, onPicked, onUnreadable, today, ownEnter = false, onFocus, onBlur, onKeyDown, ...rest }, ref,
 ) {
   const id = useId();
   const calId = `${id}-cal`;
@@ -53,11 +55,14 @@ export const DateBox = forwardRef<HTMLInputElement, DateBoxProps>(function DateB
   // + and - step only an empty box or a whole date; anything else is still being typed.
   const steps = (text: string) => !text.trim() || isCompleteDateEntry(text, today);
 
-  const start = () => { setAct(chosen ? parseIso(chosen) : today); setPointed(false); setOpen(true); };
+  // Read-only (its row is being saved), it neither opens nor takes a day.
+  const readOnly = !!rest.readOnly;
+  const start = () => { if (readOnly) return; setAct(chosen ? parseIso(chosen) : today); setPointed(false); setOpen(true); };
   const close = () => setOpen(false);
-  const move = (d: Date) => { setAct(within(d)); setPointed(true); };
-  const pick = (d: Date) => { onType(numericDate(within(d))); close(); onPicked(); };
+  const move = (d: Date) => { if (readOnly) return; setAct(within(d)); setPointed(true); };
+  const pick = (d: Date) => { if (readOnly) return; onType(numericDate(within(d))); close(); onPicked(); };
   const step = (base: IsoDate | null, n: number) => {
+    if (readOnly) return;
     const next = stepDay(base ?? toIso(today), n);
     onType(numericDate(next));
     setAct(parseIso(next));
@@ -89,6 +94,7 @@ export const DateBox = forwardRef<HTMLInputElement, DateBoxProps>(function DateB
       // An empty box takes today, as it does with the calendar open (where today is the day it marks), and moves to Payee.
       else if (e.key === 'Enter' && plain && !e.shiftKey && !value.trim()) { e.preventDefault(); if (!e.repeat) pick(today); }
       else if (e.key === 'Enter' && plain && !e.shiftKey && !chosen) { e.preventDefault(); onUnreadable(); }
+      else if (e.key === 'Enter' && ownEnter) { e.preventDefault(); if (!e.repeat && plain && !e.shiftKey) enter(); }
       return;
     }
     const days = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 } as Record<string, number>)[e.key];
@@ -101,6 +107,7 @@ export const DateBox = forwardRef<HTMLInputElement, DateBoxProps>(function DateB
   }
 
   function typed(e: ChangeEvent<HTMLInputElement>) {
+    if (readOnly) return;
     // + or - that reached the box as text (an on-screen keyboard sends no key) steps the day, as the keys do, when the
     // text without it is empty or a whole date; otherwise it is a character typed (28-11-2026).
     const native = e.nativeEvent as InputEvent;

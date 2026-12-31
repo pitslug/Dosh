@@ -1,13 +1,16 @@
 import { useId, type MouseEvent, type ReactNode } from 'react';
-import type { Account, TransactionBase } from '../../api/types';
+import type { Account, CategoryGroup, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
-import { L, LEGEND_TEXT, STATE_TEXT, UNDO_TEXT } from '../../labels';
+import { L, LEGEND_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
 import { assistantMarkWords, categoryText, fieldAtColumn, lineFieldAtColumn, payeeText, type CategoryNameOf, type EntryFocus } from '../../register/logic';
 import { LinkIcon, PadlockIcon } from '../../ui/icons';
-import type { CategoryOption } from './categoryOptions';
+import type { EntryOption } from '../../register/entry';
+import { RowCategoryPick } from './CategoryPick';
+import { stateMark } from './stateMark';
+import { StatePicture } from './StatePicture';
 
 /** A money cell. A figure wider than its column is cut short with an ellipsis, so the whole figure is its title. */
 const moneyCell = (text: string, className = 'num') => <td className={className} title={text || undefined}>{text}</td>;
@@ -44,22 +47,20 @@ const approvalHint = (t: TransactionBase) =>
  * double click is those two clicks. On All accounts (`layout` 'all') an Account cell follows Date and there is no running total,
  * so the row keeps the header's nine columns.
  */
-export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, onMatch, layout = 'account', inert = false, mayEdit }: {
+export function TransactionRow({ t, current, picked, accountName, accountGroup, groups, pickable, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, onMatch, layout = 'account', inert = false, mayEdit }: {
   t: TransactionBase & { runningBalanceCents?: number; accountName?: string }; layout?: RegisterLayout;
   /** False for someone who may not change the budget (SPEC 4.39): the row's facts with none of its controls, its state a picture. */
   mayEdit: boolean;
   /** Borrowed from the last read while a new one loads: its tick, box and category pick do nothing (`aria-disabled`). */
   inert?: boolean; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
-  categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryFocus | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
+  /** What the box on a row with no category offers (`pickOptions`), in its groups. */
+  groups: CategoryGroup[]; pickable: EntryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryFocus | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void; onMenu: (e: MouseEvent) => void;
   /** The link icon of a proposed match (SPEC 4.19) was pressed: offer Unmatch beneath it. */
   onMatch: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const payee = payeeText(t, accountName, accountGroup);
-  const shown = t.needsApproval ? 'toApprove' : t.state;
-  const state = STATE_TEXT[shown];
-  const stClass = { uncleared: 'u', toApprove: 'a', cleared: 'c', reconciled: 'r' }[shown];
-  const symbol = shown === 'reconciled' ? <PadlockIcon /> : shown === 'toApprove' ? null : '✓';
+  const { className: stClass, symbol, words: state } = stateMark(t);
   const note = t.memo;
   const category = t.needsCategory ? '' : categoryText(t, nameOf);
   const hintId = useId();
@@ -69,7 +70,6 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   // "Use {name} (hidden)" from the server's `paymentCategoryHidden` (owner, 4 December 2026).
   const paymentId = t.transferCategory?.fixed ? t.transferCategory.paymentCategoryId : null;
   const loanPayment = paymentId ? { value: paymentId, label: t.transferCategory?.paymentCategoryName ?? nameOf(paymentId) ?? '' } : null;
-  const pickable = loanPayment ? [loanPayment] : categories;
   const click = (e: MouseEvent) => onRowClick(clickedField(e, layout));
   const all = layout === 'all';
   const account = t.accountName ?? accountName(t.accountId) ?? '';
@@ -99,11 +99,13 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         </td>
         {/* The "AI" may be cut off by the idle row's ellipsis: the cell's title carries its words too (SPEC 4.42). */}
         <td title={titled(category && t.assistantMark && !t.needsCategory ? `${category} (${assistantMarkWords(t.assistantMark)})` : category)}>
-          {t.needsCategory && !mayEdit ? <span className="nocat">{L.uncategorised}</span> : t.needsCategory ? (
+          {t.needsCategory && !mayEdit ? <span className="nocat">{L.uncategorised}</span> : t.needsCategory && !loanPayment ? (
+            <RowCategoryPick aria-label={`Category for ${payee}`} groups={groups} options={pickable} inert={inert} onChoose={onCategory} />
+          ) : t.needsCategory && loanPayment ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
-              onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
+              onChange={(e) => { if (!inert && e.target.value) onCategory(loanPayment.value, loanPayment.label); }}>
               <option value="">Choose a category</option>
-              {pickable.map((c) => <option key={c.value} value={c.value}>{c.value === loanPayment?.value ? `Use ${c.label}${t.transferCategory?.paymentCategoryHidden ? ' (hidden)' : ''}` : c.label}</option>)}
+              <option value={loanPayment.value}>{`Use ${loanPayment.label}${t.transferCategory?.paymentCategoryHidden ? ' (hidden)' : ''}`}</option>
             </select>
           ) : <>{category}{t.assistantMark && <>{' '}<span className="tag" title={assistantMarkWords(t.assistantMark)}>AI</span></>}</>}
         </td>
@@ -111,7 +113,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         {outCell(t.amountCents)}{inCell(t.amountCents)}
         {!all && moneyCell(formatMoney(t.runningBalanceCents ?? 0), 'num hide-s')}
         <td>
-          {!mayEdit ? <span className={'st ' + stClass} role="img" title={state} aria-label={state}>{symbol}</span> : <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
+          {!mayEdit ? <StatePicture t={t} /> : <button type="button" className={stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
             aria-describedby={hint ? hintId : undefined} aria-disabled={inert || undefined} onClick={(e) => {
               e.stopPropagation();
               // The second click of a double click (and any after) is the same press.

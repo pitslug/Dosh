@@ -7,11 +7,12 @@ import { describe, expect, it } from 'vitest';
  */
 const sources = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./api/fixtures/**'], { query: '?raw', import: 'default', eager: true });
 
-const ALLOWED = ['./api/index.ts', './dev/preview.tsx', './dev/FixturePreview.tsx'];
+// The web tests' set-up reads the fixtures' day; nothing but a test may import it (below).
+const ALLOWED = ['./api/index.ts', './dev/preview.tsx', './dev/FixturePreview.tsx', './testSetup.ts'];
 const IMPORTS_FIXTURES = /(?:from\s+|import\s*\(\s*|import\s+)['"](?:[^'"]*\/)?fixtures(?:\/[^'"]*)?['"]/;
 
-/** The web tests' own set-up (`testApi.ts`, `testApp.tsx`, `testSetup.ts`), which brings the testing library with it. */
-const IMPORTS_TEST_HELPERS = /(?:from\s+|import\s*\(\s*|import\s+)['"](?:[^'"]*\/)?(?:testApi|testApp|testSetup)['"]/;
+/** The web tests' own set-up (`testApi.ts`, `testApp.tsx`, `testLists.ts`, `testSetup.ts`), which brings the testing library with it. */
+const IMPORTS_TEST_HELPERS = /(?:from\s+|import\s*\(\s*|import\s+)['"](?:[^'"]*\/)?(?:testApi|testApp|testLists|testSetup)['"]/;
 
 describe('imports of the test set-up', () => {
   it('come from tests alone, so none of it is ever sent to a browser', () => {

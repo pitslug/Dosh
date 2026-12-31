@@ -10,7 +10,7 @@ namespace Budgeting.Api.Accounts;
 public sealed record LoanInput(int? RateBasisPoints, long? RepaymentCents, LoanFrequency? Frequency, DateOnly? NextDue, Guid? OffsetAccountId);
 
 /// <summary>
-/// <c>BankLink</c> (admins only, a cash account or a card): the account and its bank feed are one write (docs/SPEC.md 4.18
+/// <c>BankLink</c> (admins only, a cash account, a card or a loan): the account and its bank feed are one write (docs/SPEC.md 4.18
 /// "Link"); the starting balance then comes from the bank, so <c>openingCents</c> and <c>asAt</c> are left out.
 /// </summary>
 public sealed record CreateAccountInput(

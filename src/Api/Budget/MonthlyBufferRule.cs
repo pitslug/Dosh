@@ -91,11 +91,11 @@ public static class MonthlyBufferRule
 
     /// <summary>
     /// The needs the buffer counts, in budget order: every weekly and fortnightly need of a shown leaf (not hidden, its
-    /// parent not hidden) other than the buffer itself.
+    /// parent not hidden) other than the buffer itself and flexible savings, whose amount is a goal.
     /// </summary>
     public static List<(Guid CategoryId, Engine.Needs.Need Need)> Counted(BudgetSnapshot s, IReadOnlyDictionary<Guid, Engine.Needs.Need> needs, Guid bufferId) =>
         BudgetOrder.Leaves(s)
-            .Where(l => !l.Hidden && l.Leaf.Id != bufferId)
+            .Where(l => !l.Hidden && l.Leaf.Id != bufferId && !SavingsRule.IsGoal(l.Leaf.Priority))
             .Select(l => (l.Leaf.Id, Need: needs.GetValueOrDefault(l.Leaf.Id)))
             .Where(x => x.Need is WeeklyNeed or FortnightlyNeed)
             .Select(x => (x.Id, x.Need!))

@@ -8,10 +8,10 @@ public enum CategoryKind { Normal, CardPayment, LoanPayment }
 
 /// <summary>
 /// How much a category matters when money is short (SPEC 4.6). Fund underfunded tops up critical categories first,
-/// then important, then flexible, then savings (4.46: money put away, whose need <see cref="SavingsRule"/> limits). The order of the
-/// values is that funding order; they are stored as words.
+/// then critical savings, then important, then flexible; <c>Savings</c> is flexible savings, a goal nothing funds unasked (4.46: money
+/// put away, whose need <see cref="SavingsRule"/> limits). The order of the values is that funding order; they are stored as words.
 /// </summary>
-public enum CategoryPriority { Critical, Important, Flexible, Savings }
+public enum CategoryPriority { Critical, CriticalSavings, Important, Flexible, Savings }
 
 /// <summary>Reads a stored priority. One this version does not know (a word a later version wrote) reads as Important, the default a new category has.</summary>
 public static class CategoryPriorities

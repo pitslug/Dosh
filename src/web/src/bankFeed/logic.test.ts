@@ -24,6 +24,7 @@ describe('bank feed words and return addresses', () => {
     expect(connectReturnTo('/b/b1/budget', { mode: 'add', kind: 'credit' })).toBe('/b/b1/budget?bankFeedFor=new-credit');
     expect(readFeedReturn('?bankFeedFor=a1&bankFeed=connected')).toEqual({ target: { mode: 'edit', id: 'a1' }, connected: true, error: null });
     expect(readFeedReturn('?bankFeedFor=new-cash&bankFeedError=declined')).toEqual({ target: { mode: 'add', kind: 'cash' }, connected: false, error: 'declined' });
+    expect(readFeedReturn('?bankFeedFor=new-loan&bankFeed=connected')).toEqual({ target: { mode: 'add', kind: 'loan' }, connected: true, error: null });
     expect(readFeedReturn('?bankFeedError=not_admin')).toEqual({ target: null, connected: false, error: 'not_admin' });
     expect(readFeedReturn('?bankFeedFor=../x')).toEqual({ target: null, connected: false, error: null });
     expect(readFeedReturn('')).toBeNull();

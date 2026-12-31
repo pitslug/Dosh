@@ -102,7 +102,11 @@ document.addEventListener('click', e => {
    all it funds at once; otherwise it asks: what Unallocated holds, a category's spare money, or all of it, taking
    Unallocated below zero. The app takes every figure from the server (fund.underfundedCents, fund.fromUnallocatedCents
    and each category's funding.spareCents). */
-function shortfalls() { return allItems().flatMap(leaves).map(l => ({ l, short: Math.max(0, targetOf(l) - l.allocated) })).filter(x => x.short > 0); }
+/* Flexible savings is a goal, never short, so nothing here funds it (owner, 1 January 2027). */
+const isGoal = l => LEVEL[l.id] === 'savings';
+// Flexible savings is never short; overspent it still is.
+const statusOf = it => { const st = status(it); return st === 'short' && isGoal(it) ? 'ok' : st; };
+function shortfalls() { return allItems().flatMap(leaves).filter(l => !isGoal(l)).map(l => ({ l, short: Math.max(0, targetOf(l) - l.allocated) })).filter(x => x.short > 0); }
 const fundFigures = () => { const total = shortfalls().reduce((t, x) => t + x.short, 0); return { total, can: Math.min(total, Math.max(0, state.unallocated)) }; };
 function underfundedButton() {
   const { total } = fundFigures();
@@ -120,7 +124,7 @@ function untilPay() {
   if (!pay) return null;
   const through = addDays(new Date(pay.date + 'T00:00'), -1), fridays = [4, 11, 18, 25].map(d => new Date(2026, 11, d));
   const share = fridays.filter(f => f <= through).length / fridays.length;
-  const parts = allItems().flatMap(leaves).map(l => ({ l, add: Math.max(0, Math.round(Math.max(0, targetOf(l)) * share) - l.allocated) })).filter(x => x.add > 0);
+  const parts = allItems().flatMap(leaves).filter(l => !isGoal(l)).map(l => ({ l, add: Math.max(0, Math.round(Math.max(0, targetOf(l)) * share) - l.allocated) })).filter(x => x.add > 0);
   return { ...pay, through, parts, total: parts.reduce((t, x) => t + x.add, 0) };
 }
 function untilPayFact() {
@@ -373,7 +377,7 @@ function commit(input) {
 }
 /* Quick funding: fund to Needed in view, the rest collapsed. Earlier-month figures are invented from the need. */
 function fundChoices(it) {
-  const short = Math.max(0, it.need - it.allocated), over = it.need > 0 ? Math.max(0, it.allocated - it.need) : 0, left = Math.max(0, it.available);
+  const short = isGoal(it) ? 0 : Math.max(0, it.need - it.allocated), over = it.need > 0 ? Math.max(0, it.allocated - it.need) : 0, left = Math.max(0, it.available);
   const last = it.need || it.spent || 0, spent = Math.round((it.spent || last) * 1.04);
   /* Fund shortfall (owner, 2 December 2026): adds the larger of what the need still asks and the overspend, so the need
      is met and Available is not below zero. The server gives the figure; shown only when it adds something. */
@@ -386,8 +390,11 @@ function fundBox(it) {
   if (!canAlloc(it)) return '';
   const c = fundChoices(it), row = ([label, show, to]) =>
     `<li><button data-fundset="${it.id}:${to}" ${to === it.allocated ? 'disabled' : ''}><span>${label}</span><span>${fmt(show)}</span></button></li>`;
+  /* Flexible savings: all of Unallocated in one press, undone in one; what needs still ask is said, never a stop. */
+  const rest = Math.max(0, state.unallocated), owed = fundFigures().total;
   return `<div class="fund">
-    <button class="btn blue" data-fundset="${it.id}:${it.allocated + c.short}" ${c.short ? '' : 'disabled'}>${c.short ? 'Fund to ' + LABELS.needed + ': ' + fmt(c.short) : 'Funded to ' + LABELS.needed}</button>
+    ${isGoal(it) ? `<button class="btn blue" data-fundset="${it.id}:${it.allocated + rest}" ${rest ? '' : 'disabled'}>Put what's left here: ${fmt(rest)}</button>${rest && owed ? `<small class="hint">Needs are still short by ${fmt(owed)}.</small>` : ''}`
+    : `<button class="btn blue" data-fundset="${it.id}:${it.allocated + c.short}" ${c.short ? '' : 'disabled'}>${c.short ? 'Fund to ' + LABELS.needed + ': ' + fmt(c.short) : 'Funded to ' + LABELS.needed}</button>`}
     ${c.shortfall ? `<button class="btn blue" data-fundset="${it.id}:${it.allocated + c.shortfall}" title="Meets this month's need and brings Available up to zero">Fund shortfall: ${fmt(c.shortfall)}</button>` : ''}
     <details class="fundmore" ${state.fundOpen ? 'open' : ''}><summary>More options</summary>
       <ul aria-label="Set this month's allocation from earlier months">${c.earlier.map(row).join('')}</ul>
@@ -503,15 +510,16 @@ function changesList(it) {
 }
 /* The whole budget (owner, 27 December 2026): what you make, what you spend by priority, what you save and what is left,
    each as this month so far, the plan (a year averaged to a month) and the average of the last whole months (12 at most).
-   Savings is a fourth priority, funded last: money put away counts as saved when it is allocated, and spending it later is not
+   Savings is critical (funded right after critical spending) or flexible (a goal, never short; owner, 1 January 2027): money put away counts as saved when it is allocated, and spending it later is not
    counted again. Categories with no need are a line of their own, so nothing spent is left out. The app takes every figure
    from the server, in whole dollars that add up; the averages here are invented. */
-const LEVEL = { streaming: 'flexible', eating: 'flexible', phones: 'important', household: 'important', holiday: 'savings', buffer: 'savings', gifts: 'savings' };
+const LEVEL = { streaming: 'flexible', eating: 'flexible', phones: 'important', household: 'important', holiday: 'savings', buffer: 'savings', gifts: 'criticalSavings' };
 const LEVELS = [['critical', 'Critical'], ['important', 'Important'], ['flexible', 'Flexible']];
-const levelOf = l => LEVEL[l.id] === 'savings' ? 'savings' : !l.need ? 'none' : LEVEL[l.id] || 'critical';
+const isSavings = l => /savings/i.test(LEVEL[l.id] || '');
+const levelOf = l => isSavings(l) ? 'savings' : !l.need ? 'none' : LEVEL[l.id] || 'critical';
 const REAL = { groceries: 1.08, eating: 1.7, fuel: 0.94, household: 1.2, power: 1.05, gifts: 0.8 };
 const INCOME_SO_FAR = 1035000;
-state.levels = { flexible: Q0.has('over') };
+state.levels = {};   /* every level starts closed (owner, 1 January 2027) */
 function budgetPanel() {
   if (!allItems().length) return '';
   const ls = GROUPS.flatMap(g => shownOf(g.items)).flatMap(i => i.children ? shownOf(i.children) : [i]).filter(l => l.id !== 'cardpay');
@@ -552,7 +560,7 @@ function budgetPanel() {
 function detail() {
   const it = find(state.sel);
   if (!it) return budgetPanel();
-  const f = figures(it), st = status(it);
+  const f = figures(it), st = statusOf(it);
   const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>Each week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
   const txns = { groceries: [['Sat 5 Dec', 'Harvest Lane Grocer', 21840], ['Tue 8 Dec', 'Corner Fruit Shop', 3460], ['Wed 9 Dec', 'Harvest Lane Grocer', 17980]],
     eating: [['Fri 4 Dec', 'Saltbush Kitchen', 14200], ['Sun 6 Dec', 'Pier Fish and Chips', 5850], ['Wed 9 Dec', 'Laneway Dumplings', 16500]] }[it.id] || [];
@@ -591,9 +599,9 @@ function nameOrBox(it) {
 }
 
 /* ---------- A: list ---------- */
-const cadenceOf = it => it.kind === 'monthly' && !it.perMonth ? 'No need set' : LEVEL[it.id] === 'savings' ? `Saving ${cadence(it)}` : cadence(it);
+const cadenceOf = it => it.kind === 'monthly' && !it.perMonth ? 'No need set' : isSavings(it) ? `Saving ${cadence(it)}` : cadence(it);
 function rowA(it, child) {
-  const f = figures(it), st = status(it), kids = it.children;
+  const f = figures(it), st = statusOf(it), kids = it.children;
   const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
   const cols = state.mode === 'now'
     ? `<td class="num">${fmt(f.need)}</td><td class="num hide-s">${state.scale === 'month' ? allocCell(it, 'row') : fmt(f.allocated)}</td><td class="num hide-s">${fmt(f.spent)}</td>`
@@ -643,7 +651,7 @@ function cellB(it, p) {
   return `<td class="cell${full ? ' full' : ''}${due ? ' due' : ''}${due && !full ? (p.start <= fundedUntil() ? ' gap' : ' later') : ''}"><i>${amt ? fmt(amt, true) : '&nbsp;'}</i></td>`;
 }
 function rowB(it, ps, child) {
-  const f = figures(it), st = status(it), kids = it.children;
+  const f = figures(it), st = statusOf(it), kids = it.children;
   const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
   let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0"><td class="name">${twist}${nameOrBox(it)}</td>
     <td class="num"><span class="pill ${st}">${fmt(f.available, true)}</span></td>${ps.map(p => cellB(it, p)).join('')}</tr>`;
@@ -678,7 +686,7 @@ function coming() {
     `<div class="${e.k}"><small>${day(e.d)}</small><b>${esc(e.t)}</b>${e.a > 0 ? '+' : ''}${fmt(e.a, true)}${e.covered ? '<span class="covered">Covered</span>' : ''}</div>`).join('')}</div>`;
 }
 function tile(it) {
-  const f = figures(it), st = status(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;
+  const f = figures(it), st = statusOf(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;
   const line = `${fmt(f.allocated, true)} of ${fmt(f.need, true)} ${LABELS.needed.toLowerCase()}`;
   const kids = it.children ? `<span class="kids">${shownOf(it.children).map(k => `<span class="kid"><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></span>`).join('')}</span>` : '';
   /* While Rename's box is in it, the tile is not a button: a box cannot sit inside one. */
@@ -932,6 +940,17 @@ document.addEventListener('click', e => {
   /* A second click on the chosen row puts the whole budget back; the second click of a double click does not. */
   else if (d.sel) { if (state.sel !== d.sel) state.sel = d.sel; else if (e.detail <= 1) state.sel = null; state.refocus = `[data-sel="${d.sel}"]`; }
   save(); render();
+});
+/* Up and Down with a category chosen choose the one before or after it as drawn, and the page does not scroll (owner,
+   1 January 2027). Not in a box typed in, nor with a menu, a box or a window open. */
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !state.sel) return;
+  if (rmenu || mpick || e.target.closest?.('input,select,textarea,.accounts,.budgetpick') || document.querySelector('.veil,[aria-modal="true"],[role="dialog"],.budgetmenu')) return;
+  const rows = [...document.querySelectorAll('[data-sel]')], at = rows.findIndex(r => r.dataset.sel === state.sel);
+  if (at < 0) return;
+  e.preventDefault();
+  const next = rows[at + (e.key === 'ArrowDown' ? 1 : -1)]; if (!next) return;
+  state.sel = next.dataset.sel; state.refocus = `[data-sel="${state.sel}"]`; save(); render();
 });
 document.addEventListener('keydown', e => {
   if (rmenu) return rmenuKey(e);

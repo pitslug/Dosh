@@ -11,7 +11,6 @@ const CREDITS_OUT = 'openfeed credits ran out. Top up at openfeed.';
 const NO_LONGER_SHARED = 'This account is no longer shared.';
 const NO_CONNECTION = 'There is no bank connection with that id.';
 const KIND = 'Only cash accounts, cards and loans can take a bank feed.';
-const NEW_LOAN = 'Add the loan first, then connect its bank account.';
 const CLOSED = 'Only an open account can take a bank feed. Reopen it first.';
 const ACCOUNT_LINKED = 'This account already has a bank feed.';
 const BANK_LINKED = 'That bank account already feeds an account in this budget.';
@@ -59,7 +58,7 @@ const problem = (status: number, code: string | null, message: string) => ({ sta
 describe('fixture bank feed links', () => {
   it('copies every word from the server’s own source, as one whole string literal there', async () => {
     const source = await serverSource();
-    for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, NEW_LOAN, CLOSED,
+    for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, CLOSED,
       ACCOUNT_LINKED, BANK_LINKED, NO_BALANCE_NEW, NO_BALANCE, START_INVALID, UNAVAILABLE, ADMIN_ONLY, NOT_SET_UP, RETURN_INVALID, BUSY,
       NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE, START_LATER, START_HISTORY, START_LOCKED, MOVE_UNAVAILABLE, MOVE_TOO_LARGE, NOT_LOAN, UNREACHABLE]) {
       expect(source, words).toContain(`"${words}"`);
@@ -213,7 +212,15 @@ describe('fixture bank feed links', () => {
     expect(made).toMatchObject({ name: 'Low rate', balanceCents: -128455, bankFeedStopped: false, bankFeed: { state: 'working' } });
     await expect(b.createAccount({ name: 'Loan', group: 'loan', openingCents: 0, asAt: '2026-12-10',
       bankLink: { connectionId: card.connectionId, bankAccountId: 'ba-4410', startDate: '2026-12-01' } }))
-      .rejects.toMatchObject(problem(400, 'bank_feed_account_kind', NEW_LOAN));
+      .rejects.toMatchObject(problem(400, null, 'A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.'));
+    // As on the server, everything the request itself gets wrong is refused before the bank is asked: this bank account is not there.
+    const loan = { rateBasisPoints: 500, repaymentCents: 80000, frequency: 'monthly' as const, nextDue: '2026-12-21', offsetAccountId: null };
+    const wrong = (terms: object) => b.createAccount({ name: 'Loan', group: 'loan', openingCents: 0, asAt: '2026-12-10', loan: { ...loan, ...terms },
+      bankLink: { connectionId: card.connectionId, bankAccountId: 'not-there', startDate: '2026-12-01' } });
+    await expect(wrong({ rateBasisPoints: 20000 })).rejects.toMatchObject(problem(400, null, 'A loan rate must be between 0% and 100%.'));
+    await expect(wrong({ nextDue: undefined })).rejects.toMatchObject(problem(400, null, 'loan.nextDue is required.'));
+    await expect(wrong({ offsetAccountId: 'nope' })).rejects.toMatchObject(problem(400, null, 'There is no account with id nope.'));
+    await expect(wrong({})).rejects.toMatchObject({ status: 409 });
     await expect(b.createAccount({ name: 'House', group: 'tracking', trackingKind: 'property', openingCents: 0, asAt: '2026-12-10',
       bankLink: { connectionId: card.connectionId, bankAccountId: 'ba-4410', startDate: '2026-12-01' } }))
       .rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND));

@@ -934,7 +934,9 @@ describe('Spending or Savings (owner, 27 December 2026; SPEC 4.46)', () => {
     expect(side('Savings').getAttribute('aria-pressed')).toBe('true');
     expect(input('Save').value).toBe('200.00');
     expect([...select('How often').options].map((o) => o.textContent)).toEqual(['Each week', 'Each fortnight', 'Each month', 'No set amount']);
-    for (const gone of ['Needed', 'If money is short', 'Amount']) expect(screen.queryByLabelText(gone)).toBeNull();
+    for (const gone of ['Needed', 'Amount']) expect(screen.queryByLabelText(gone)).toBeNull();
+    expect([...select('If money is short').options].map((o) => [o.textContent, o.selected])).toEqual([['Critical: put it away first', false], ['Flexible: put in what is left', true]]);
+    expect(screen.getByText('A goal, never short. Funded only when you choose.')).toBeTruthy();
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
@@ -959,11 +961,23 @@ describe('Spending or Savings (owner, 27 December 2026; SPEC 4.46)', () => {
     expect(sent(put)).toMatchObject({ kind: 'fortnightly', amountCents: 5500, mode: 'setAside', priority: 'savings', byDate: null });
   });
 
+  it('Critical is one choice, says what it does, and is saved', async () => {
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('buffer'));
+    fireEvent.change(select('If money is short'), { target: { value: 'criticalSavings' } });
+    expect(screen.getByText('Funded right after critical spending. The balance builds and never lowers the amount.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(sent(put)).toMatchObject({ kind: 'monthly', amountCents: 20000, mode: 'setAside', priority: 'criticalSavings' });
+  });
+
   it('no set amount takes the amount box away and keeps the category savings', async () => {
     const put = vi.spyOn(home(), 'setNeed');
     await open(await category('buffer'));
     fireEvent.change(select('How often'), { target: { value: 'none' } });
     expect(screen.queryByLabelText('Save')).toBeNull();
+    // With no amount there is nothing to be critical about.
+    expect(screen.queryByLabelText('If money is short')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(put).toHaveBeenCalled());
     expect(sent(put)).toMatchObject({ kind: 'none', priority: 'savings' });

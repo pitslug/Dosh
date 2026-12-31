@@ -456,14 +456,22 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
  * (SPEC 4.46), and its row already says "Saving".
  */
 export const PRIORITY_OPTION = { critical: 'Critical: fund this first', important: 'Important', flexible: 'Flexible: fund this last' } as const;
-export const PRIORITY_MARK = { critical: 'critical', important: '', flexible: 'flexible', savings: '' } as const;
+/** Savings's own choice in its side of the window (owner, 1 January 2027). */
+export const SAVINGS_OPTION = { criticalSavings: 'Critical: put it away first', savings: 'Flexible: put in what is left' } as const;
+export const PRIORITY_MARK = { critical: 'critical', criticalSavings: 'critical', important: '', flexible: 'flexible', savings: 'flexible' } as const;
 export const PRIORITY_LINE = {
   critical: { name: 'Critical', about: 'Funded first when money is short.' },
   important: null,
   flexible: { name: 'Flexible', about: 'The last of your spending to be funded when money is short.' },
-  savings: { name: 'Savings', about: 'Funded last. The balance builds and never lowers the amount.' },
+  criticalSavings: { name: 'Savings, critical', about: 'Funded right after critical spending. The balance builds and never lowers the amount.' },
+  savings: { name: 'Savings, flexible', about: 'A goal, never short. Funded only when you choose.' },
 } as const;
 export const PRIORITY_ABOUT_LABEL = 'About priority';
+/** Flexible savings's own button (SPEC 4.46): all of Unallocated, in one press. */
+export const REST_TEXT = {
+  put: (amount: string) => `Put what's left here: ${amount}`,
+  stillShort: (amount: string) => `Needs are still short by ${amount}.`,
+} as const;
 
 const countOf = (n: number) => `${n} ${n === 1 ? 'category' : 'categories'}`;
 /** The whole budget's panel, shown while no category is chosen (owner, 27 December 2026; SPEC 4.46). Every figure and count in it is the server's. */

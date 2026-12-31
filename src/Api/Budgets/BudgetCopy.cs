@@ -126,14 +126,14 @@ public static class BudgetCopy
         var shown = OneNeed.ShownByCategory(bills.Where(StoredShapes.IsReadable), readableRows);
 
         // Judged as the write would, the savings rule included (docs/SPEC.md 4.46); a null mode is a need by a date.
-        bool MayHold(Guid categoryId, NeedMode? mode) =>
+        bool MayHold(Guid categoryId, NeedMode? mode, long amountCents) =>
             kept.TryGetValue(categoryId, out var c) && OneNeed.WhyCannotTake(c.IsMonthlyBuffer, c.Kind, parents.Contains(c.Id)) is null
-            && SavingsRule.Refusal(c.Priority, c.Kind, byDate: mode is null, mode) is null;
+            && SavingsRule.Refusal(c.Priority, c.Kind, byDate: mode is null, mode, amountCents) is null;
 
         var needs = new List<BudgetTemplate.Need>();
         foreach (var row in readableRows)
         {
-            if (MayHold(row.CategoryId, row.Mode) && InBounds(row.AmountCents)) needs.Add(new(row.CategoryId, row.Kind, row.AmountCents, row.Mode));
+            if (MayHold(row.CategoryId, row.Mode, row.AmountCents) && InBounds(row.AmountCents)) needs.Add(new(row.CategoryId, row.Kind, row.AmountCents, row.Mode));
             else leftOut++;
         }
         var scheduled = new List<BudgetTemplate.Item>();
@@ -141,7 +141,7 @@ public static class BudgetCopy
         {
             // A loan's repayment comes with the loan when it is added (4.43), so it is not one that could not be copied.
             if (byId.TryGetValue(categoryId, out var owner) && owner.Kind == CategoryKind.LoanPayment) continue;
-            if (MayHold(categoryId, null) && ScheduledCopy(bill, CategoryKind.Normal, today) is { } copy) scheduled.Add(copy);
+            if (MayHold(categoryId, null, 0) && ScheduledCopy(bill, CategoryKind.Normal, today) is { } copy) scheduled.Add(copy);
             else leftOut++;
         }
         foreach (var pay in items.Where(i => i.Kind != ScheduledKind.Bill))
@@ -153,7 +153,9 @@ public static class BudgetCopy
         return template with
         {
             Groups = keptGroups.Values.Select(g => new BudgetTemplate.Group(g.Id, g.Name, g.SortOrder)).ToList(),
-            Categories = kept.Values.Select(c => new BudgetTemplate.Category(c.Id, c.GroupId, c.ParentId, c.Name, c.Priority, c.SortOrder, c.IsHidden, c.IsMonthlyBuffer)).ToList(),
+            // Critical savings whose amount did not come across is flexible: critical must have one (docs/SPEC.md 4.46).
+            Categories = kept.Values.Select(c => new BudgetTemplate.Category(c.Id, c.GroupId, c.ParentId, c.Name,
+                needs.Any(n => n.CategoryKey == c.Id) ? c.Priority : SavingsRule.WithNoAmount(c.Priority), c.SortOrder, c.IsHidden, c.IsMonthlyBuffer)).ToList(),
             Needs = needs,
             Scheduled = scheduled,
             LeftOut = template.LeftOut + leftOut,

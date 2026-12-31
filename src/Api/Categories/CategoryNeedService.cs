@@ -187,7 +187,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         // Judged on what this write leaves: the priority sent, or the stored one, with the need as wanted (docs/SPEC.md 4.46).
         var priorityAfter = wanted.Priority ?? category.Priority;
         var mode = wanted.Mode ?? (wanted.Kind == NeedChoice.ByDate ? NeedMode.TopUp : SavingsRule.DefaultMode(priorityAfter));
-        if (SavingsRule.Refusal(priorityAfter, category.Kind, wanted.Kind == NeedChoice.ByDate, wanted.Kind == NeedChoice.None ? null : mode) is { } notSavings)
+        if (SavingsRule.Refusal(priorityAfter, category.Kind, wanted.Kind == NeedChoice.ByDate, wanted.Kind == NeedChoice.None ? null : mode, wanted.AmountCents) is { } notSavings)
             throw Invalid(notSavings);
         // Setting the need again replaces anything stored for the category that holds a word the app does not know.
         foreach (var odd in (await db.Set<ScheduledItem>().Where(s => s.CategoryId == id).ToListAsync()).Where(s => !StoredShapes.IsReadable(s) && !ReferenceEquals(s, bill)))
@@ -338,7 +338,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     {
         if (input is null) return new Wanted(NeedChoice.None, 0, NeedMode.TopUp, null, null);
         // Words are read by the JSON options (EnumWordsConverter); these checks guard a caller that is not an HTTP body.
-        if (input.Priority is { } priority && !Enum.IsDefined(priority)) throw Invalid("Choose a priority: critical, important, flexible or savings.");
+        if (input.Priority is { } priority && !Enum.IsDefined(priority)) throw Invalid("Choose a priority: critical, important, flexible, savings or criticalSavings.");
         var kind = input.Kind ?? throw Invalid(ChooseKind);
         if (!Enum.IsDefined(kind)) throw Invalid(ChooseKind);
         if (kind == NeedChoice.None) return new Wanted(kind, 0, NeedMode.TopUp, input.Priority, null);

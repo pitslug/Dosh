@@ -35,8 +35,8 @@ public static class UnderfundedFunding
     }
 
     /// <summary>
-    /// The leaves the funding covers, in its order: critical first, then important, then flexible, and within a priority in
-    /// display order; within a leaf its months earliest first, as <paramref name="amounts"/> gives them. Hidden leaves (or line
+    /// The leaves the funding covers, in its order: critical first, then critical savings, important and flexible, and within a priority
+    /// in display order; within a leaf its months earliest first, as <paramref name="amounts"/> gives them. Hidden leaves (or line
     /// items of a hidden category) are skipped. With <paramref name="only"/>, only those leaves, or the line items of those
     /// categories. Months with nothing to take are left out, and so is <paramref name="source"/>, the category the money comes
     /// from, whatever <paramref name="only"/> names. The one loop both writes' targets come from.

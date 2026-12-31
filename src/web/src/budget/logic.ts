@@ -2,7 +2,10 @@
 // and words what the page shows.
 import { formatMoney } from '../money';
 import { GROUP_TEXT, HIDE_TEXT } from '../labels';
-import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, Figures, LoanFrequency, NeedChoice, Priority, ScheduledItem } from '../api/types';
+import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, Figures, LoanFrequency, NeedChoice, Priority, SavingsPriority, ScheduledItem } from '../api/types';
+
+/** Money put away, critical or flexible (SPEC 4.46). */
+export const isSavings = (priority: Priority): priority is SavingsPriority => priority === 'savings' || priority === 'criticalSavings';
 
 /** Leaf categories (the ones money is allocated to) in display order. */
 export function leaves(groups: BudgetGroup[]): BudgetCategory[] {

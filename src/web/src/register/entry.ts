@@ -474,10 +474,11 @@ const splitRequests = (lines: LineEntry[]): SplitRequest[] =>
   lines.map((l) => ({ categoryId: l.categoryId, amountCents: l.amountCents, ...(l.memo ? { memo: l.memo } : {}) }));
 
 /** POST /transactions for a new row. */
-export function createBody(accountId: string, e: Entry): CreateTransactionRequest {
+export function createBody(accountId: string, e: Entry, cleared = false): CreateTransactionRequest {
   const body: CreateTransactionRequest = { accountId, date: e.date, amountCents: e.amountCents };
   if (e.payeeName) body.payeeName = e.payeeName;
   if (e.memo) body.memo = e.memo;
+  if (cleared) body.cleared = true;
   if (e.choice.kind === 'category') body.categoryId = e.choice.id;
   if (e.choice.kind === 'income') body.isIncome = true;
   if (e.transfer) body.transferAccountId = e.transfer.accountId;

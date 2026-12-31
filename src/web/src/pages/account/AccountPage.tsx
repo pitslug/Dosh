@@ -17,7 +17,7 @@ import { AccountHeader } from './AccountHeader';
 import { ColumnGrip } from './ColumnGrip';
 import { useColumnWidths } from './useColumnWidths';
 import { EntryRow } from './EntryRow';
-import { categoryOptions } from './categoryOptions';
+import { categoryOptions, pickOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
 import { KeysLegend, TransactionRow } from './RegisterRows';
 import { RowMenu } from './RowMenu';
@@ -104,6 +104,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
 
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
+  const pickable = useMemo(() => pickOptions(options), [options]);
   // Every category's full name, hidden ones included: the Category column names a row's category in full.
   const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);
   const nameOf = (id: string) => names.get(id);
@@ -156,7 +157,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             {list.moveAsk && <MoveAllocationsBar moves={list.moveAsk.moves} onYes={() => list.answerMoves(true)} onNo={() => list.answerMoves(false)} onCancel={list.cancelMoves} />}
             {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
             {mayEdit && <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
-              actions={actions} categories={categories} inert={inert} hidden={!!list.unlockAsk || !!list.moveAsk} />}
+              actions={actions} groups={categoryGroups} options={pickable} inert={inert} hidden={!!list.unlockAsk || !!list.moveAsk} />}
           </>}
         <div className="scroll" ref={scrollRef} onScroll={drawn.onScroll} aria-busy={register.isFetching || undefined}>
           <table className={[!mayEdit && 'viewing', !view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
@@ -170,16 +171,16 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </thead>
             <tbody>
               {adding && mayEdit && (
-                <EntryRow accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote} inert={inert}
+                <EntryRow key={`new${list.next?.n ?? 0}`} startDate={list.next?.date} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote} inert={inert}
                   template={template ?? undefined} focusField={template ? 'date' : null}
-                  onDone={(created) => { list.setAdding(false); list.setTemplate(null); if (created) list.setCur(created.id); }} />
+                  onDone={list.added} />
               )}
               {rows.slice(0, drawn.count).map((t) => editing === t.id && mayEdit ? (
                 <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote} inert={inert}
                   focusField={list.editField} startSplit={list.editSplit} onDone={() => { list.setEditing(null); list.setCur(t.id); }}
                   onLocked={(words, send, onKeep) => list.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => list.dropUnlockSave(t.id)} />
               ) : (
-                  <TransactionRow key={t.id} mayEdit={mayEdit} inert={inert} t={list.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow key={t.id} mayEdit={mayEdit} inert={inert} t={list.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} groups={categoryGroups} pickable={pickable} nameOf={nameOf}
                     onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => list.tick(t)}
                     onCategory={(value, label) => list.pickCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} onMatch={(e) => list.matchMenu(t, e)} />
               ))}

@@ -204,8 +204,8 @@ public static class BudgetMonthShaper
             // A one-off's Plan is its cycle's share in the month (SPEC 2.3); every other need's is the same in every month.
             plan = need.PlanFigure(scale, c.Month).Cents;
             // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is
-            // never underfunded (docs/SPEC.md 2.2, "Underfunded").
-            underfunded = need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;
+            // never underfunded (docs/SPEC.md 2.2, "Underfunded"). Flexible savings asks for nothing: its need is a goal (4.46).
+            underfunded = c.Snapshot.IsGoal(id) ? 0 : need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;
         }
         var status = row.Available.IsNegative ? BudgetStatus.Overspent
             : underfunded > 0 ? BudgetStatus.Short
@@ -230,6 +230,7 @@ public static class BudgetMonthShaper
         var overfunded = hasNeed ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0;
         // Take back what is left: never below zero, so money carried in from earlier months stays unless the owner types
         // a lower figure.
+        long? rest = kind == CategoryKind.Normal && c.Snapshot.IsGoal(id) ? UnderfundedFunding.FromUnallocated(c) : null;
         var takeBack = Math.Min(Math.Max(0, f.AvailableCents), Math.Max(0, f.AllocatedCents));
         return new FundingView(
             f.AllocatedCents + f.UnderfundedCents,
@@ -265,6 +266,8 @@ public static class BudgetMonthShaper
             TrimToCents = hasNeed ? f.AllocatedCents - overfunded : null,
             TakeBackCents = takeBack,
             TakeBackToCents = f.AllocatedCents - takeBack,
+            RestCents = rest,
+            RestToCents = rest is long left ? checked(f.AllocatedCents + left) : null,
         };
     }
 

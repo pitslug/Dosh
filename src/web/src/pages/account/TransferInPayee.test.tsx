@@ -497,7 +497,8 @@ describe('a stored row on a hidden category', () => {
   /** A loan that is paid from Everyday, brought back to zero and closed, so its payment category is hidden. */
   async function closedLoan() {
     const b = budget();
-    const loan = await b.createAccount({ name: 'Car loan', group: 'loan', openingCents: 0, asAt: '2026-12-01' });
+    const loan = await b.createAccount({ name: 'Car loan', group: 'loan', openingCents: 0, asAt: '2026-12-01',
+      loan: { rateBasisPoints: 700, repaymentCents: 30000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: null } });
     if (!loan.paymentCategoryId) throw new Error('no payment category');
     await b.createTransaction({ accountId: 'everyday', date: '2026-12-05', amountCents: -50000, transferAccountId: loan.id, categoryId: loan.paymentCategoryId });
     await b.createTransaction({ accountId: loan.id, date: '2026-12-06', amountCents: -50000, payeeName: 'Written off' });

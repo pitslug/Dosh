@@ -13,12 +13,8 @@
 /* The two-step window's heading takes the focus when its step changes, so a screen reader says it: no ring, it is no control. */
 #sf-t:focus-visible { outline: 0; }
 
-/* The selection bar's category picker and confirm text sit on the dark bar. */
-/* A select inherits its text colour, and the bar's is white: without this the box and its list are white on white. */
 /* A selection bar kept out of sight while a question about its change of category is asked (React only). */
 .selbar[hidden] { display: none; }
-.selbar .catpick { border-color: #fff; color: var(--ink); }
-.selbar .catpick option { color: var(--ink); background: #fff; }
 .selbar [role="alert"] { color: #fff; }
 
 /* People table: the name is a real button (one tab stop per row), drawn as plain text. */
@@ -89,7 +85,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
    (owner, 1 December 2026), so it is out of sight and takes no space until it has keyboard focus. Not .sr-only, which
    would keep it hidden while focused. */
 /* Beside Save while it waits for the list (All accounts' rows kept beside a failed read). */
-.reg tr.editing .acts .waitnote { color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.reg tr.editing .acts .waitnote { color: var(--muted); align-self: center; margin-right: 6px; white-space: nowrap; }
 /* Rows borrowed from the last read while a new one loads cannot be acted on: slightly dimmed until the real rows land. */
 .reg table.inert tbody tr:not(.editing) { opacity: .6; }
 /* The rows' Edit controls are placed absolutely while out of sight: the list holds them, so a long list never makes the page itself scroll. */

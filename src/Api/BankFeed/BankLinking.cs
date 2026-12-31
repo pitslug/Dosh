@@ -47,7 +47,6 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 {
     public const string KindCode = "bank_feed_account_kind";
     public const string KindText = "Only cash accounts, cards and loans can take a bank feed.";
-    public const string NewLoanText = "Add the loan first, then connect its bank account.";
     public const string ClosedText = "Only an open account can take a bank feed. Reopen it first.";
     public const string KindChangeText = "This account has a bank feed. Stop the feed before changing its kind.";
 
