@@ -105,8 +105,19 @@ document.addEventListener('click', e => {
 /* Flexible savings is a goal, never short, so nothing here funds it (owner, 1 January 2027). */
 const isGoal = l => LEVEL[l.id] === 'savings';
 // Flexible savings is never short; overspent it still is.
-const statusOf = it => { const st = status(it); return st === 'short' && isGoal(it) ? 'ok' : st; };
-function shortfalls() { return allItems().flatMap(leaves).filter(l => !isGoal(l)).map(l => ({ l, short: Math.max(0, targetOf(l) - l.allocated) })).filter(x => x.short > 0); }
+/* Snoozed (owner, 1 January 2027): for the month on screen only, a category that is short asks for nothing: it is not
+   Underfunded and nothing funds it unasked. It ends with the month. Overspent, Needed and a bill coming up show as ever. */
+const snoozed = new Set();
+const lacks = l => !isGoal(l) && Math.max(0, targetOf(l) - l.allocated) > 0;
+const canSnooze = l => !viewOnly() && !l.children && l.kind !== 'system' && !monthOff && (snoozed.has(l.id) || lacks(l));
+const statusOf = it => { const st = status(it); if (st === 'short' && it.children && it.children.every(k => snoozed.has(k.id) || status(k) !== 'short')) return 'ok'; return st === 'short' && isGoal(it) ? 'ok' : st === 'short' && snoozed.has(it.id) ? 'snoozed' : st; };
+function snooze(it) {
+  if (snoozed.delete(it.id)) return toast(`${it.name} is no longer snoozed`);
+  snoozed.add(it.id); toast(`${it.name} is snoozed for December`);
+}
+/* What a snooze does not change, for a need by a date. */
+const snoozeNote = it => !it.due ? '' : /Dec/.test(dueText(it)) ? ` It is still ${dueText(it).replace(/^./, c => c.toLowerCase())}.` : ' The months left will ask for more.';
+function shortfalls() { return allItems().flatMap(leaves).filter(l => !isGoal(l) && !snoozed.has(l.id)).map(l => ({ l, short: Math.max(0, targetOf(l) - l.allocated) })).filter(x => x.short > 0); }
 const fundFigures = () => { const total = shortfalls().reduce((t, x) => t + x.short, 0); return { total, can: Math.min(total, Math.max(0, state.unallocated)) }; };
 function underfundedButton() {
   const { total } = fundFigures();
@@ -124,7 +135,7 @@ function untilPay() {
   if (!pay) return null;
   const through = addDays(new Date(pay.date + 'T00:00'), -1), fridays = [4, 11, 18, 25].map(d => new Date(2026, 11, d));
   const share = fridays.filter(f => f <= through).length / fridays.length;
-  const parts = allItems().flatMap(leaves).filter(l => !isGoal(l)).map(l => ({ l, add: Math.max(0, Math.round(Math.max(0, targetOf(l)) * share) - l.allocated) })).filter(x => x.add > 0);
+  const parts = allItems().flatMap(leaves).filter(l => !isGoal(l) && !snoozed.has(l.id)).map(l => ({ l, add: Math.max(0, Math.round(Math.max(0, targetOf(l)) * share) - l.allocated) })).filter(x => x.add > 0);
   return { ...pay, through, parts, total: parts.reduce((t, x) => t + x.add, 0) };
 }
 function untilPayFact() {
@@ -568,7 +579,7 @@ function detail() {
     <button type="button" class="linkbtn backall" data-act="wholebudget">‹ Whole budget</button>
     <h2>${esc(it.name)}</h2>
     <p class="sub">${cadenceOf(it)}${it.due ? '. ' + dueText(it) : ''}</p>
-    <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
+    <span class="pill ${st}" style="text-align:left">${st === 'snoozed' ? 'Snoozed for December' : STATUS_TEXT[st]}</span>${canSnooze(it) ? ` <button type="button" class="linkbtn" data-snooze="${it.id}" style="margin-left:8px">${snoozed.has(it.id) ? 'Unsnooze' : 'Snooze'}</button>` : ''}${st === 'snoozed' && snoozeNote(it) ? `<small class="hint" style="display:block;margin-top:6px">${snoozeNote(it).trim()}</small>` : ''}
     <div class="pair">
       <div class="n"><small>Now, this ${per()}</small><b>${fmt(f.need, true)}</b><small>actual</small></div>
       <div class="p"><small>Plan, a ${per()}</small><b>${fmt(f.plan, true)}</b><small>averaged</small></div>
@@ -721,6 +732,7 @@ function rmenuItems(it) {
     { go: 'needs', label: 'Set Needs', key: 'N', off: kids ? `${it.name} holds line items. Set Needed amounts on its line items instead.`
       : card ? `${it.name} fills itself from card spending, so it takes no Needed amount.` : '' },
     { go: 'move', label: figures(it).available < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: kids ? `${it.name} holds line items. Move money from one of its line items.` : '' },
+    ...(canSnooze(it) ? [{ go: 'snooze', label: snoozed.has(it.id) ? 'Unsnooze' : 'Snooze for December', key: 'S', off: '' }] : []),
     { go: 'rename', label: 'Rename', key: 'R', off: '' },
     { go: 'hide', label: 'Hide', key: 'H', off: '' },
     { sep: true },
@@ -762,6 +774,7 @@ function rmenuGo(b) {
   const ask = go === 'hide' ? hideAskOf(it) : null;
   closeRmenu(go !== 'rename' && go !== 'move' && go !== 'cats' && !(ask && ask.kind !== 'now'));
   if (go === 'needs') return toast(`The need window opens here for ${it.name}. Not built in the mock-up.`);
+  if (go === 'snooze') { snooze(it); return render(); }
   if (go === 'move') { openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
   if (go === 'rename') { renaming = { id, draft: it.name, err: '', select: true }; return render(); }
   if (go === 'hide') {
@@ -916,13 +929,14 @@ document.addEventListener('click', e => {
   const closed = !!state.move && e.target.isConnected;   /* not the row menu's Move money click that opened it */
   if (closed) closeMove(true);
   const more = e.target.closest('.fundmore summary'); if (more) { state.fundOpen = !more.parentElement.open; return; }
-  const t = e.target.closest('[data-fundset],[data-edit],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-lvl],[data-pick],[data-sel]'); if (!t) return closed ? render() : undefined;
+  const t = e.target.closest('[data-fundset],[data-edit],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-lvl],[data-snooze],[data-pick],[data-sel]'); if (!t) return closed ? render() : undefined;
   const d = t.dataset;
   if (d.fundset) { const [id, to] = d.fundset.split(':'); fundSet(id, Number(to)); }
   else if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
   else if (d.mode) { if (t.getAttribute('aria-disabled') !== 'true') state.mode = d.mode; }
   else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
+  else if (d.snooze) { snooze(find(d.snooze)); state.refocus = `[data-snooze="${d.snooze}"]`; }
   else if (d.lvl) { state.levels[d.lvl] = !state.levels[d.lvl]; state.refocus = `[data-lvl="${d.lvl}"]`; }
   else if (d.pick) { state.sel = d.pick; state.refocus = `[data-sel="${d.pick}"]`; }
   else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */

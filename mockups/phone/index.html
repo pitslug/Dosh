@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dosh for Android</title>
-<meta name="claude:search" content="Clickable mock-up of a household budgeting app for an Android phone. Try the budget list, a category's details, moving money to cover an overspend, adding a purchase on a keypad, accounts with their transactions, approving and categorising bank transactions, and first sign-in. All figures are invented and nothing is saved.">
+<meta name="claude:search" content="Clickable mock-up of a household budgeting app for an Android phone. Try the budget list, changing a category's allocation on a keypad, snoozing a need for a month, moving money to cover an overspend, adding a purchase on a keypad, accounts with their transactions, approving and categorising bank transactions, and first sign-in. All figures are invented and nothing is saved.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap">
 <style>
@@ -137,6 +137,15 @@ small { color: var(--muted); font-size: 14px; display: block; }
 
 /* a category's card: one height for every category, and only its transactions scroll (owner, 20 December 2026) */
 .card { height: 78%; max-height: none; } .card .avail, .card .facts, .card .sub { flex: none; } .sub.lined { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+
+/* a category opens straight onto its allocation, as a figure on the website does (owner, 1 January 2027) */
+.pill.snoozed { background: var(--paper); color: var(--muted); font-weight: 500; }
+.alloc { height: auto; max-height: 96%; } .alloc .sbar { padding-bottom: 0; }
+.alloc .big { text-align: center; padding: 6px 16px 12px; } .alloc .big span { color: var(--muted); display: block; min-height: 23px; } .alloc .big b { font: 700 50px/1.1 var(--display); letter-spacing: -.03em; display: block; }
+.alloc .facts b.changed { color: var(--now); } .alloc .facts b.neg { color: var(--over); }
+.ask { display: flex; gap: 8px; padding: 10px 12px; } .ask .btn { flex: 1; min-height: 48px; } .ask .btn.ghost { flex: none; width: auto; } .ask p { flex: 1; align-self: center; color: var(--muted); }
+.more { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); } .more button { min-height: 48px; text-align: center; color: var(--now); font-weight: 600; } .more button + button { border-left: 1px solid var(--line); }
+.keys.ops { grid-template-columns: repeat(4, 1fr); } .keys.ops .op { grid-column: 4; background: var(--now-bg); color: #075b4f; font-size: 28px; } .keys.ops .op[aria-pressed=true] { background: var(--now); color: #fff; }
 
 /* typing an amount */
 .seg { display: grid; grid-template-columns: 1fr 1fr; margin: 4px 16px 0; background: var(--paper); border-radius: 11px; padding: 3px; flex: none; }
@@ -273,8 +282,10 @@ const leaves = () => S.groups.flatMap(g => g.items.flatMap(i => i.items || [i]))
 const cat = id => leaves().find(x => x.id === id);
 const nameOf = id => id === 'un' ? 'Unallocated' : cat(id).name;
 const availOf = id => id === 'un' ? S.un : cat(id).avail;
-const cls = i => i.avail < 0 ? 'over' : i.alloc < i.need && !i.lent ? 'short' : i.avail === 0 ? 'zero' : '';
-const WORD = { over: 'overspent', short: 'short this month' };
+/* Snoozed (owner, 1 January 2027): for this month only it is not short and nothing funds it; overspent still shows. */
+const lacks = i => i.alloc < i.need && !i.lent;
+const cls = i => i.avail < 0 ? 'over' : i.snoozed && lacks(i) ? 'snoozed' : lacks(i) ? 'short' : i.avail === 0 ? 'zero' : '';
+const WORD = { over: 'overspent', short: 'short this month', snoozed: 'snoozed' };
 const pill = i => `<span class="pill ${cls(i)}">${money(i.avail)}${WORD[cls(i)] ? `<span class="sr">, ${WORD[cls(i)]}</span>` : ''}</span>`;
 const cents = t => { const [d, f = ''] = t.split('.'); return Number(d || 0) * 100 + Number((f + '00').slice(0, 2)); };
 const entry = v => v ? Math.floor(v / 100) + '.' + String(v % 100).padStart(2, '0') : '';
@@ -287,7 +298,7 @@ const leftC = a => a.lines ? cents(a.text) - a.lines.reduce((n, l, i) => n + lin
 const splitOk = a => !a.lines || (a.lines.length > 1 && leftC(a) === 0 && a.lines.every((l, i) => l.cat && lineC(a, i) > 0));
 const monthOf = (off, month = 'long') => new Date(2026, 11 + off, 1).toLocaleDateString('en-AU', { month }), yearOf = off => new Date(2026, 11 + off, 1).getFullYear();
 /* Another month's invented figures: what is left carries on, and nothing is allocated yet; a past month was funded and spent. */
-function turnTo(off) { S.months = S.months || {}; S.months[S.off] = JSON.stringify([S.un, S.groups]); const ahead = off > S.off, leaf = i => ahead ? { ...i, avail: Math.max(i.avail, 0), alloc: 0, spent: 0, lent: false } : { ...i, alloc: i.need, spent: Math.round(i.need * .8), avail: Math.round(i.need * .2), lent: false };
+function turnTo(off) { S.months = S.months || {}; S.months[S.off] = JSON.stringify([S.un, S.groups]); const ahead = off > S.off, leaf = i => ahead ? { ...i, avail: Math.max(i.avail, 0), alloc: 0, spent: 0, lent: false, snoozed: false } : { ...i, alloc: i.need, spent: Math.round(i.need * .8), avail: Math.round(i.need * .2), lent: false, snoozed: false };
   if (S.months[off]) [S.un, S.groups] = JSON.parse(S.months[off]); else { S.groups = S.groups.map(g => ({ ...g, items: g.items.map(i => i.items ? { ...i, items: i.items.map(leaf) } : leaf(i)) })); if (!ahead) S.un = 0; } S.off = off; }
 const txn = id => S.txns.find(x => x.id === id);
 const waiting = acct => S.txns.filter(x => x.wait && (!acct || acct === 'all' || x.acct === acct));
@@ -301,13 +312,13 @@ const xferTo = acct => S.accts.filter(a => a.name !== acct);
 const otherOf = x => S.accts.find(a => x.payee.endsWith(` ${a.name}`)).name, pairOf = x => S.txns.find(y => y !== x && y.move && y.day === x.day && y.amt === -x.amt && y.acct === otherOf(x));
 const what = x => x.move ? (x.cat || x.shows ? nameOf(x.cat || x.shows) : 'Transfer') : x.lines ? 'Split: ' + x.lines.map(l => nameOf(l[0])).join(', ') : x.cat ? nameOf(x.cat) : 'No category';
 const recent = id => S.txns.flatMap(x => x.cat === id ? [[x.payee, x.day, x.amt]] : (x.lines || []).filter(l => l[0] === id).map(l => [x.payee, x.day, l[1]]));
-const fundable = kind => leaves().filter(i => !i.lent).map(i => [i.id, Math.max(0, (kind === 'pay' ? Math.ceil(i.need / 2) : i.need) - i.alloc)]).filter(x => x[1] > 0).sort((a, b) => LAST.includes(a[0]) - LAST.includes(b[0]));
+const fundable = kind => leaves().filter(i => !i.lent && !i.snoozed).map(i => [i.id, Math.max(0, (kind === 'pay' ? Math.ceil(i.need / 2) : i.need) - i.alloc)]).filter(x => x[1] > 0).sort((a, b) => LAST.includes(a[0]) - LAST.includes(b[0]));
 const total = kind => fundable(kind).reduce((n, x) => n + x[1], 0);
 const keep = () => { before = JSON.stringify(S); };
 const say = (text, undo) => { S.toast = { text, undo }; clearTimeout(timer); timer = setTimeout(() => { S.toast = null; draw(); }, 6000); };
 
 /* ---------- screens ---------- */
-const row = i => `<button class="row" data-a="open" data-v="${i.id}"><span><strong>${esc(i.name)}</strong><small>${esc(i.sub)}</small></span>${pill(i)}</button>`;
+const row = i => `<button class="row" data-a="open" data-v="${i.id}"><span><strong>${esc(i.name)}</strong><small>${cls(i) === 'snoozed' ? 'Snoozed' : esc(i.sub)}</small></span>${pill(i)}</button>`;
 const parent = i => { const sum = i.items.reduce((t, x) => t + x.avail, 0);
   return `<button class="row" data-a="twist" aria-expanded="${S.open}"><span><strong>${esc(i.name)} <span class="twist ${S.open ? 'open' : ''}">${ICON.right}</span></strong><small>${i.items.length} line items</small></span><span class="pill ${i.items.some(x => cls(x) === 'short') ? 'short' : ''}">${money(sum)}</span></button>${S.open ? `<div class="kids">${i.items.map(row).join('')}</div>` : ''}`; };
 function budget() {
@@ -362,11 +373,22 @@ const signin = step => `<div class="screen sign">${MARK}${step === 'code'
 const sbar = t => `<div class="sbar"><h2>${esc(t)}</h2><button class="x" data-a="close" aria-label="Close">${ICON.x}</button></div>`;
 const keys = () => `<div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'del'].map(k => `<button data-a="key" data-v="${k}" ${k === 'del' ? 'aria-label="Delete"' : k === '00' ? 'aria-label="Double zero"' : ''}>${k === 'del' ? ICON.back : k}</button>`).join('')}</div>`;
 const amt = (t, way = '') => `<div class="amt ${way} ${t ? '' : 'none'}" aria-live="polite">${typed(t)}</div>`;
+/* What the card would set the allocation to: the figure stored until something is typed. */
+const target = e => { const v = cents(e.text || ''); return e.op === '+' ? e.base + v : e.op === '-' ? e.base - v : e.text === null ? e.base : v; };
+const snoozeNote = i => !i.sub.startsWith('Due') ? '' : i.sub.endsWith(monthOf(S.off, 'short')) ? `. It is still due ${i.sub.slice(4)}.` : '. The months left will ask for more.';
 const SHEETS = {
-  category() { const i = cat(S.sheet.id);
-    return `<div class="sheet card">${sbar(i.name)}<div class="avail withbtn"><span><b class="${i.avail < 0 ? 'neg' : ''}">${money(i.avail)}</b>Available \u00b7 ${esc(i.sub)}</span><button class="btn" data-a="movecat" data-v="${i.id}">Move money</button></div>
-      <div class="facts"><div><span>Needed</span><b>${money(i.need)}</b></div><div><span>Allocated</span><b>${money(i.alloc)}</b></div><div><span>Spent</span><b>${money(i.spent)}</b></div></div>
-      <h3 class="sub lined">Recent</h3><div class="body" tabindex="0" aria-label="Recent transactions">${recent(i.id).map(r => `<div class="plainrow"><span>${esc(r[0])}<small>${when(r[1])}</small></span><span>${money(r[2])}</span></div>`).join('') || '<div class="plainrow"><small>No transactions yet</small></div>'}</div></div>`; },
+  /* What is typed takes the place of the allocation; + and - work from it. Available and Unallocated follow as it is typed. */
+  category() { const i = cat(S.sheet.id), e = S.sheet, to = target(e), d = to - i.alloc, short = lacks(i) && !i.snoozed, op = { '+': '+', '-': '\u2212' };
+    const key = k => `<button data-a="key" data-v="${k}" ${k === 'del' ? 'aria-label="Delete"' : k === '00' ? 'aria-label="Double zero"' : ''}>${k === 'del' ? ICON.back : k}</button>`;
+    return `<div class="sheet alloc">${sbar(i.name)}
+      <div class="big"><span>${e.op ? `${money(e.base)} ${op[e.op]} ${typed(e.text)}` : `Allocated in ${monthOf(S.off)}`}</span><b class="${to < 0 ? 'neg' : ''}" aria-live="polite">${money(to)}</b></div>
+      <div class="facts"><div><span>Needed</span><b>${money(i.need)}</b></div><div><span>Available</span><b class="${i.avail + d < 0 ? 'neg' : d ? 'changed' : ''}">${money(i.avail + d)}</b></div><div><span>Unallocated</span><b class="${S.un - d < 0 ? 'neg' : d ? 'changed' : ''}">${money(S.un - d)}</b></div></div>
+      ${short ? `<div class="ask"><button class="btn" data-a="fundone">Fund ${money(i.need - i.alloc)} needed</button><button class="btn ghost" data-a="snooze">Snooze</button></div>` : i.snoozed && lacks(i) ? `<div class="ask"><p>Snoozed for ${monthOf(S.off)}${snoozeNote(i)}</p><button class="btn ghost" data-a="unsnooze">Unsnooze</button></div>` : ''}
+      <div class="more"><button data-a="movecat" data-v="${i.id}">Move money</button><button data-a="recent" data-v="${i.id}">Transactions</button></div>
+      <div class="keys ops"><button class="op" style="grid-row:1/3" data-a="op" data-v="+" aria-label="Add to it" aria-pressed="${e.op === '+'}">+</button><button class="op" style="grid-row:3/5" data-a="op" data-v="-" aria-label="Take from it" aria-pressed="${e.op === '-'}">\u2212</button>${['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'del'].map(key).join('')}</div>
+      <div class="foot"><button class="btn" data-a="setalloc" ${d ? '' : 'disabled'}>Save</button></div></div>`; },
+  recent() { const i = cat(S.sheet.id);
+    return `<div class="sheet card">${sbar(i.name)}<h3 class="sub lined">Recent</h3><div class="body" tabindex="0" aria-label="Recent transactions">${recent(i.id).map(r => `<div class="plainrow"><span>${esc(r[0])}<small>${when(r[1])}</small></span><span>${money(r[2])}</span></div>`).join('') || '<div class="plainrow"><small>No transactions yet</small></div>'}</div></div>`; },
   allocate() { const one = (kind, name, sub) => { const n = total(kind), inside = `<span><strong>${name}</strong><small>${sub}</small></span>${n ? `<span class="pill short">${money(n)}</span>` : '<span class="pill zero">Nothing</span>'}`; return n ? `<button class="row" data-a="fund" data-v="${kind}">${inside}</button>` : `<div class="row">${inside}</div>`; };
     return `<div class="sheet">${sbar('Allocate')}<div class="body"><div class="avail"><b class="${S.un < 0 ? 'neg' : ''}">${money(S.un)}</b><span>Unallocated</span></div><div class="rows">${S.off ? '' : one('pay', 'Fund until next pay', `Needed before ${NEXT_PAY}`)}${one('month', 'Fund underfunded', monthOf(S.off))}<button class="row" data-a="one"><strong>One category</strong>${ICON.right}</button></div></div></div>`; },
   fund() { const f = S.fund, n = total(f.kind), opt = (k, name, sub) => `<button class="row opt" role="radio" aria-checked="${f.from === k}" data-a="from" data-v="${k}"><span><strong>${name}</strong><small>${sub}</small></span><span class="dot"></span></button>`;
@@ -410,7 +432,7 @@ function found(q) {
 }
 
 /* ---------- drawing ---------- */
-const VIEWS = [['budget', 'Budget'], ['category', 'A category'], ['allocate', 'Allocate on pay day'], ['cover', 'Cover an overspend'], ['add', 'Add a purchase'], ['payees', 'Choose a payee'], ['transferlist', 'Transfer or payment'], ['transfer', 'Add a transfer'], ['payment', 'Pay the card'], ['split', 'Split a transaction'], ['accounts', 'Accounts'], ['transactions', 'All transactions, some to approve'], ['signin', 'First sign-in'], ['code', 'Two-step sign-in'], ['web', 'On the web: sign in'], ['weboff', 'On the web: passwords off'], ['webmenu', 'On the web: the menu']];
+const VIEWS = [['budget', 'Budget'], ['category', 'A category'], ['short', 'A category that is short'], ['snoozed', 'A snoozed category'], ['allocate', 'Allocate on pay day'], ['cover', 'Cover an overspend'], ['add', 'Add a purchase'], ['payees', 'Choose a payee'], ['transferlist', 'Transfer or payment'], ['transfer', 'Add a transfer'], ['payment', 'Pay the card'], ['split', 'Split a transaction'], ['accounts', 'Accounts'], ['transactions', 'All transactions, some to approve'], ['signin', 'First sign-in'], ['code', 'Two-step sign-in'], ['web', 'On the web: sign in'], ['weboff', 'On the web: passwords off'], ['webmenu', 'On the web: the menu']];
 let shown = '', at = 'budget';
 function draw() {
   const y = document.getElementById('scroll')?.scrollTop || 0, sy = phone.querySelector('.sheet .body')?.scrollTop || 0;
@@ -432,7 +454,7 @@ const spend = (id, v) => { if (id === 'un') S.un += v; else { const i = cat(id);
 function effect(x, dir) { S.accts.find(a => a.name === x.acct).bal += x.amt * dir; if (x.cat) spend(x.cat, x.amt * dir); for (const l of x.lines || []) spend(l[0], l[1] * dir); }
 function setApproved(x, id) { if (x.cat !== id) { effect(x, -1); x.cat = id; effect(x, 1); } x.wait = false; }
 const DO = {
-  tab(v) { S.tab = v; S.acct = null; S.find = ''; S.sheet = null; }, acct(v) { S.acct = v; S.find = ''; }, back() { S.acct = null; S.find = ''; }, twist() { S.open = !S.open; }, open(v) { S.sheet = { type: 'category', id: v }; }, menu() { S.sheet = { type: 'menu' }; }, update() { S.up = 'loading'; }, check() { S.up = S.up || 'new'; }, unupdate() { S.up = 'new'; },
+  tab(v) { S.tab = v; S.acct = null; S.find = ''; S.sheet = null; }, acct(v) { S.acct = v; S.find = ''; }, back() { S.acct = null; S.find = ''; }, twist() { S.open = !S.open; }, open(v) { S.sheet = { type: 'category', id: v, base: cat(v).alloc, op: null, text: null }; }, recent(v) { S.sheet = { type: 'recent', id: v }; }, menu() { S.sheet = { type: 'menu' }; }, update() { S.up = 'loading'; }, check() { S.up = S.up || 'new'; }, unupdate() { S.up = 'new'; },
   budget(v) { S.budget = v; S.sheet = null; }, sign1() { S.sign = 1; S.sheet = null; S.toast = null; }, sign2() { S.sign = 2; S.shown = false; }, code() { S.sign = 'code'; }, backup() { S.sign = 'backup'; }, signback() { S.sign = S.web ? 'web' : 2; S.shown = false; }, signed() { S.sign = 0; S.tab = 'budget'; }, eye() { S.shown = !S.shown; },
   fullsite() { say('Opens the full site, and stays there on this phone'); }, webout() { S.sign = 'web'; S.shown = false; S.sheet = null; S.toast = null; },
   month(v) { turnTo(S.off + Number(v)); }, now() { while (S.off) turnTo(S.off + (S.off > 0 ? -1 : 1)); },
@@ -451,7 +473,11 @@ const DO = {
   linerm(v) { const a = S.add; a.lines.splice(+v, 1); if (a.lines.length === 1) { a.cat = a.lines[0].cat; a.lines = null; S.sheet = { type: 'add' }; } else { if (!a.lines.some(l => l.text === null)) a.lines[0].text = null; S.sheet.on = -1; } },
   linetake() { const a = S.add, l = a.lines[S.sheet.on]; l.text = ((lineC(a, S.sheet.on) + leftC(a)) / 100).toFixed(2); S.sheet.fresh = true; },
   splitdone() { S.add.cat = null; S.add.changed = true; S.sheet = { type: 'add' }; },
-  key(v) { if (S.sheet.type === 'split' && S.sheet.fresh) { S.add.lines[S.sheet.on].text = v === 'del' ? S.add.lines[S.sheet.on].text : ''; S.sheet.fresh = false; } const o = S.sheet.type === 'move' ? S.move : S.sheet.type === 'split' ? S.add.lines[S.sheet.on] : S.add; /* The cents are typed first: 1, 2, 5 is $0.01, $0.12, $1.25. The first figure takes the place of an amount filled in. */ if (o === S.add) { if (o.fresh && v !== 'del') o.text = ''; o.fresh = false; } if (S.sheet.type === 'move') { if (!o.typed && v !== 'del') o.text = ''; o.typed = true; } const was = cents(o.text), next = v === 'del' ? Math.floor(was / 10) : Number(was + v); if (v === 'del' || next <= 999999999) o.text = entry(next); },
+  op(v) { const e = S.sheet; e.base = target(e); e.op = v; e.text = ''; },
+  setalloc() { const i = cat(S.sheet.id), to = target(S.sheet), d = to - i.alloc; S.sheet = null; keep(); i.alloc = to; i.avail += d; S.un -= d; say(`${money(to)} allocated to ${i.name}`, true); },
+  fundone() { const i = cat(S.sheet.id), d = i.need - i.alloc; S.sheet = null; keep(); i.alloc += d; i.avail += d; S.un -= d; say(`${money(d)} added to ${i.name}`, true); },
+  snooze() { const i = cat(S.sheet.id); S.sheet = null; keep(); i.snoozed = true; say(`${i.name} is snoozed for ${monthOf(S.off)}`, true); }, unsnooze() { cat(S.sheet.id).snoozed = false; },
+  key(v) { if (S.sheet.type === 'split' && S.sheet.fresh) { S.add.lines[S.sheet.on].text = v === 'del' ? S.add.lines[S.sheet.on].text : ''; S.sheet.fresh = false; } const o = S.sheet.type === 'category' ? S.sheet : S.sheet.type === 'move' ? S.move : S.sheet.type === 'split' ? S.add.lines[S.sheet.on] : S.add; /* The cents are typed first: 1, 2, 5 is $0.01, $0.12, $1.25. The first figure takes the place of an amount filled in. */ if (o === S.add) { if (o.fresh && v !== 'del') o.text = ''; o.fresh = false; } if (S.sheet.type === 'move') { if (!o.typed && v !== 'del') o.text = ''; o.typed = true; } if (o === S.sheet && o.text === null) o.text = v === 'del' ? entry(Math.max(0, o.base)) : ''; const was = cents(o.text), next = v === 'del' ? Math.floor(was / 10) : Number(was + v); if (v === 'del' || next <= 999999999) o.text = entry(next); },
   add() { newAdd(); }, keys() { S.add.keys = !S.add.keys; }, dir(v) { S.add.in = v === 'in'; if (!S.add.in && S.add.cat === 'un') S.add.cat = null; },
   field(v) { S.sheet = { type: 'pick', kind: v, for: 'add', title: v[0].toUpperCase() + v.slice(1), search: v === 'payee' || v === 'category', un: S.add.in, spend: true, sug: S.add.sug }; },
   transfer() { S.sheet = { type: 'pick', kind: 'transfer', for: 'add', title: 'Transfer or payment' }; },
@@ -480,11 +506,11 @@ const DO = {
     else if (p.for === 'txn') { S.sheet = null; DO.give(p.id, v); }
     else if (p.for === 'line') { const a = S.add; a.lines[p.at].cat = v; S.sheet = { type: 'split', on: a.lines[p.at].text === null ? -1 : p.at, fresh: true }; }
     else { const a = S.add, to = (p.kind === 'payee' || p.kind === 'transfer') && xferTo(a.acct).find(x => xferText(a.acct, x.name, a.in) === v); if (to) { Object.assign(a, { to: to.name, payee: '', cat: null, sug: [], lines: null }); } else if (p.kind === 'payee') { a.to = null; a.payee = v; a.sug = (PAYEES.find(x => x[0] === v) || [0, []])[1]; if (a.sug[0]) a.cat = a.sug[0]; } else a[{ category: 'cat', account: 'acct', date: 'date' }[p.kind]] = v; if (a.to && !xferTo(a.acct).some(x => x.name === a.to)) a.to = null; S.sheet = { type: 'add' }; } },
-  close() { const p = S.sheet; if (p.type === 'split') S.add.lines = JSON.parse(S.add.was); S.sheet = p.type === 'split' ? { type: 'add' } : p.type !== 'pick' ? null : p.for === 'add' ? { type: 'add' } : p.for === 'txn' ? null : p.for === 'line' ? { type: 'split', on: -1 } : { type: 'move' }; },
+  close() { const p = S.sheet; if (p.type === 'split') S.add.lines = JSON.parse(S.add.was); S.sheet = p.type === 'recent' ? (DO.open(p.id), S.sheet) : p.type === 'split' ? { type: 'add' } : p.type !== 'pick' ? null : p.for === 'add' ? { type: 'add' } : p.for === 'txn' ? null : p.for === 'line' ? { type: 'split', on: -1 } : { type: 'move' }; },
 };
 function jump(id) {
   S = START(); S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0); at = id; clearTimeout(timer);
-  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (['payees', 'transferlist', 'transfer', 'payment'].includes(id)) { newAdd(); if (id === 'payees') DO.field('payee'); if (id === 'transferlist') DO.transfer(); if (id === 'transfer') Object.assign(S.add, { to: 'Bills account', text: '600' }); if (id === 'payment') Object.assign(S.add, { to: 'Credit card', text: '1284.55' }); } if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.was = 'null'; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1; if (id === 'code') S.sign = 'code'; if (id === 'web' || id === 'weboff') S.sign = id; if (id.startsWith('web')) S.web = true; if (id === 'webmenu') DO.menu();
+  if (id === 'category') DO.open('groceries'); if (id === 'short') DO.open('household'); if (id === 'snoozed') { cat('water').snoozed = true; S.open = true; DO.open('water'); } if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (['payees', 'transferlist', 'transfer', 'payment'].includes(id)) { newAdd(); if (id === 'payees') DO.field('payee'); if (id === 'transferlist') DO.transfer(); if (id === 'transfer') Object.assign(S.add, { to: 'Bills account', text: '600' }); if (id === 'payment') Object.assign(S.add, { to: 'Credit card', text: '1284.55' }); } if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.was = 'null'; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1; if (id === 'code') S.sign = 'code'; if (id === 'web' || id === 'weboff') S.sign = id; if (id.startsWith('web')) S.web = true; if (id === 'webmenu') DO.menu();
   draw();
 }
 document.addEventListener('click', e => {
