@@ -273,6 +273,43 @@ describe('what was typed in the account dialog, after connecting a bank from it'
     expect(box('Name').value).toBe('Typed late');
     expect(box('Kind of account').value).toBe('credit');
   });
+
+  it.each(['Add account', 'Cancel'])('is not kept, and the page not left, when %s was pressed before Connect answered', async (press) => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    server.budget.connectBank = async () => { await held; return { authorizationUrl: OPENFEED }; };
+    openApp(PAGE);
+    await add();
+    enter('Name', 'Holiday money');
+    enter('Balance today', '120.50');
+    try {
+      choose('Connect a bank…');
+      fireEvent.click(screen.getByRole('button', { name: press }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    } finally { await act(async () => { release(); await held; }); }
+    expect(server.left).toEqual([]);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(created).toHaveLength(press === 'Cancel' ? 0 : 1);
+  });
+
+  it('is not kept while a save is on its way, and a refused save leaves the dialog able to connect', async () => {
+    let refuse: () => void = () => undefined, release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    server.budget.connectBank = async () => { await held; return { authorizationUrl: OPENFEED }; };
+    server.budget.createAccount = () => new Promise((_, no) => { refuse = () => no(new ApiError(409, 'No.')); });
+    openApp(PAGE);
+    await add();
+    enter('Name', 'Holiday money');
+    choose('Connect a bank…');
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+    await act(async () => { release(); await held; });
+    expect(server.left).toEqual([]);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    act(() => refuse());
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Add account' }) as HTMLButtonElement).disabled).toBe(false));
+    choose('Connect a bank…');
+    await waitFor(() => expect(server.left).toHaveLength(1));
+  });
 });
 
 describe('the kept copy of the account dialog', () => {

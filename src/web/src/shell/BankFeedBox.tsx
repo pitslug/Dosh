@@ -52,8 +52,11 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
   /** A linked account's start date, which Save moves earlier when it was changed. */
   ownStart?: string;
   onOwnStart?: (start: string) => void;
-  /** The page is about to go to openfeed, to come back to `target`'s dialog: the last moment to keep what was typed. */
-  onLeave: (target: FeedFor) => void;
+  /**
+   * The page is about to go to openfeed, to come back to `target`'s dialog: the last moment to keep what was typed. False
+   * when it may no longer go, because the dialog has closed or is being saved.
+   */
+  onLeave: (target: FeedFor) => boolean;
 }) {
   const { pathname } = useLocation();
   const view = account?.bankFeed ?? null;
@@ -87,8 +90,8 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
         setConnecting(false);
         return;
       }
-      onLeave(target);
-      leaveFor(authorizationUrl);
+      if (onLeave(target)) leaveFor(authorizationUrl);
+      else setConnecting(false);
     } catch (e) {
       onError(errorText(e));
       setConnecting(false);

@@ -123,6 +123,7 @@ export const SNOOZE_TEXT = {
   status: (month: string) => `Snoozed for ${month}`,
   snoozed: (name: string, month: string) => `${name} is snoozed for ${month}`,
   unsnoozed: (name: string) => `${name} is no longer snoozed`,
+  onWay: (name: string) => `The last change to ${name} is still being saved.`,
 } as const;
 
 /** The side panel's dot: an account's transactions waiting for approval or a category (the server's attentionCount). */

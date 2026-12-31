@@ -238,6 +238,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .tile.sel { border-color: var(--mode); box-shadow: 0 0 0 2px var(--mode); }
 .tile .big { font: 700 calc(24px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; }
 .tile.over .big { color: var(--over); } .tile.short .big { color: var(--short); }
+.tile.snoozed .big { color: var(--muted); } .tile.snoozed .meter i { background: var(--muted); }
 .tile .meter { height: 8px; background: var(--paper); border-radius: 4px; overflow: hidden; margin-top: auto; }
 .tile .meter i { display: block; height: 100%; background: var(--mode); }
 .tile.short .meter i { background: var(--short); } .tile.over .meter i { background: var(--over); }

@@ -9,7 +9,7 @@ vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).s
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { openApp } = await import('../../testApp');
-const { findCategory } = await import('../../budget/logic');
+const { findCategory, maySnooze } = await import('../../budget/logic');
 const { formatMoney } = await import('../../money');
 const { ApiError } = await import('../../api/api');
 
@@ -104,15 +104,51 @@ describe('Snooze', () => {
   });
 
   it('leaves a snoozed category out of Fund underfunded and Fund until next pay', async () => {
-    const short = (await leaves()).filter((c) => c.figures.underfundedCents > 0);
-    const first = short[0];
-    if (!first) throw new Error('Nothing is short in the invented budget.');
+    // One that both of them fund while it is not snoozed, taken from a server of its own.
+    const other = createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET_ID);
+    const untilPay = (await other.fundUntilPay('2026-12', 'now', true)).funded.map((f) => f.categoryId);
+    const first = (await leaves()).find((c) => c.figures.underfundedCents > 0 && untilPay.includes(c.id));
+    if (!first) throw new Error('Nothing in the invented budget is funded by both.');
     await home().snoozeNeed('2026-12', first.id, true);
     const pay = await home().fundUntilPay('2026-12', 'now', true);
-    expect(pay.funded.map((f) => f.categoryId)).not.toContain(first.id);
+    expect(pay.funded.map((f) => f.categoryId)).toEqual(untilPay.filter((id) => id !== first.id));
     const all = await home().fundUnderfunded('2026-12', undefined, 'month', 'now', true);
     expect(all.funded.map((f) => f.categoryId)).not.toContain(first.id);
     expect(findCategory(all.month.groups, first.id)?.figures.snoozedCents).toBeGreaterThan(0);
+  });
+
+  it('in another month is a press of its own while the first is on its way; the same month again says it is being saved', async () => {
+    const c = await aShort();
+    const panel = await select(c.name);
+    const real = home().snoozeNeed.bind(home());
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const spy = vi.spyOn(home(), 'snoozeNeed').mockImplementation(async (...args) => { await held; return real(...args); });
+    try {
+      fireEvent.click(within(panel).getByRole('button', { name: 'Snooze' }));
+      fireEvent.click(within(panel).getByRole('button', { name: 'Snooze' }));
+      expect(toast()).toBe(`The last change to ${c.name} is still being saved.`);
+      expect(spy).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+      await waitFor(() => expect(within(screen.getByRole('complementary', { name: `About ${c.name}` })).getByRole('heading', { name: 'January' })).toBeTruthy());
+      fireEvent.click(within(screen.getByRole('complementary', { name: `About ${c.name}` })).getByRole('button', { name: 'Snooze' }));
+      expect(spy.mock.calls.map((x) => x[0])).toEqual(['2026-12', '2027-01']);
+    } finally { release(); }
+    await waitFor(async () => expect((await month('2027-01')).groups.flatMap((g) => g.categories).find((x) => x.id === c.id)?.figures.snoozedCents).toBeGreaterThan(0));
+  });
+
+  it('greys a Board tile, and is not offered on the buffer in effect', async () => {
+    const c = await aShort();
+    await home().snoozeNeed('2026-12', c.id, true);
+    open('board');
+    const tile = (await screen.findByText(c.name, { selector: '.tile *' })).closest('.tile') as HTMLElement;
+    expect(tile.className).toContain('snoozed');
+    const data = await month(), buffer = data.buffer;
+    if (!buffer?.inEffect) throw new Error('The invented budget has no buffer in effect.');
+    const b = findCategory(data.groups, buffer.categoryId) as Found;
+    expect(b.figures.underfundedCents).toBeGreaterThan(0);
+    expect(maySnooze(data, b)).toBe(false);
+    expect(maySnooze({ ...data, buffer: null }, b)).toBe(true);
   });
 
   it('says what a snooze does not change on a need by a date', async () => {

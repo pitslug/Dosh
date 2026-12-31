@@ -77,14 +77,13 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const [initialFeedStart] = useState(() => toIso(today()));
   const [feedStart, setFeedStart] = useState(kept?.feedStart ?? initialFeedStart);
   // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
-  const [initialOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
-  const [ownStart, setOwnStart] = useState((account?.bankFeed && kept?.ownStart) ?? initialOwnStart);
+  const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
   // What was typed as it is now, for the moment the page leaves for openfeed: that comes after Connect has answered, and the
   // person may have typed on meanwhile.
   const typed = useRef<KeptForm>({ form: {} });
   typed.current = {
     form: changedFields(initial, f),
-    ...(feedStart !== initialFeedStart ? { feedStart } : {}), ...(ownStart !== initialOwnStart ? { ownStart } : {}),
+    ...(feedStart !== initialFeedStart ? { feedStart } : {}),
   };
   const [feedError, setFeedError] = useState('');
   // The bank accounts are read live from openfeed, so only when wanted: at once for a new account or on return from
@@ -99,6 +98,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     return () => clearTimeout(t);
   }, [waitingForBank]);
   const [busy, setBusy] = useState(false);
+  const busyNow = useRef(busy);
+  busyNow.current = busy;
   const [loanOpen, setLoanOpen] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
@@ -313,7 +314,12 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
           <BankFeedBox budgetId={budgetId} choices={choices} loading={listLoading} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' || group === 'loan' ? group : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
             feedReturn={feedReturn} chosen={chosen} waiting={waiting} ownStart={ownStart} onOwnStart={setOwnStart}
-            onLeave={(leftFor) => keepForm(budgetId, leftFor, typed.current)} />
+            onLeave={(leftFor) => {
+              // Closed, or being saved: leaving would lose the answer, and coming back would offer the finished form again.
+              if (!mounted.current || busyNow.current) return false;
+              keepForm(budgetId, leftFor, typed.current);
+              return true;
+            }} />
         )}
 
         {!isNew && group !== 'tracking' && account.balanceCents !== 0 && !account.isClosed && (

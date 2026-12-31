@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cadenceText, dueText, whyText, type TextContext } from './text';
+import { cadenceText, dueText, snoozeNote, whyText, type TextContext } from './text';
 import type { Account, BudgetBill, BudgetCategory, Figures, ScheduledItem } from '../api/types';
 
 const fig = (over: Partial<Figures> = {}): Figures => ({
@@ -55,6 +55,17 @@ describe('cadenceText', () => {
     expect(dueText(cat({ bill: bill({ dueDate: '2027-01-19', nextDue: '2026-12-15' }) }))).toBe('Due 19 January');
     expect(dueText(cat({ bill: bill({ dueDate: null }) }))).toBe('');
     expect(dueText(cat({}))).toBe('');
+  });
+
+  it('says what a snooze leaves as it is: a date still to come, more to ask later, and never a date that has passed', () => {
+    const note = (over: Partial<BudgetBill>, month = '2026-12') => snoozeNote(cat({ bill: bill(over) }), month);
+    expect(note({ dueDate: '2026-12-19', nextDue: '2026-12-19' })).toBe('It is still due 19 December.');
+    expect(note({ dueDate: '2027-01-19', nextDue: '2026-12-19' }, '2027-01')).toBe('It is still due 19 January.');
+    expect(note({ dueDate: '2026-12-05', nextDue: '2027-01-05' })).toBe('');
+    expect(note({ dueDate: '2026-12-05', nextDue: null })).toBe('');
+    expect(note({ dueDate: '2027-02-15', nextDue: '2027-02-15' })).toBe('The months left will ask for more.');
+    expect(note({ dueDate: null })).toBe('');
+    expect(snoozeNote(cat({}), '2026-12')).toBe('');
   });
 });
 

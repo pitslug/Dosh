@@ -50,9 +50,16 @@ export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
 /** "Due 19 January": the viewed month's due date from the server (SPEC 4.15), or nothing. */
 export const dueText = (c: BudgetCategory): string => (c.bill?.dueDate ? `Due ${dayMonth(c.bill.dueDate)}` : '');
 
-/** What a snooze does not change for a need by a date (SPEC 4.47); nothing for any other need. */
-export const snoozeNote = (c: BudgetCategory, month: IsoMonth): string =>
-  !c.bill?.dueDate ? '' : c.bill.dueDate.startsWith(month) ? `It is still due ${dayMonth(c.bill.dueDate)}.` : 'The months left will ask for more.';
+/**
+ * What a snooze does not change for a need by a date (SPEC 4.47); nothing for any other need. Nothing either once the
+ * month's date has passed (`dueDate` before the need's next date, or no next date left): nothing is ever overdue.
+ */
+export function snoozeNote(c: BudgetCategory, month: IsoMonth): string {
+  const { dueDate = null, nextDue = null } = c.bill ?? {};
+  if (!dueDate) return '';
+  if (!dueDate.startsWith(month)) return 'The months left will ask for more.';
+  return nextDue !== null && dueDate >= nextDue ? `It is still due ${dayMonth(dueDate)}.` : '';
+}
 
 /**
  * The explain panel's sentence for a need by a date, built only from the server's fields (SPEC 4.15): "$280.00 of $420.00
