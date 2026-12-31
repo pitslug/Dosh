@@ -12,6 +12,7 @@ vi.mock('../../api', async (importOriginal) => (await import('../../testApi')).s
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { openApp } = await import('../../testApp');
+const { ApiError } = await import('../../api');
 
 const WRITES: ReadonlySet<keyof BudgetApi> = new Set(['createTransaction', 'updateTransaction'] as const);
 let writes: { method: keyof BudgetApi; args: unknown[] }[] = [];
@@ -356,6 +357,49 @@ describe('a save still on its way', () => {
       await screen.findByText('Saved');
       expect(screen.getByRole<HTMLInputElement>('textbox', { name: /^Amount out, Corner Fruit Shop/ }).value).toBe('35.00');
     } finally { release(); }
+  });
+
+  it('leaves its calendar, its split lines and the focus as they were, and a held Ctrl+Enter sends it once', async () => {
+    const release = holdSave();
+    try {
+      await open(); await add();
+      type(payee(), 'Fig and Olive');
+      await chooseFrom(boxNamed('combobox', 'Category'), 'Split');
+      type(out(), '12.50');
+      const removes = () => screen.getAllByRole('button', { name: /^Remove/ });
+      await waitFor(() => expect(removes().length).toBeGreaterThan(0));
+      await chooseFrom(screen.getByRole('combobox', { name: 'Category, line 1' }), 'Living: Groceries');
+      type(screen.getByRole('textbox', { name: 'Amount out, line 1' }), '12.50');
+      const drawn = removes().length;
+      act(() => date().focus());
+      const day = () => date().getAttribute('aria-activedescendant');
+      const was = day();
+      expect(was).not.toBeNull();
+      expect(fireEvent.keyDown(date(), { key: 'Enter', ctrlKey: true })).toBe(false);
+      await waitFor(() => expect(reached).toBe(true));
+      fireEvent.keyDown(date(), { key: 'ArrowRight' });
+      expect(day()).toBe(was);
+      fireEvent.click(removes()[0] as HTMLElement);
+      fireEvent.click(button('Add line'));
+      expect(removes()).toHaveLength(drawn);
+      expect(document.activeElement).toBe(date());
+    } finally { release(); }
+    await landed('Fig and Olive');
+    expect(writes).toHaveLength(1);
+  });
+
+  it('with Ctrl+Enter still held, a refused row is not sent again and again', async () => {
+    server.api = replacing(server.api, (method) => (method !== 'createTransaction' ? undefined : (...args) => {
+      writes.push({ method, args });
+      return Promise.reject(new ApiError(409, 'Refused for the test'));
+    }));
+    await open(); await add();
+    await fill('Fig and Olive', '12.50');
+    fireEvent.keyDown(out(), { key: 'Enter', ctrlKey: true });
+    await screen.findByText('Refused for the test');
+    expect(fireEvent.keyDown(out(), { key: 'Enter', ctrlKey: true, repeat: true })).toBe(false);
+    await settled();
+    expect(writes).toHaveLength(1);
   });
 
   it('that is then refused gives the row back as it was sent: what was typed meanwhile is in no box and no list', async () => {

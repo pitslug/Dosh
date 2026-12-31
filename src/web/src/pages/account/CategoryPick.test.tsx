@@ -17,7 +17,7 @@ const { CategoryPick } = await import('./CategoryPick');
 const { categoryOptions, pickOptions } = await import('./categoryOptions');
 const { entryOptions } = await import('../../register/entry');
 
-const WRITES: ReadonlySet<keyof BudgetApi> = new Set(['updateTransaction', 'bulkTransactions'] as const);
+const WRITES: ReadonlySet<keyof BudgetApi> = new Set(['updateTransaction', 'bulkTransactions', 'deleteTransaction'] as const);
 let writes: { method: keyof BudgetApi; args: unknown[] }[] = [];
 let groups: CategoryGroup[] = [];
 beforeEach(async () => {
@@ -150,6 +150,23 @@ describe('a box whose choice is written at once', () => {
     type(box, 'grocries');
     expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false);
     expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false);
+  });
+});
+
+describe('All accounts’ date filters', () => {
+  it('keep their own Enter, so it never answers a question asked in the bar above, and take the date typed', async () => {
+    openApp(`/b/${FIXTURE_BUDGET_ID}/accounts/all`);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    await screen.findByRole('alertdialog');
+    const from = screen.getByRole<HTMLInputElement>('combobox', { name: 'From' });
+    fireEvent.focus(from);
+    fireEvent.keyDown(from, { key: 'Escape' });
+    type(from, '01/12/2026');
+    expect(fireEvent.keyDown(from, { key: 'Enter' })).toBe(false);
+    // The filter took it: its Clear is there.
+    expect(await screen.findByRole('button', { name: 'Clear the from filter' })).toBeTruthy();
+    expect(writes).toEqual([]);
   });
 });
 

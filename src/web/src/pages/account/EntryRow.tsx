@@ -379,11 +379,13 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     if (line) setFocusTo({ after: lineBox(line.key, 'category') });
   }
   function addLine() {
+    if (saving.current) return;
     const line = newLine();
     edit((prev) => ({ ...prev, lines: [...prev.lines, line] }));
     setFocusTo(lineBox(line.key, 'category'));
   }
   function removeLine(i: number) {
+    if (saving.current) return;
     // The focus goes to the line that takes its place, or to Add line after the last.
     const next = f.lines[i + 1];
     edit((prev) => ({ ...prev, lines: prev.lines.filter((_, j) => j !== i) }));
@@ -437,6 +439,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       { payees: payeeOpts, payeeMustExist: storedTransfer, today: today() });
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
+    // The question this Save asks, if any, is its own: one still up from the last would hide a refusal.
+    setMoveAsk(null);
     setSaving(true);
     const refused = (text: string) => setProblem({ text });
     // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides), and
@@ -525,7 +529,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.defaultPrevented) return;
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setSaveSoon((n) => n + 1); return; }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!e.repeat) setSaveSoon((n) => n + 1); return; }
     if (e.key === 'Escape') { e.preventDefault(); onDone(); return; }
     if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
     e.preventDefault();

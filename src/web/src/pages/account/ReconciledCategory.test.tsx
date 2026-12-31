@@ -71,6 +71,21 @@ describe('a reconciled row in the account register', () => {
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved. Allocations moved.'));
   });
 
+  it('a Save refused while the question is up takes the question away and says why', async () => {
+    let refuse = false;
+    server.api = replacing(server.api, (method, real) => (method !== 'previewTransactionMoves' ? undefined
+      : (...args) => (refuse ? Promise.reject(new ApiError(409, 'Refused for the test')) : real(...args))));
+    open();
+    clickTwice((await grocer()).cells[4] as HTMLElement);
+    fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await moves();
+    refuse = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Refused for the test')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Move past allocations too?' })).toBeNull();
+  });
+
   it('takes the question away when the row is changed, and asks again on Save; a double click answers nothing, and Cancel sends nothing', async () => {
     open();
     clickTwice((await grocer()).cells[4] as HTMLElement);
