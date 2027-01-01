@@ -92,6 +92,7 @@ tr.child td:first-child { padding-left: 40px; }
 .pill { display: inline-block; min-width: 92px; text-align: right; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
 .pill.ok { background: var(--now-bg); color: var(--ok); } .pill.short { background: var(--short-bg); color: var(--short); }
 .pill.over { background: var(--over-bg); color: var(--over); } .pill.none { color: var(--muted); }
+.pill.snoozed { background: var(--paper); color: var(--muted); font-weight: 500; }
 /* A category that holds nothing, with nothing wrong: grey, because $0.00 is neither good nor bad news (owner, 3 December 2026). */
 /* Nothing held and nothing wrong (owner, 8 December 2026): clearly quieter than the coloured pills: no fill, a faint outline,
    muted words (--muted on white is 5.5:1, AA) and a regular weight. */
@@ -237,6 +238,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .tile.sel { border-color: var(--mode); box-shadow: 0 0 0 2px var(--mode); }
 .tile .big { font: 700 calc(24px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; }
 .tile.over .big { color: var(--over); } .tile.short .big { color: var(--short); }
+.tile.snoozed .big { color: var(--muted); } .tile.snoozed .meter i { background: var(--muted); }
 .tile .meter { height: 8px; background: var(--paper); border-radius: 4px; overflow: hidden; margin-top: auto; }
 .tile .meter i { display: block; height: 100%; background: var(--mode); }
 .tile.short .meter i { background: var(--short); } .tile.over .meter i { background: var(--over); }

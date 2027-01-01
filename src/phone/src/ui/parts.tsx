@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { errorText } from '../../../web/src/api/api';
-import type { Figures } from '../../../web/src/api/types';
 import { availableClass } from '../../../web/src/budget/logic';
 import { formatMoney } from '../../../web/src/money';
 import { CANT_REACH } from '../refused';
@@ -61,20 +60,20 @@ export function Button({ label, onPress, ghost = false, busy = false, off = fals
   return (
     <Pressable accessibilityRole="button" {...stateOf({ busy, disabled: busy || off })} disabled={busy || off} onPress={onPress}
       style={({ pressed }) => [s.button, dark && s.dark, ghost && (dark ? s.darkGhost : s.ghost), off && s.off, (pressed || busy) && s.dim, style]}>
-      <T face="bold" size={dark ? 17 : 16} color={off ? '#52636a' : ghost === dark ? '#fff' : C.ink}>{label}</T>
+      <T face="bold" size={dark ? 17 : 16} color={off ? '#52636a' : ghost === dark ? '#fff' : C.ink} style={{ textAlign: 'center' }}>{label}</T>
     </Pressable>
   );
 }
 
-const PILL = { ok: [C.nowBg, C.okInk], short: [C.shortBg, C.short], over: [C.overBg, C.over], zero: ['transparent', C.muted] } as const;
-const SAID: Record<string, string> = { over: ', overspent', short: ', short' };
+const PILL = { snoozed: [C.paper, C.muted], ok: [C.nowBg, C.okInk], short: [C.shortBg, C.short], over: [C.overBg, C.over], zero: ['transparent', C.muted] } as const;
+const SAID: Record<string, string> = { over: ', overspent', short: ', short', snoozed: ', snoozed' };
 /** A category's Available, coloured as the website's: the state is also read out. */
-export function Pill({ figures }: { figures: Pick<Figures, 'availableCents' | 'status'> }) {
-  const kind = availableClass(figures) as keyof typeof PILL;
-  const money = formatMoney(figures.availableCents);
+export function Pill({ category }: { category: Parameters<typeof availableClass>[0] }) {
+  const kind = availableClass(category) as keyof typeof PILL;
+  const money = formatMoney(category.figures.availableCents);
   return (
     <View style={[s.pill, { backgroundColor: PILL[kind][0] }, kind === 'zero' && s.zero]}>
-      <T face={kind === 'zero' ? 'body' : 'bold'} color={PILL[kind][1]} accessibilityLabel={money + (SAID[kind] ?? '')}>{money}</T>
+      <T face={kind === 'zero' ? 'body' : kind === 'snoozed' ? 'medium' : 'bold'} color={PILL[kind][1]} accessibilityLabel={money + (SAID[kind] ?? '')}>{money}</T>
     </View>
   );
 }

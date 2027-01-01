@@ -64,7 +64,9 @@ export function useTurnedMonth(own: IsoMonth): [IsoMonth, (to: IsoMonth) => void
   return [turned ?? own, useCallback((to) => setTurned(to === own ? null : to), [own])];
 }
 
-export interface Said { text: string; undo?: { budgetId: Id; stepId: Id } }
+/** What Undo sends: the change's step or, for one that is no step (a snooze), whatever puts it back. A repeat of either changes nothing. */
+export type Undo = { budgetId: Id } & ({ stepId: Id } | { ask: () => Promise<unknown> });
+export interface Said { text: string; undo?: Undo }
 export interface Signed {
   api: Api;
   me: Me;
@@ -141,8 +143,13 @@ export const NO_ANSWER = 'No answer from your server. Check your budget before t
 export const NO_ANSWER_ROWS = 'No answer from your server. Check the list before saving again.';
 export const STILL_SAVING = 'Your last change is still being saved.';
 
-/** What a write answered: the month as it now stands, when it gives one, the words for it, and its undo step. */
-export interface Done { month?: BudgetMonth; words: string; stepId: Id | null }
+/**
+ * What a write answered: the month as it now stands, when it gives one, the words for it (null where the page it leaves open says
+ * enough), and its undo step, or `undo` for a change that is no step.
+ */
+export interface Done { month?: BudgetMonth; words: string | null; stepId: Id | null; undo?: () => Promise<unknown> }
+const saidOf = ({ words, stepId, undo }: Done, budgetId: Id): Said | null =>
+  (words === null ? null : { text: words, undo: stepId ? { budgetId, stepId } : undo && { budgetId, ask: undo } });
 
 /**
  * Sends a change of the budget on screen. One at a time for the person, whatever sheets come and go; the sheet it came from
@@ -171,7 +178,9 @@ export function useWrite(budgetId: Id, unanswered: string = NO_ANSWER) {
       const done = await ask();
       const { month } = done;
       void refreshAfterWrite(qc, budgetId, [keys.all(budgetId)], month && (() => qc.setQueryData(keys.month(budgetId, month.month), { ...month, undoStepId: null }))).catch(() => undefined).then(release);
-      say({ text: done.words, undo: done.stepId ? { budgetId, stepId: done.stepId } : undefined });
+      const said = saidOf(done, budgetId);
+      if (said) say(said);
+      if (here.current) setProblem(''); // a second press meanwhile may have been told to wait, on a sheet that stays open
       return here.current;
     } catch (e) {
       const refused = wasRefused(e);
@@ -226,15 +235,14 @@ export function useOneAtATime(qc: QueryClient, say: (said: Said) => void) {
         while (!gone.current && !hold()) await new Promise<void>((done) => { freed.current = done; });
         if (gone.current) return;
         const { budgetId: at, ids: rows, ask: sent } = next;
-        let said: Said;
+        let said: Said | null;
         try {
-          const done = await sent();
-          said = { text: done.words, undo: done.stepId ? { budgetId: at, stepId: done.stepId } : undefined };
+          said = saidOf(await sent(), at);
         } catch (e) {
           said = { text: wasRefused(e) ? e.message : NO_ANSWER_ROWS };
         }
         held.current = false;
-        say(said);
+        if (said) say(said);
         void refreshAfterWrite(qc, at, [keys.all(at)]).catch(() => undefined).then(() => { for (const id of rows) marked.current.delete(id); show(); });
       }
       running.current = false;
@@ -245,9 +253,9 @@ export function useOneAtATime(qc: QueryClient, say: (said: Said) => void) {
   return { saving, hold, free, going, inTurn, keep, drop };
 }
 
-/** Undoes one step, answering the words for it. A lost answer is asked again once: a repeat of an undo changes nothing (docs/SPEC.md 4.14). */
-export async function undoStep(api: Api, qc: QueryClient, undo: { budgetId: Id; stepId: Id }): Promise<string> {
-  const ask = () => api.forBudget(undo.budgetId).undoStep(undo.stepId);
+/** Undoes one change, answering the words for it. A lost answer is asked again once: a repeat of an undo changes nothing (docs/SPEC.md 4.14). */
+export async function undoStep(api: Api, qc: QueryClient, undo: Undo): Promise<string> {
+  const ask = () => ('stepId' in undo ? api.forBudget(undo.budgetId).undoStep(undo.stepId) : undo.ask());
   let words = 'Undone';
   try {
     await ask().catch((e: unknown) => { if (wasRefused(e)) throw e; return ask(); });

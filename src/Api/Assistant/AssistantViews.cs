@@ -17,7 +17,9 @@ public sealed record AssistantNeed(string Kind, long AmountCents, NeedMode? Mode
 
 public sealed record AssistantCategory(
     Guid Id, string Name, bool? Hidden, AssistantNeed? Need, long NeededCents, long AllocatedCents, long ActivityCents, long AvailableCents,
-    long UnderfundedCents, BudgetStatus Status, IReadOnlyList<AssistantCategory>? LineItems);
+    long UnderfundedCents, BudgetStatus Status, IReadOnlyList<AssistantCategory>? LineItems,
+    // What it would be underfunded by were its need not snoozed for the month (docs/SPEC.md 4.47); left out when nothing is snoozed.
+    long? SnoozedCents = null);
 
 public sealed record AssistantGroup(
     string Name, long NeededCents, long AllocatedCents, long ActivityCents, long AvailableCents, long UnderfundedCents, IReadOnlyList<AssistantCategory> Categories);
@@ -63,7 +65,8 @@ public sealed record AssistantBudget(
 
     private static AssistantCategory Category(BudgetCategoryView c, bool hidden) => new(
         c.Id, c.Name, c.IsHidden ? true : null, Need(c), c.Figures.MonthNeededCents, c.Figures.AllocatedCents, c.Figures.ActivityCents, c.Figures.AvailableCents,
-        c.Figures.UnderfundedCents, c.Figures.Status, c.Items.Count == 0 ? null : Shown(c.Items, hidden));
+        c.Figures.UnderfundedCents, c.Figures.Status, c.Items.Count == 0 ? null : Shown(c.Items, hidden),
+        c.Figures.SnoozedCents > 0 ? c.Figures.SnoozedCents : null);
 
     private static AssistantNeed? Need(BudgetCategoryView c) => c.Need is not { } need ? null
         : new AssistantNeed(need.Kind switch

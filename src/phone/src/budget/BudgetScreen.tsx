@@ -2,17 +2,18 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BudgetCategory, BudgetMonth, IsoMonth } from '../../../web/src/api/types';
-import { leaves, visibleGroups } from '../../../web/src/budget/logic';
+import { leaves, pillClass, visibleGroups } from '../../../web/src/budget/logic';
 import { addMonths, monthShortTitle, monthTitle } from '../../../web/src/dates';
 import { formatMoney } from '../../../web/src/money';
+import type { Sum } from '../amount';
 import { STILL_SAVING, useLast, useMonth, useSigned } from '../data';
 import { Heading, Icon, Pill, Row, Rows, Stale, T } from '../ui/parts';
 import { C } from '../ui/theme';
-import { AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, withEnds, type FundKind, type Move } from './sheets';
+import { AllocateSheet, AllocationCard, FundSheet, MoveSheet, moveOf, PickSheet, RecentSheet, withEnds, type FundKind, type Move } from './sheets';
 import { categoryOf, holdsMoney, startOfMove, UNALLOCATED } from './sides';
 import { monthBeside, underName } from './words';
 
-type Open = { at: 'category'; id: string } | { at: 'allocate' } | { at: 'fund'; kind: FundKind } | { at: 'move'; move: Move } | { at: 'pick'; end: 'from' | 'to'; move: Move };
+type Open = { at: 'category' | 'recent'; id: string; sum: Sum | null } | { at: 'allocate' } | { at: 'fund'; kind: FundKind } | { at: 'move'; move: Move } | { at: 'pick'; end: 'from' | 'to'; move: Move };
 
 /** What each category has in `month`, with everything that is done to it opening over the page. `onTurn` turns to another month
  * and `onMenu` opens the budgets. `tabs` is drawn at the page's foot, under its sheets. */
@@ -31,6 +32,7 @@ export function BudgetScreen({ month, onTurn, onMenu, tabs }: { month: IsoMonth;
   const kept = useLast(data);
   const shown = data ?? (read.isPending ? kept : undefined);
   const close = () => setOpen(null);
+  const card = (id: string) => setOpen({ at: 'category', id, sum: null });
   /** Opens what moves money, unless the last change is still on its way. */
   const toChange = (act: () => void) => { if (saving) say({ text: STILL_SAVING }); else act(); };
   const toMove = (title: string, c: BudgetCategory) => data && setOpen({ at: 'move', move: moveOf(title, startOfMove(data, c)) });
@@ -85,8 +87,8 @@ export function BudgetScreen({ month, onTurn, onMenu, tabs }: { month: IsoMonth;
             <View key={g.id}>
               <Heading>{g.name}</Heading>
               <Rows>{g.categories.map((c, i) => (!holdsMoney(shown!, c.id)
-                ? <Parent key={c.id} data={shown!} waiting={!data} category={c} first={i === 0} open={unfolded.has(c.id)} onFold={() => fold(c.id)} onOpen={(id) => setOpen({ at: 'category', id })} />
-                : <Line key={c.id} data={shown!} waiting={!data} category={c} first={i === 0} onOpen={(id) => setOpen({ at: 'category', id })} />))}</Rows>
+                ? <Parent key={c.id} data={shown!} waiting={!data} category={c} first={i === 0} open={unfolded.has(c.id)} onFold={() => fold(c.id)} onOpen={card} />
+                : <Line key={c.id} data={shown!} waiting={!data} category={c} first={i === 0} onOpen={card} />))}</Rows>
             </View>
           ))}
           {data && groups.length === 0 && <T color={C.muted} style={s.empty}>There is nothing to budget yet. Add categories on the website.</T>}
@@ -101,9 +103,12 @@ export function BudgetScreen({ month, onTurn, onMenu, tabs }: { month: IsoMonth;
 
 function Over({ data, open, setOpen, close, toMove }: { data: BudgetMonth; open: Open; setOpen: (o: Open | null) => void; close: () => void; toMove: (title: string, c: BudgetCategory) => void }) {
   switch (open.at) {
-    case 'category': {
-      const c = categoryOf(data, { id: open.id });
-      return c ? <CategoryCard data={data} category={c} onClose={close} onMove={() => toMove('Move money', c)} /> : <Gone then={close} />;
+    case 'category':
+    case 'recent': {
+      const c = categoryOf(data, open);
+      if (!c || !holdsMoney(data, c.id)) return <Gone then={close} />;
+      if (open.at === 'recent') return <RecentSheet category={c} onClose={() => setOpen({ ...open, at: 'category' })} />;
+      return <AllocationCard data={data} category={c} sum={open.sum} onChange={(sum) => setOpen({ ...open, sum })} onClose={close} onMove={() => toMove('Move money', c)} onRecent={() => setOpen({ ...open, at: 'recent' })} />;
     }
     case 'allocate':
       return <AllocateSheet data={data} onClose={close} onAsk={(kind) => setOpen({ at: 'fund', kind })} onOne={() => setOpen({ at: 'move', move: moveOf('Allocate', { from: UNALLOCATED, to: null }) })} />;
@@ -118,7 +123,7 @@ function Over({ data, open, setOpen, close, toMove }: { data: BudgetMonth; open:
   }
 }
 
-/** The category on screen was hidden or deleted elsewhere: its card closes. */
+/** The category on screen was hidden or deleted elsewhere, or now holds line items: its card closes. */
 function Gone({ then }: { then: () => void }) {
   const done = useRef(then);
   useEffect(() => { done.current(); }, []);
@@ -127,14 +132,14 @@ function Gone({ then }: { then: () => void }) {
 
 /** What is at a category's right and under its name belongs to the month: both are left empty while another is read (`waiting`). */
 function Line({ data, waiting, category: c, first, inset, onOpen }: { data: BudgetMonth; waiting: boolean; category: BudgetCategory; first?: boolean; inset?: number; onOpen: (id: string) => void }) {
-  return <Row name={c.name} sub={waiting ? ' ' : underName(data, c)} first={first} inset={inset} right={waiting ? undefined : <Pill figures={c.figures} />} onPress={waiting ? undefined : () => onOpen(c.id)} />;
+  return <Row name={c.name} sub={waiting ? ' ' : pillClass(c) === 'snoozed' ? 'Snoozed' : underName(data, c)} first={first} inset={inset} right={waiting ? undefined : <Pill category={c} />} onPress={waiting ? undefined : () => onOpen(c.id)} />;
 }
 
 /** A category that only adds up its line items: it opens to show them and has no card. Its figures are the server's. */
 function Parent({ data, waiting, category: c, first, open, onFold, onOpen }: { data: BudgetMonth; waiting: boolean; category: BudgetCategory; first: boolean; open: boolean; onFold: () => void; onOpen: (id: string) => void }) {
   return (
     <>
-      <Row first={first} expanded={open} onPress={onFold} sub={waiting ? ' ' : underName(data, c)} right={waiting ? undefined : <Pill figures={c.figures} />}
+      <Row first={first} expanded={open} onPress={onFold} sub={waiting ? ' ' : underName(data, c)} right={waiting ? undefined : <Pill category={c} />}
         name={<View style={s.parent}><T face="bold">{c.name}</T><View style={open && { transform: [{ rotate: '90deg' }] }}><Icon name="right" size={16} /></View></View>} />
       {open && c.items.map((i) => <Line key={i.id} data={data} waiting={waiting} category={i} inset={22} onOpen={onOpen} />)}
     </>

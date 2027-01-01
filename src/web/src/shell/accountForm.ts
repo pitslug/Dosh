@@ -1,4 +1,6 @@
-import type { AccountGroup, LoanFrequency, LoanTerms, LoanTermsRequest } from '../api/types';
+import type { Account, AccountGroup, LoanFrequency, LoanTerms, LoanTermsRequest } from '../api/types';
+import { takesBankFeed } from '../bankFeed/logic';
+import type { ACCOUNT_KIND_OPTIONS } from '../labels';
 import { centsToEntry, parseAmountEntry, parseRateBasisPoints } from '../money';
 
 /**
@@ -24,6 +26,37 @@ export function loanFields(loan: LoanTerms | null | undefined, rateFrom = ''): L
     repay: loan ? centsToEntry(loan.repaymentCents) : '', every: loan?.frequency ?? 'monthly',
     nextDue: loan?.nextDue ?? '', offset: loan?.offsetAccountId ?? '',
   };
+}
+
+export type Kind = (typeof ACCOUNT_KIND_OPTIONS)[number]['value'];
+const TRACKING: readonly string[] = ['property', 'super', 'investment', 'other'];
+export const groupOf = (k: Kind): AccountGroup => (TRACKING.includes(k) ? 'tracking' : (k as AccountGroup));
+
+/** The account dialog's form. */
+export interface Form extends LoanFields {
+  name: string; kind: Kind; amount: string; asAt: string;
+  inCredit: boolean;
+}
+/** The fields of the form a person changed. `rateFrom` has no box in the account dialog. */
+export type ChangedForm = Partial<Omit<Form, 'rateFrom'>>;
+
+/** The fields that differ from how the form started: what the dialog keeps while the browser is away at openfeed. */
+export function changedFields(initial: Form, f: Form): ChangedForm {
+  const { rateFrom: _unused, ...fields } = f;
+  void _unused;
+  return Object.fromEntries(Object.entries(fields).filter(([k, v]) => initial[k as keyof Form] !== v));
+}
+
+/**
+ * The form as it starts now, with the fields changed before a trip to openfeed laid over it (docs/SPEC.md 4.18), so one that
+ * was not touched shows, and sends, what the account holds now. The kind is a new account's own from the return's address;
+ * an existing account's is laid over only while it may still change, and to one that takes a feed, or the box come back to
+ * would not be there.
+ */
+export function withChanged(initial: Form, changed: ChangedForm | undefined, account: Account | undefined): Form {
+  const { kind, ...rest } = changed ?? {};
+  const takesKind = kind !== undefined && account !== undefined && !account.hasTransactions && takesBankFeed(groupOf(kind));
+  return { ...initial, ...rest, ...(takesKind ? { kind } : {}) };
 }
 
 /**

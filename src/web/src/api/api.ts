@@ -263,6 +263,8 @@ export interface BudgetApi {
   // 4.6 Budget
   getBudget(month: IsoMonth, scale: Scale, mode: Mode): Promise<BudgetMonth>;
   setAllocation(month: IsoMonth, categoryId: Id, allocatedCents: number, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
+  /** Snoozes a category's need for the month named, or ends the snooze (SPEC 4.47). Moves no money and is no undo step. */
+  snoozeNeed(month: IsoMonth, categoryId: Id, snoozed: boolean, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
   /** Moves money between two categories, or one and Unallocated, in the month named: one undo step. Never refused for want of money. */
   moveMoney(month: IsoMonth, body: MoveRequest, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
   /**

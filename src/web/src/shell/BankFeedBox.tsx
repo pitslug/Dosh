@@ -8,6 +8,7 @@ import {
   ignoreHeldEnter, safeToLeaveFor, SYNC_NOT_UPDATED, UNSAFE_ADDRESS, type FeedFor,
 } from '../bankFeed/logic';
 import { leaveFor } from '../bankFeed/leave';
+import type { KeptForm } from '../bankFeed/keptForm';
 import { now } from '../clock';
 import { formatMoney } from '../money';
 import { keys, moneyKeys, refreshAfterWrite } from '../queries';
@@ -15,8 +16,8 @@ import { useToast } from '../ui/Toast';
 
 const FEED_CONNECT = 'connect';
 
-/** What a return from openfeed said, for the box to show. */
-export interface FeedReturn { connected: boolean; error: string | null }
+/** What a return from openfeed said, for the box to show, and what was typed in the dialog before leaving, for it to fill back in. */
+export interface FeedReturn { connected: boolean; error: string | null; kept?: KeptForm | null }
 
 /**
  * The account dialog's Bank feed box (docs/SPEC.md 4.18, "Web client"; mockups/assets/common.js `feedBoxHtml`): an admin's,
@@ -24,7 +25,7 @@ export interface FeedReturn { connected: boolean; error: string | null }
  * needed, `onWantList`) and saves them with the rest of the form; the box's own actions (Connect a bank…, Reconnect, Sync now)
  * act at once. Every state's words and figures are the server's. `budgetId` is the dialog's, from the data on screen.
  */
-export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, loading, listError, onWantList, waiting = false, ownStart = '', onOwnStart }: {
+export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, loading, listError, onWantList, waiting = false, ownStart = '', onOwnStart, onLeave }: {
   budgetId: string;
   account: Account | undefined;
   isNew: boolean;
@@ -51,6 +52,11 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
   /** A linked account's start date, which Save moves earlier when it was changed. */
   ownStart?: string;
   onOwnStart?: (start: string) => void;
+  /**
+   * The page is about to go to openfeed, to come back to `target`'s dialog: the last moment to keep what was typed. False
+   * when it may no longer go, because the dialog has closed or is being saved.
+   */
+  onLeave: (target: FeedFor) => boolean;
 }) {
   const { pathname } = useLocation();
   const view = account?.bankFeed ?? null;
@@ -65,6 +71,12 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
     const t = setTimeout(() => select.current?.focus(), 0);
     return () => clearTimeout(t);
   }, [feedReturn]);
+  // Back to the page itself, kept whole by the browser (its Back button): Connect is no longer on its way.
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => { if (e.persisted) setConnecting(false); };
+    window.addEventListener('pageshow', shown);
+    return () => window.removeEventListener('pageshow', shown);
+  }, []);
 
   async function connect() {
     if (connecting) return;
@@ -78,7 +90,8 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
         setConnecting(false);
         return;
       }
-      leaveFor(authorizationUrl);
+      if (onLeave(target)) leaveFor(authorizationUrl);
+      else setConnecting(false);
     } catch (e) {
       onError(errorText(e));
       setConnecting(false);

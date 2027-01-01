@@ -24,9 +24,11 @@ public static class PeriodFunding
     /// <param name="firstMonth">The first month funded (the month viewed); nothing before it is ever funded.</param>
     /// <param name="through">The last day funded; on or after <paramref name="firstMonth"/>'s first day.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
+    /// <param name="snoozed">Whether a month is snoozed: it is given nothing, and a later month reads the history without it.</param>
     /// <exception cref="ArgumentException">The funding date is before the first month.</exception>
-    public static IReadOnlyList<PeriodPart> Through(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday) =>
-        Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
+    public static IReadOnlyList<PeriodPart> Through(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday,
+        Func<YearMonth, bool>? snoozed = null) =>
+        Run(need, history, firstMonth, through, nominatedWeekday, snoozed, (month, span, h) =>
         {
             var needed = need.AllocationTarget(month, nominatedWeekday, h);
             // A target below zero means more was carried in than the month asks: whatever the period, the month is funded
@@ -52,7 +54,7 @@ public static class PeriodFunding
     public static IReadOnlyList<PeriodPart> PlanThrough(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday) =>
         need is BillNeed
             ? Through(need, history, firstMonth, through, nominatedWeekday)
-            : Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
+            : Run(need, history, firstMonth, through, nominatedWeekday, null, (month, span, h) =>
             {
                 var plan = PlanMonthForFunding(need, month);
                 var shares = ScaleMaths.MonthShareInPeriod(plan, month, span, nominatedWeekday);
@@ -82,7 +84,7 @@ public static class PeriodFunding
     };
 
     private static IReadOnlyList<PeriodPart> Run(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday,
-        Func<YearMonth, DatePeriod, NeedHistory, Money> target)
+        Func<YearMonth, bool>? snoozed, Func<YearMonth, DatePeriod, NeedHistory, Money> target)
     {
         ArgumentNullException.ThrowIfNull(need);
         ArgumentNullException.ThrowIfNull(history);
@@ -97,7 +99,7 @@ public static class PeriodFunding
             var span = new DatePeriod(month.First, through < month.Last ? through : month.Last);
             // A month that takes no funding (a monthly buffer's long month, Need.TakesNoFunding) gets nothing, to Needed or to
             // Plan. Any other target below zero is a surplus carried in, which the target rule itself reads.
-            var add = need.TakesNoFunding(month, nominatedWeekday)
+            var add = snoozed?.Invoke(month) == true || need.TakesNoFunding(month, nominatedWeekday)
                 ? Money.Zero
                 : (target(month, span, history) - history.AllocatedIn(month)).ClampToZero();
             parts.Add(new PeriodPart(month, add));

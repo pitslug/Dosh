@@ -115,6 +115,17 @@ export const payFlagText = (names: string[]): string => `${L.pay}: ${names.join(
 
 export const STATUS_TEXT = { covered: 'Covered', short: 'Short this month', overspent: 'Overspent' } as const;
 
+/** Snoozing a need for a month (owner, 1 January 2027; SPEC 4.47). */
+export const SNOOZE_TEXT = {
+  snooze: 'Snooze',
+  unsnooze: 'Unsnooze',
+  menu: (month: string) => `Snooze for ${month}`,
+  status: (month: string) => `Snoozed for ${month}`,
+  snoozed: (name: string, month: string) => `${name} is snoozed for ${month}`,
+  unsnoozed: (name: string) => `${name} is no longer snoozed`,
+  onWay: (name: string) => `The last change to ${name} is still being saved.`,
+} as const;
+
 /** The side panel's dot: an account's transactions waiting for approval or a category (the server's attentionCount). */
 export const attentionText = (count: number): string => `${count} transaction${count === 1 ? '' : 's'} to approve or categorise`;
 /** The same dot on a collapsed group heading, which says no number: the client adds up no counts. */

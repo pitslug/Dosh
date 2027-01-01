@@ -178,12 +178,14 @@ public sealed class BudgetComputation
     /// <summary>
     /// What Fund until next pay adds to each month for the category (SPEC 2.3): exactly what Fund this week adds
     /// (<see cref="PeriodFunding.Through"/> to Needed from the viewed month), through the day before the next pay instead,
-    /// only the months it adds to, earliest first. None with no next pay or no need, nor for flexible savings, whose need is a goal.
+    /// only the months it adds to, earliest first, a snoozed month given nothing (SPEC 4.47). None with no next pay or no need, nor
+    /// for flexible savings, whose need is a goal.
     /// </summary>
     public IReadOnlyList<PeriodPart> UntilPayParts(Guid categoryId)
     {
         if (UntilPay is not { } period || Snapshot.IsGoal(categoryId) || Needs.GetValueOrDefault(categoryId) is not { } need) return [];
-        return PeriodFunding.Through(need, History(categoryId), Month, period.Through, Weekday).Where(p => !p.Add.IsZero).ToList();
+        return PeriodFunding.Through(need, History(categoryId), Month, period.Through, Weekday, month => Snapshot.IsSnoozed(categoryId, month))
+            .Where(p => !p.Add.IsZero).ToList();
     }
 
     /// <summary>

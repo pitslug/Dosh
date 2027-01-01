@@ -28,6 +28,9 @@ public sealed class BudgetSnapshot
     public required IReadOnlyList<NeedRow> NeedRows { get; init; }
     public required IReadOnlyList<ScheduledItem> ScheduledItems { get; init; }
 
+    /// <summary>The months each category's need is snoozed for (docs/SPEC.md 4.47).</summary>
+    public IReadOnlySet<(Guid CategoryId, YearMonth Month)> Snoozes { get; init; } = new HashSet<(Guid, YearMonth)>();
+
     private ILookup<Guid, Category>? _children;
     private Dictionary<Guid, ScheduledItem>? _billByCategory;
     private Dictionary<Guid, Engine.Needs.Need>? _needs;
@@ -102,6 +105,13 @@ public sealed class BudgetSnapshot
     /// whose need is worked out from other needs, whatever its category's priority.
     /// </summary>
     public bool IsGoal(Guid categoryId) => (_goals ??= Categories.Where(c => SavingsRule.IsGoal(c.Priority) && !(Buffer is { InEffect: true } b && b.Category.Id == c.Id)).Select(c => c.Id).ToHashSet()).Contains(categoryId);
+
+    /// <summary>
+    /// Whether the category's need is snoozed for the month: that month it is not underfunded and nothing funds it unasked. Its Needed,
+    /// the coming-up strip, the Runway, funded ahead and the buffer's sum read the need as ever. The monthly buffer in effect is never
+    /// snoozed: its month's figure is what the other needs leave over, not a bill that can wait.
+    /// </summary>
+    public bool IsSnoozed(Guid categoryId, YearMonth month) => Snoozes.Contains((categoryId, month)) && !(Buffer is { InEffect: true } b && b.Category.Id == categoryId);
 
     /// <summary>The nominated monthly buffer and whether it is in effect (<see cref="MonthlyBufferRule.Judge"/>), or null when none is nominated.</summary>
     public BufferState? Buffer
@@ -180,6 +190,7 @@ public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore se
             Transactions = await db.Set<Transaction>().AsNoTracking().ToListAsync(),
             NeedRows = StoredShapes.Readable(await db.Set<NeedRow>().AsNoTracking().ToListAsync(), log),
             ScheduledItems = StoredShapes.Readable(await db.Set<ScheduledItem>().AsNoTracking().ToListAsync(), log),
+            Snoozes = (await db.Set<NeedSnooze>().AsNoTracking().ToListAsync()).Select(s => (s.CategoryId, YearMonth.FromKey(s.Month))).ToHashSet(),
         };
     }
 

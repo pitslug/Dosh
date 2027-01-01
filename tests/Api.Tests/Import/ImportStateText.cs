@@ -36,6 +36,8 @@ internal static partial class ImportStateText
                 && e.ClrType != typeof(Budgeting.Api.LoanSimulator.LoanScenario)
                 // Nor a bank file import's saved columns (docs/SPEC.md 4.31).
                 && e.ClrType != typeof(Budgeting.Api.FileImport.FileImportColumns)
+                // Nor a need snoozed for a month (docs/SPEC.md 4.47).
+                && e.ClrType != typeof(Budgeting.Api.Categories.NeedSnooze)
                 // Nor the AI assistant's marks (docs/SPEC.md 4.42): only its tools write one.
                 && e.ClrType != typeof(Budgeting.Api.Assistant.AssistantMark)
                 && e.ClrType.Namespace != typeof(Budgeting.Api.BankFeed.BankConnection).Namespace)

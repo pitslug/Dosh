@@ -990,6 +990,8 @@ export interface Figures {
   activityCents: Cents;
   availableCents: Cents;
   underfundedCents: Cents;
+  /** What it would be underfunded by were its need not snoozed for the month (SPEC 4.47); 0 when it is not. */
+  snoozedCents: Cents;
   cashOverspentCents: Cents;
   creditOverspentCents: Cents;
   /** Whole weeks funded from today; null when there is no need. */

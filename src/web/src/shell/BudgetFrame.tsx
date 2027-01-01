@@ -6,6 +6,7 @@ import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../b
 import { BudgetScope } from '../budgets/scope';
 import { canEditIn, CanEditScope, useCanEdit } from '../budgets/access';
 import { budgetsQuery, keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../queries';
+import { dropKeptForms, keptForm } from '../bankFeed/keptForm';
 import { errorWords, readFeedReturn, takesBankFeed, withoutFeedReturn } from '../bankFeed/logic';
 import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
@@ -143,6 +144,9 @@ function OneBudget({ budgetId }: { budgetId: string }) {
  * browser has just come back, so this is a fresh page): the parameters leave the address, the accounts and connections
  * are read again through the shared refresh, and the dialog reopens with what was said once the account is on screen. A
  * code with no dialog to reopen (the callback could not read its state) is said as a toast; an unknown code says nothing.
+ *
+ * What was typed in that dialog before leaving comes back with it (`bankFeed/keptForm.ts`). The kept copy is dropped as a
+ * budget's pages first draw, whatever the address says, so it is used at most once and never after coming back another way.
  */
 function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: FeedReturn) => void) {
   const location = useLocation();
@@ -150,9 +154,18 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
   const qc = useQueryClient();
   const toast = useToast();
   const [said] = useState(() => readFeedReturn(location.search));
+  const [kept] = useState(() => (said ? keptForm(budgetId, said.target) : null));
   const [done, setDone] = useState(false);
   const { data: accounts } = useAccounts(budgetId);
   const { data: me, isError: noMe } = useMe();
+
+  useEffect(() => {
+    dropKeptForms();
+    // The Back button may show this page again as the browser kept it, dialog and all, with nothing drawn afresh.
+    const shown = (e: PageTransitionEvent) => { if (e.persisted) dropKeptForms(); };
+    window.addEventListener('pageshow', shown);
+    return () => window.removeEventListener('pageshow', shown);
+  }, []);
 
   useEffect(() => {
     if (!said) return;
@@ -165,7 +178,7 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
   useEffect(() => {
     if (!said || done) return;
     const t = said.target;
-    const told = { connected: said.connected, error: said.error };
+    const told = { connected: said.connected, error: said.error, kept };
     // Only a dialog that draws the Bank feed box (an admin's, on an open account that takes a feed) can say what came back;
     // otherwise the words are said as a toast rather than lost.
     if (t && !me && !noMe) return;
@@ -183,5 +196,5 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
     setDone(true);
     const words = errorWords(said.error);
     if (words) toast(words);
-  }, [said, done, accounts, me, noMe, budgetId, reopen, toast]);
+  }, [said, kept, done, accounts, me, noMe, budgetId, reopen, toast]);
 }
